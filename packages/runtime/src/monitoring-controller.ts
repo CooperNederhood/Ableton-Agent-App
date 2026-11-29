@@ -306,6 +306,9 @@ export function createMonitoringController(
       const sealed = new Map<string, number>();
       const sink = createMonitoringStreamSink({
         alignment: pass.alignment,
+        onBegin: (observed) => {
+          startBeat = observed;
+        },
         observer: (listenerId) => monitors.get(listenerId)?.observer,
         onBar: (report) => {
           sealed.set(

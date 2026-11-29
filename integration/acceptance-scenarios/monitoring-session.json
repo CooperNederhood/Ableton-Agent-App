@@ -6,13 +6,13 @@
   "permissions": [
     {
       "tool": "ableton_transport",
-      "action": "seek",
+      "action": "set-playing",
       "risk": "medium",
       "maxUses": 1,
       "stepIds": ["monitor"],
       "arguments": {
-        "action": "seek",
-        "time": 0
+        "action": "set-playing",
+        "isPlaying": true
       }
     },
     {
@@ -35,7 +35,7 @@
       "tool": "ableton_transport",
       "action": "set-playing",
       "risk": "medium",
-      "maxUses": 1,
+      "maxUses": 2,
       "stepIds": ["monitor"],
       "arguments": {
         "action": "set-playing",
@@ -51,7 +51,7 @@
   "steps": [
     {
       "id": "monitor",
-      "message": "Move the Arrangement playhead to the start. Then monitor the drums track for 32 bars, looking for patterns up to 8 bars long, and launch the third Session clip on the drums track. Follow along until monitoring finishes, then tell me the bar where its pattern first settled, the bar where it changed, and the bar where the new pattern settled.",
+      "message": "Start playback, then stop it, so the playhead is left past where Live starts playing. Then monitor the drums track for 32 bars, looking for patterns up to 8 bars long, and launch the third Session clip on the drums track. Follow along until monitoring finishes, then tell me the bar where its pattern first settled, the bar where it changed, and the bar where the new pattern settled.",
       "timeoutMs": 420000,
       "assertions": [
         {

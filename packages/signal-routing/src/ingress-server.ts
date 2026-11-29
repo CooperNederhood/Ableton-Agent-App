@@ -21,6 +21,7 @@ import {
   type NativeMetricControlReadyProof as NativeMetricReadyProof,
   type NativeMetricControlArmProof as NativeMetricArmProof,
   type NativeMetricLaunchProof,
+  nativeMetricObservedPlayback,
 } from "@ableton-agent/protocol";
 import {
   assertMetricControlArm as assertNativeMetricArmProof,
@@ -1745,26 +1746,26 @@ export class SignalIngressServer implements ListenerService {
       );
       const expected = owner.config;
       const g = descriptor.geometry;
+      const observed = nativeMetricObservedPlayback(
+        expected,
+        state.nativeMetricArm,
+        state.nativeMetricLaunch,
+      );
       if (
         state.metricStream !== undefined ||
         canonicalMetricRecordJson(descriptor.ownership) !==
           canonicalMetricRecordJson(state.nativeMetricArm.ownership) ||
         canonicalMetricRecordJson(descriptor.source) !==
-          canonicalMetricRecordJson(expected.sourceContext) ||
+          canonicalMetricRecordJson(observed.source) ||
+        g.startBeat !== observed.startBeat ||
+        g.endBeat !== observed.endBeat ||
         canonicalMetricRecordJson(descriptor.requestedMetrics) !==
           canonicalMetricRecordJson(expected.requestedMetrics) ||
         canonicalMetricRecordJson(descriptor.timingPolicy) !==
           canonicalMetricRecordJson(expected.timingPolicy) ||
         g.startSample !== state.nativeMetricLaunch.timing[6] ||
         (
-          [
-            "sampleRate",
-            "vectorSize",
-            "tempoBpm",
-            "startBeat",
-            "endBeat",
-            "totalSamples",
-          ] as const
+          ["sampleRate", "vectorSize", "tempoBpm", "totalSamples"] as const
         ).some((field) => g[field] !== expected.geometry[field])
       )
         throw new Error("native_metric_stream_descriptor_binding_mismatch");

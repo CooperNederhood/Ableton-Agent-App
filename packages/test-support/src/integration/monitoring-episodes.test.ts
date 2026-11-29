@@ -13,11 +13,13 @@ const established = (bar: number, patternVersion: number) => ({
 
 function input(
   episodes: readonly [string, Record<string, unknown>][],
+  startBeat = 0,
 ): AssertionInput {
   const view = (from: number) => ({
     action: "get-monitoring",
     monitoring: {
       status: "monitoring",
+      startBeat,
       nextSequence: episodes.length - 1,
       tracks: [{ trackReference: "op" }, { trackReference: "dr" }],
       episodes: episodes
@@ -62,6 +64,24 @@ describe("monitoring-episodes assertion", () => {
         parameters,
       ),
     ).not.toThrow();
+  });
+
+  it("counts bars from where Live started playback", () => {
+    const shifted = (bar: number) => bar + 24;
+    const episodes: [string, Record<string, unknown>][] = [
+      ["op", established(shifted(2), 1)],
+      ["dr", established(shifted(2), 1)],
+      ["dr", { kind: "pattern-changed", bar: shifted(17) }],
+      ["dr", established(shifted(18), 2)],
+      ["op", { kind: "pattern-changed", bar: shifted(25) }],
+      ["op", established(shifted(26), 2)],
+    ];
+    expect(() =>
+      verifyMonitoringEpisodes(input(episodes, 96), parameters),
+    ).not.toThrow();
+    expect(() => verifyMonitoringEpisodes(input(episodes), parameters)).toThrow(
+      /did not settle early/,
+    );
   });
 
   it("fails a late change or an extra change", () => {

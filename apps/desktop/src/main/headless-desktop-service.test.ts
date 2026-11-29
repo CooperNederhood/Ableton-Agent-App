@@ -6152,8 +6152,14 @@ describe("desktop adapter over the shared application", () => {
       lastBar: null;
       lastDistance: null;
     }[] = [];
+    let waiting = false;
     const view = () => ({
-      status: tracks.length === 0 ? ("off" as const) : ("armed" as const),
+      status:
+        tracks.length === 0
+          ? ("off" as const)
+          : waiting
+            ? ("waiting" as const)
+            : ("armed" as const),
       startBeat: null,
       tracks,
       episodes: [],
@@ -6236,6 +6242,16 @@ describe("desktop adapter over the shared application", () => {
           event.events.monitors.listeners.some(({ armed }) => armed),
       ),
     ).toBe(true);
+
+    // Live kept playing after a pass ended: listening resumes at stop and play.
+    waiting = true;
+    const playing = await service.refreshMonitors();
+    expect(
+      playing.listeners.map(({ listenerId, pending }) => [listenerId, pending]),
+    ).toEqual([
+      ["keys", true],
+      ["bass", false],
+    ]);
   });
 
   it("rediscovers listeners when a device connects after it was added", async () => {

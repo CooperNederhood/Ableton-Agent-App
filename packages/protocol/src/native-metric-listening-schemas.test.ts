@@ -24,6 +24,7 @@ import {
   assertNativeMetricSourceCoverage,
   assertNativeMetricObservationSource,
   nativeMetricLaunchCoordinates,
+  nativeMetricObservedPlayback,
   snapshotNativeMetricListeningExpectation,
   NATIVE_METRIC_LISTENING_SCOPE,
   MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
@@ -747,6 +748,56 @@ describe("non-arming metric prepare readiness", () => {
     ] as const)
       f.ready.idle[name] += delta;
     expect(nativeMetricReadyProofSchema.safeParse(f.ready).success).toBe(false);
+  });
+});
+
+describe("live-chosen Arrangement playback", () => {
+  // 120 BPM at 48 kHz: 24000 samples per beat; host leads native by 100.
+  const armed = { before: { frames: [[0, 10.17, 1000, 0, 900]] } };
+  const launch = (beat: number) => ({
+    timing: [7, 0, 0, 1, 0, 0, 5000, 3],
+    clock: [1, beat, 5100 + 12000],
+  });
+  const config = (launchMode?: "live-chosen", startBeat = 10) => ({
+    geometry: {
+      sampleRate: 48000,
+      tempoBpm: 120,
+      startBeat,
+      endBeat: startBeat + 2,
+    },
+    sourceContext: {
+      view: "arrangement" as const,
+      target: { kind: "regular" as const, index: 0, expectedReference: "t" },
+      transport: { startBeat, endBeat: startBeat + 2 },
+      ...(launchMode ? { launch: launchMode } : {}),
+    },
+  });
+
+  it("labels the beats from where Live actually started, on the plan's grid", () => {
+    const observed = nativeMetricObservedPlayback(
+      config("live-chosen"),
+      armed,
+      launch(8.5 + 0.003),
+    );
+    expect(observed.startBeat).toBe(8);
+    expect(observed.endBeat).toBe(10);
+    expect(observed.source?.transport).toEqual({ startBeat: 8, endBeat: 10 });
+  });
+
+  it("keeps the planned beats when the plan chose the start", () => {
+    const observed = nativeMetricObservedPlayback(config(), armed, launch(8.5));
+    expect(observed.startBeat).toBe(10);
+    expect(observed.endBeat).toBe(12);
+  });
+
+  it("requires a live-chosen plan on the 16th-note grid the DSP rows use", () => {
+    expect(() =>
+      nativeMetricObservedPlayback(
+        config("live-chosen", 10.17),
+        armed,
+        launch(8.5),
+      ),
+    ).toThrow("metric_live_chosen_start_off_grid");
   });
 });
 

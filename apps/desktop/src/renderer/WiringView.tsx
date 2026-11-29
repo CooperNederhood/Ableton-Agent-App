@@ -68,7 +68,7 @@ const PARAMETER_RESULT_LIMIT = 200;
 export function monitorStateLabel(monitor: DesktopMonitor): string {
   if (!monitor.connected) return "Disconnected · reload the device in Live";
   if (!monitor.ready) return "Device not ready";
-  if (monitor.pending) return "Armed · waiting for play";
+  if (monitor.pending) return "Armed · stop Live to start";
   switch (monitor.state) {
     case "tracking":
       return "Established";

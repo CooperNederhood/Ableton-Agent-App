@@ -382,13 +382,13 @@ export function assertNativeCheckedTransportSourceCoverage(input: {
   )
     throw new Error(`${errorPrefix}_capture_coverage_mismatch`);
 
-  // Session geometry is clip-local and Live picks the transport start beat,
-  // so Session beat residuals are measured from the launch row itself.
-  const session = input.stoppedBeat !== undefined;
+  // When Live picks the transport start beat (Session clips, monitoring),
+  // beat residuals are measured from the launch row itself.
+  const liveChosenStart = input.stoppedBeat !== undefined;
   const launchBeatOrigin =
     launchedHost.sample -
     Math.round((launchedHost.beat - geometry.startBeat) * samplesPerBeat);
-  const beatReference = session ? launchBeatOrigin : startSample;
+  const beatReference = liveChosenStart ? launchBeatOrigin : startSample;
   let clockDisagreement = 0;
   let beatDisagreement = Math.abs(launchBeatOrigin - beatReference);
   const firstBefore = before.frames[0];
@@ -425,12 +425,7 @@ export function assertNativeCheckedTransportSourceCoverage(input: {
       previousClock &&
       ((policy.mode === "strict" && row[2] < previousClock[2]) ||
         (row[1] < previousClock[1] &&
-          !(
-            session &&
-            geometry.startBeat === 0 &&
-            previousClock[0] === 0 &&
-            row[0] === 1
-          )) ||
+          !(liveChosenStart && previousClock[0] === 0 && row[0] === 1)) ||
         (previousClock[0] === 1 && row[0] === 0))
     ) {
       throw new Error(`${errorPrefix}_transport_regression`);

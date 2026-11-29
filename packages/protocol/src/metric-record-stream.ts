@@ -34,6 +34,7 @@ import {
   nativeMetricSpectrumCleanupSchema,
   nativeMetricSpectrumPhaseSchema,
   nativeMetricFirstSpectrumEndpoint,
+  nativeMetricObservedPlayback,
 } from "./native-metric-listening-schemas.js";
 import {
   assertNativeCheckedTransportSourceCoverage,
@@ -1157,25 +1158,55 @@ export async function verifyMetricRecordStreamManifest(
   }
   const proof = manifest.nativeProof;
   const epoch = descriptor.ownership.nativeEpoch;
-  const configuration = [
-    epoch,
-    g.totalSamples,
-    Math.round(g.sampleRate / 10),
-    g.tempoBpm,
-    g.startBeat - Math.floor(g.startBeat),
-    g.vectorSize,
-    1,
-    g.startBeat,
-    g.endBeat,
-    g.rows.length,
-    epoch,
-    epoch,
-  ];
   const launch = proof.launch;
   const timing = launch.timing;
   const before = proof.before;
+  // The DSP was configured with the planned beats; a live-chosen start must
+  // be exactly where those plans and the launch clock put it.
+  const liveChosen =
+    descriptor.source.view === "arrangement" &&
+    descriptor.source.launch === "live-chosen";
+  const planned = liveChosen
+    ? createContinuousMetricListeningGeometry({
+        captureMode: g.captureMode,
+        sampleRate: g.sampleRate,
+        vectorSize: g.vectorSize,
+        tempoBpm: g.tempoBpm,
+        startBeat: proof.configuration[7],
+        endBeat: proof.configuration[8],
+        startSample: g.startSample,
+      })
+    : g;
+  const observed = nativeMetricObservedPlayback(
+    {
+      geometry: planned,
+      sourceContext: {
+        ...descriptor.source,
+        transport: { startBeat: planned.startBeat, endBeat: planned.endBeat },
+      },
+    },
+    { before },
+    launch,
+  );
+  const configuration = [
+    epoch,
+    planned.totalSamples,
+    Math.round(g.sampleRate / 10),
+    g.tempoBpm,
+    planned.startBeat - Math.floor(planned.startBeat),
+    g.vectorSize,
+    1,
+    planned.startBeat,
+    planned.endBeat,
+    planned.rows.length,
+    epoch,
+    epoch,
+  ];
   const hostOffsetSamples = before.frames[0]![2] - before.frames[0]![4];
   if (
+    planned.totalSamples !== g.totalSamples ||
+    observed.startBeat !== g.startBeat ||
+    observed.endBeat !== g.endBeat ||
     proof.configuration.some((cell, index) => cell !== configuration[index]) ||
     before.dsp[1] !== g.sampleRate ||
     before.dsp[2] !== g.vectorSize ||
@@ -1241,7 +1272,8 @@ export function metricRecordStreamAlignment(
       hostOffsetSamples,
     },
     additionalClocks: [launch.clock],
-    ...(descriptor.source.view === "session"
+    ...(descriptor.source.view === "session" ||
+    descriptor.source.launch === "live-chosen"
       ? { stoppedBeat: before.frames[0]![1] }
       : {}),
     errorPrefix: "native_metric",

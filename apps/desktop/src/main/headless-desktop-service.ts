@@ -5968,7 +5968,10 @@ export class HeadlessDesktopService implements DesktopService {
         return {
           ...listener,
           armed: track !== undefined,
-          pending: track?.pending ?? false,
+          // Live is playing, so listening starts at the next stop and play.
+          pending:
+            track !== undefined &&
+            (track.pending || view?.status === "waiting"),
           state: track?.state ?? null,
           periodBars: track?.periodBars ?? null,
           lastBar: track?.lastBar ?? null,

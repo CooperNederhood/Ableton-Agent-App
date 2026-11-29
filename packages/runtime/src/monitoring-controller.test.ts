@@ -118,6 +118,24 @@ describe("monitoring controller", () => {
     expect(rearmed.episodes).toEqual([]);
   });
 
+  it("reports where Live actually started once the stream begins", async () => {
+    const { controller, passes, plans } = harness();
+    plans.push(10);
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    const fixture = await createSyntheticMetricRecordStreamFixture({
+      startBeat: 8,
+    });
+    passes[0]!.launch.resolve();
+    await passes[0]!.sink.begin({
+      ...fixture.descriptor,
+      ownership: { ...fixture.descriptor.ownership, listenerId: "L1" },
+    });
+    expect(await controller.read()).toMatchObject({
+      status: "monitoring",
+      startBeat: 8,
+    });
+  });
+
   it("re-arms cleanly before the device stops waiting for play", async () => {
     const { controller, passes, waits } = harness(64, 40);
     await controller.arm({ listenerIds: ["L1"] }, context);

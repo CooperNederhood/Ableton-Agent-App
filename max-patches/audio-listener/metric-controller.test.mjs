@@ -53,6 +53,10 @@ async function controllerHarness({
   session = false,
   // Song beats Live reports: Session geometry stays clip-local regardless.
   sessionLaunchBeat = 0,
+  // Arrangement beat where Live starts playing, and whether the plan lets
+  // Live choose it (monitoring) instead of requiring the planned start.
+  arrangementLaunchBeat,
+  liveChosen = false,
   observedStoppedBeat,
   melEnabled = false,
   analyzerEnabled = false,
@@ -84,10 +88,14 @@ async function controllerHarness({
   const sampleRate = 48000,
     vectorSize = 64,
     tempoBpm = 128;
-  const startBeat = session ? 0 : 5.13;
-  const launchBeat = session ? sessionLaunchBeat : startBeat;
+  // A live-chosen plan sits on the 16th grid near a stopped playhead it ignores.
+  const startBeat = session ? 0 : liveChosen ? 10 : 5.13;
+  const launchBeat = session
+    ? sessionLaunchBeat
+    : (arrangementLaunchBeat ?? startBeat);
   const stoppedBeat =
-    observedStoppedBeat ?? (session ? 2.059377861721612 : startBeat);
+    observedStoppedBeat ??
+    (session ? 2.059377861721612 : liveChosen ? 10.17 : startBeat);
   const endBeat = startBeat + (totalSamples * tempoBpm) / (sampleRate * 60);
   const geometry = codec.createContinuousMetricListeningGeometry({
     captureMode: "finite-metric-stream",
@@ -124,6 +132,7 @@ async function controllerHarness({
       view: "arrangement",
       target: { kind: "regular", index: 0, expectedReference: GENERATION },
       transport: { startBeat, endBeat },
+      ...(liveChosen ? { launch: "live-chosen" } : {}),
     },
   };
   if (session) {
@@ -2348,7 +2357,7 @@ for (const delayed of [false, true]) {
     assert.equal(diagnostic.phase, "launch");
     assert.equal(diagnostic.nativeLifecycle.generation, GENERATION);
     assert.ok(Object.isFrozen(diagnostic.nativeLifecycle.facts));
-    assert.equal(diagnostic.nativeLifecycle.facts.length, 19);
+    assert.equal(diagnostic.nativeLifecycle.facts.length, 20);
     const facts = Object.fromEntries(
       diagnostic.nativeLifecycle.facts.map((fact) => [
         fact.field,
@@ -3451,6 +3460,57 @@ for (const [stoppedBeat, launchBeat] of [
     assert.equal(ready?.payload.nativeReady.before.frames[0][1], stoppedBeat);
     assert.ok(h.results.some(({ payload }) => payload.status === "completed"));
   });
+
+for (const launchBeat of [4, 8])
+  test(`Live-chosen Arrangement start at beat ${launchBeat} streams the beats Live actually played`, async () => {
+    let descriptor,
+      receiver,
+      verified = false,
+      h;
+    h = await controllerHarness({
+      arrangementLaunchBeat: launchBeat,
+      liveChosen: true,
+      streamSend: async (payload) => {
+        if (payload.metricStream) {
+          descriptor = h.codec.expandMetricRecordStreamAdmission(
+            payload.metricStream,
+          );
+          receiver = await h.codec.createMetricRecordStreamState(descriptor);
+        } else if (payload.metricChunk) {
+          receiver = await h.codec.acceptMetricRecordChunk(
+            descriptor,
+            receiver,
+            payload.metricChunk,
+          );
+        } else {
+          await h.codec.verifyMetricRecordStreamManifest(
+            descriptor,
+            receiver,
+            payload.metricManifest,
+          );
+          verified = true;
+        }
+        return true;
+      },
+    });
+    h.launch();
+    await h.until(() => h.controller.snapshot().state === "completed");
+    assert.equal(verified, true);
+    assert.equal(descriptor.geometry.startBeat, launchBeat);
+    assert.equal(descriptor.source.transport.startBeat, launchBeat);
+    assert.equal(
+      descriptor.geometry.totalSamples,
+      h.config.geometry.totalSamples,
+    );
+    assert.equal(descriptor.source.launch, "live-chosen");
+  });
+
+test("Planned Arrangement capture still rejects Live starting before the planned beat", async () => {
+  const h = await controllerHarness({ arrangementLaunchBeat: 4 });
+  h.launch();
+  await h.until(() => h.controller.snapshot().state === "failed");
+  assert.equal(h.controller.snapshot().reason, "metric_source_clock_regressed");
+});
 
 test("Arrangement clock mismatch retains expected and observed beats on the diagnostic wire", async () => {
   const expectedBeat = 5.13;

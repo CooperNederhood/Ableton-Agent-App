@@ -441,8 +441,9 @@ function createMetricController(options) {
   function updateWitnesses(p, row) {
     const q = (p.config.geometry.sampleRate * 60) / p.config.geometry.tempoBpm;
     const offset = (r) => r[2] - r[4];
-    const origin = (r) =>
-      r[2] - Math.round((r[1] - p.config.geometry.startBeat) * q);
+    // Unrounded so the chosen row stays the extreme for any start beat,
+    // including a live-chosen start measured only at launch.
+    const origin = (r) => r[2] - (r[1] - p.config.geometry.startBeat) * q;
     const phase = (r) => {
       const difference = Math.abs(
         Math.round(r[5] * q) - Math.round((r[1] % 1) * q),
@@ -513,19 +514,18 @@ function createMetricController(options) {
         (row[4] > previous[4] &&
           (row[1] >= previous[1] ||
             (p.armProof &&
-              p.config.mode === "session" &&
-              p.config.geometry.startBeat === 0 &&
+              codec.nativeMetricLiveChoosesStart(p.config) &&
               previous[0] === 0 &&
               row[0] === 1))),
       "metric_source_clock_regressed",
     );
     if (!p.armProof && row[0] !== 0)
       throw new Error("metric_transport_not_stopped");
-    // Session listening does not depend on where the stopped transport sits.
+    // Live-chosen starts do not depend on where the stopped transport sits.
     const expectedBeat = p.config.geometry.startBeat;
     if (
       !p.armProof &&
-      p.config.mode === "arrangement" &&
+      !codec.nativeMetricLiveChoosesStart(p.config) &&
       row[1] !== expectedBeat
     ) {
       p.failedClockReadback = row;
@@ -1444,7 +1444,11 @@ function createMetricController(options) {
     return true;
   }
   function startCollector(p) {
-    const g = p.config.geometry;
+    const g = {
+      ...p.config.geometry,
+      startBeat: p.observed.startBeat,
+      endBeat: p.observed.endBeat,
+    };
     p.collectorOwner = copy({
       generation: p.control.generation,
       nativeEpoch: p.epoch,
@@ -1509,7 +1513,7 @@ function createMetricController(options) {
       schema: "metric-record-stream/v1",
       capability: codec.METRIC_CONTINUOUS_LISTENING_CAPABILITY,
       ownership: p.ownership,
-      source: p.config.sourceContext,
+      source: p.observed.source,
       geometry: codec.createContinuousMetricListeningGeometry({
         captureMode: "finite-metric-stream",
         sampleRate: g.sampleRate,
@@ -2127,6 +2131,11 @@ function createMetricController(options) {
         clock: p.lastClock,
         elapsedMs: now - p.armStarted,
       });
+      p.observed = codec.nativeMetricObservedPlayback(
+        p.config,
+        p.armProof,
+        p.launch,
+      );
       emit(
         p,
         "launch",
@@ -2155,6 +2164,7 @@ function createMetricController(options) {
           sampleRate: p.config.geometry.sampleRate,
           vectorSize: p.config.geometry.vectorSize,
           startBeat: p.config.geometry.startBeat,
+          observedStartBeat: p.observed.startBeat,
           tempoBpm: p.config.geometry.tempoBpm,
           timingMode: p.config.timingPolicy.mode,
         }).map(([field, value]) => ({

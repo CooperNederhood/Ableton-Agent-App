@@ -4,9 +4,11 @@ import { rejectUnknownFields, requireCondition } from "./validation.js";
 interface Episode {
   readonly kind: string;
   readonly bar?: number;
+  readonly songBeat?: number;
   readonly patternVersion?: number;
 }
 
+/** Bars are counted from where monitoring started: its first bar is bar 1. */
 export interface MonitoringTrackSummary {
   readonly trackReference: string;
   readonly established: readonly number[];
@@ -81,12 +83,27 @@ export function summarizeMonitoring(
   const ordered = [...episodes.entries()]
     .sort(([left], [right]) => left - right)
     .map(([, value]) => value);
+  // Live picks where playback starts; the first monitoring view reports it.
+  const startBeat = views.find(
+    (view) =>
+      view.status === "monitoring" && typeof view.startBeat === "number",
+  )?.startBeat as number | undefined;
+  const sample = ordered.find(
+    ({ episode }) =>
+      (episode.bar ?? 0) > 1 && typeof episode.songBeat === "number",
+  )?.episode;
+  const offset =
+    startBeat === undefined || sample === undefined
+      ? 0
+      : Math.floor(startBeat / (sample.songBeat! / (sample.bar! - 1)) + 1e-9);
   return [...tracks].map((trackReference) => {
     const own = ordered
       .filter(({ track }) => track === trackReference)
       .map(({ episode }) => episode);
     const bars = (predicate: (episode: Episode) => boolean) =>
-      own.filter(predicate).map(({ bar }) => bar ?? Number.NaN);
+      own
+        .filter(predicate)
+        .map(({ bar }) => (bar === undefined ? Number.NaN : bar - offset));
     return {
       trackReference,
       established: bars(
@@ -116,7 +133,7 @@ export function validateMonitoringEpisodes(parameters: Facts): void {
     bars.length >= 1 &&
       bars.length <= 8 &&
       bars.every((bar) => Number.isInteger(bar) && bar > 1),
-    "changeBars must list one song bar per monitored track",
+    "changeBars must list one bar (counted from where monitoring started) per monitored track",
   );
   for (const key of ["slackBars", "establishBars"])
     requireCondition(

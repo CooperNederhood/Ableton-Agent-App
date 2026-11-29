@@ -11,6 +11,7 @@ import {
   type NativeMetricLaunchProof,
   type NativeContinuousMetricListeningConfig as NativeMetricListeningConfig,
   createContinuousMetricListeningGeometry,
+  nativeMetricObservedPlayback,
   metricRecordStreamManifestSchema,
   METRIC_CONTINUOUS_LISTENING_CAPABILITY,
   type MetricRecordStreamManifest,
@@ -927,16 +928,21 @@ class MetricCapture {
     if (message.metricStream !== undefined) {
       if (item.ingestion) this.#deny("metric-stream-descriptor-replaced", item);
       const local = item.config.geometry;
+      const observed = nativeMetricObservedPlayback(
+        item.config,
+        item.arm,
+        item.launch,
+      );
       const geometry = createContinuousMetricListeningGeometry({
         sampleRate: local.sampleRate,
         vectorSize: local.vectorSize,
         tempoBpm: local.tempoBpm,
-        startBeat: local.startBeat,
-        endBeat: local.endBeat,
+        startBeat: observed.startBeat,
+        endBeat: observed.endBeat,
         startSample: item.launch.timing[6],
         captureMode: "finite-metric-stream",
       });
-      const source = item.config.sourceContext;
+      const source = observed.source;
       if (source === undefined || !this.input.streamSink)
         this.#deny("metric-stream-source-required", item);
       item.ingestion = new MetricRecordIngestion(this.input.streamSink, {

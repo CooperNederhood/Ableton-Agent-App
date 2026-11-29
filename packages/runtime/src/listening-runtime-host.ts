@@ -1952,7 +1952,9 @@ export function createListeningRuntimeHost(
         const meter = transport.timeSignature;
         const barBeats = (meter.numerator * 4) / meter.denominator;
         const passBars = monitoringPassBars(transport.tempo, barBeats);
-        const startBeat = transport.currentBeat;
+        // Live picks where playback starts; the plan only fixes the DSP's
+        // 16th-note row grid, so the stopped playhead is just a hint.
+        const startBeat = Math.floor(transport.currentBeat * 4) / 4;
         const firstBar = Math.ceil(startBeat / barBeats) * barBeats;
         const plan: MonitoringPassPlan = {
           startBeat,
@@ -2002,6 +2004,7 @@ export function createListeningRuntimeHost(
                 expectedReference: track.expectedReference,
               },
               transport: { startBeat: plan.startBeat, endBeat: plan.endBeat },
+              launch: "live-chosen",
             },
           });
         });

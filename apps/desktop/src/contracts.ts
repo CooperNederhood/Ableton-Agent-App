@@ -735,7 +735,7 @@ export const desktopMonitorSchema = z.object({
   /** False once a device seen this session drops out, e.g. after it failed. */
   connected: z.boolean(),
   armed: z.boolean(),
-  /** Armed during playback; starts listening at the next stop and play. */
+  /** Armed while Live plays; starts listening at the next stop and play. */
   pending: z.boolean(),
   state: z
     .enum([

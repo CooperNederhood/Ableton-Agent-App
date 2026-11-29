@@ -213,7 +213,9 @@ async function controllerHarness({
     now = 0,
     output,
     sourceClock,
-    playingOrigin = null;
+    playingOrigin = null,
+    heldBeat = null,
+    stoppedAt = null;
   let polling = false,
     stoppedRequested = false,
     controller;
@@ -587,8 +589,8 @@ async function controllerHarness({
     const playing = playingOrigin !== null;
     const beat = playing
       ? launchBeat + ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60)
-      : stoppedBeat;
-    const phase = playing ? beat % 1 : 0.618;
+      : (heldBeat ?? stoppedBeat);
+    const phase = playing ? beat % 1 : heldBeat === null ? 0.618 : beat % 1;
     sourceClock = clockModel.step();
     assert.equal(sourceClock[1], counter);
     const inCapture = playing && counter - playingOrigin < totalSamples;
@@ -626,6 +628,7 @@ async function controllerHarness({
       if (
         melOrigin !== null &&
         !melStopRequested &&
+        stoppedAt === null &&
         melFrames < Math.floor(totalSamples / 2048) &&
         counter + 1 >= melOrigin + (melFrames + 1) * 2048
       ) {
@@ -698,6 +701,32 @@ async function controllerHarness({
             7,
             counter,
           ],
+          [
+            "mel_stopped",
+            ...melHeader(
+              melFrames,
+              melOrigin + melFrames * 2048,
+              melOrigin + totalSamples,
+              Math.floor(totalSamples / 2048) - melFrames,
+              totalSamples % 2048,
+              4,
+            ),
+          ],
+        );
+      }
+      // Native mel ends on the shared DSP's stop rejection with a
+      // source-identity terminal whose drain cannot confirm a clock.
+      if (
+        stoppedAt !== null &&
+        melOrigin !== null &&
+        !melStopped &&
+        counter - stoppedAt >= vectorSize
+      ) {
+        melStopped = true;
+        melTerminalClock = 0;
+        melTerminalClockValid = false;
+        melQueue.push(
+          ["mel_source_identity", 3, 7, 1, melFrames, 3, 7, 3, 7, counter],
           [
             "mel_stopped",
             ...melHeader(
@@ -868,6 +897,12 @@ async function controllerHarness({
     launch,
     startPlayback() {
       playingOrigin = counter + 1;
+    },
+    stopPlayback() {
+      heldBeat =
+        launchBeat + ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60);
+      playingOrigin = null;
+      stoppedAt = counter;
     },
     pauseClock(samples) {
       clockPausedUntil = counter + samples;
@@ -2220,6 +2255,28 @@ test("an armed monitoring pass waits past 10 seconds for play", async () => {
   const stream = await verifiedStream(h);
   assert.equal(stream.metric("level").status, "complete");
 });
+
+for (const melEnabled of [false, true])
+  test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled})`, async () => {
+    const h = await controllerHarness({
+      melEnabled,
+      analyzerEnabled: melEnabled,
+      totalSamples: 48000,
+      deadlineMs: 20000,
+      requestedMetrics: melEnabled
+        ? ["level", "mel-bands", "pitch", "spectral-shape"]
+        : ["level", "attacks"],
+    });
+    h.launch();
+    await h.until(() => h.counter > 12000);
+    h.stopPlayback();
+    await h.until(() => h.controller.snapshot().state === "failed", 300000);
+    const snapshot = h.controller.snapshot();
+    assert.deepEqual(
+      [snapshot.reason, snapshot.cleanup],
+      ["metric_source_transport_stopped", "completed"],
+    );
+  });
 
 for (const interruption of ["cancel", "observer-failure", "timeout"]) {
   test(`pending launch clock preserves bounded ${interruption} and cleanup`, async () => {

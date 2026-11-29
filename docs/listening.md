@@ -275,7 +275,9 @@ runs the loop:
    its place in the loop. This lets slow drift in how bars line up with the
    analysis frames go unflagged, while a sudden change still stands out.
 4. If playback stops or jumps, the pass ends, the observers emit `uncertain`,
-   and monitoring re-arms from the new stopped position. A pass that fills
+   and monitoring re-arms from the new stopped position. The device reports a
+   stop mid-pass as `metric_source_transport_stopped` and still confirms its
+   cleanup, so it stays connected and ready for the next pass. A pass that fills
    its planned bars while Live keeps playing emits `uncertain` with reason
    `pass-limit` and re-arms after the next stop.
 
@@ -303,6 +305,12 @@ every result untrustworthy or leaves Live in an unknown state:
 | Malformed or overflowing values in one family                         | Mel reading the wrong source, or a mel DSP generation change |
 | A rejected or undelivered progress event (recorded as a gap)          | Cleanup that cannot be confirmed, or the deadline            |
 |                                                                       | Failed control or terminal result delivery                   |
+
+Stopping Live mid-capture ends the whole listen as
+`metric_source_transport_stopped`. This is a normal end, not a fault: the shared
+DSP and the mel device both report the stop (DSP code 3), and cleanup is
+confirmed as usual, so the device stays connected. Capture listening reports
+it to the agent as a failed listen; monitoring re-arms.
 
 A failed family is stopped, its cleanup is still confirmed, and the stream
 records a gap with the reason. If no requested metric remains, the listen stops

@@ -216,6 +216,16 @@ function createMelBandHandoff({
       })),
     });
   }
+  // Native source-identity terminal (reason 4) on shared DSP code 3: Live
+  // stopped playing after this capture began. A clean end, not a fault.
+  function transportStopped() {
+    return (
+      terminal?.reason === 4 &&
+      source !== null &&
+      sourceIdentityEvidence?.sourceEpoch === epoch &&
+      sourceIdentityEvidence.sourceRejected === 3
+    );
+  }
   function receiveSourceIdentity(values) {
     requireValue(
       values.length === 9 && !sourceIdentityEvidence && !terminal,
@@ -297,7 +307,9 @@ function createMelBandHandoff({
             "mel.terminalConsumed": 1,
             "mel.recordsDrained": receipt.recordsDrained,
             "mel.framesDrained": receipt.framesDrained,
-            "mel.sourceClockExclusive": receipt.sourceClockExclusive,
+            ...(receipt.sourceClockExclusive === null
+              ? {}
+              : { "mel.sourceClockExclusive": receipt.sourceClockExclusive }),
           }
         : {}),
     };
@@ -423,15 +435,21 @@ function createMelBandHandoff({
       return;
     }
     requireValue(terminal, "mel_unobserved_terminal");
-    requireValue(values[7] === 1, "mel_terminal_clock_unconfirmed");
-    if (source)
+    // A transport stop ends on the source-identity path, which cannot sample
+    // a clock; the consumed terminal alone proves the mel device stopped.
+    const clockValid = values[7] === 1;
+    requireValue(
+      clockValid || transportStopped(),
+      "mel_terminal_clock_unconfirmed",
+    );
+    if (source && clockValid)
       requireValue(
         values[8] >= source.startSample + receivedFrames * 2048,
         "mel_terminal_clock_before_retained_frames",
       );
     if (terminal.reason === 10)
       requireValue(
-        source && values[8] >= source.endSample,
+        source && clockValid && values[8] >= source.endSample,
         "mel_terminal_clock_before_capture_end",
       );
     receipt = Object.freeze({
@@ -439,7 +457,7 @@ function createMelBandHandoff({
       generation,
       recordsDrained: values[4],
       framesDrained: values[5],
-      sourceClockExclusive: values[8],
+      sourceClockExclusive: clockValid ? values[8] : null,
     });
   }
   function receivePacket(packet) {
@@ -658,7 +676,7 @@ function createMelBandHandoff({
       );
     }
     terminal = Object.freeze({ reason, start, end, lost, partial });
-    if (![1, 6, 7, 10].includes(reason))
+    if (![1, 6, 7, 10].includes(reason) && !transportStopped())
       throw new Error(`mel_native_integrity_failure_${reason}`);
     if (reason === 1)
       requireValue(stopRequested, "mel_unrequested_native_stop");

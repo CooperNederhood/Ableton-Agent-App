@@ -1670,14 +1670,19 @@ function createMetricController(options) {
     if (!melClean) return false;
     if (!p.cleanupStarted) {
       p.cleanupStarted = time();
-      p.cleanupCounter = Math.max(
-        p.lastClock?.[4] || 0,
-        ...GROUPS.flatMap((g) =>
-          ["timing", "configuration"].flatMap((k) =>
-            p.samples[g][k].map((r) => r.nativeSourceCounter),
-          ),
-        ),
-      );
+      // After a shared fault the IO stops itself; its cleanup readbacks
+      // already postdate that stop, even if mel settled after them.
+      p.cleanupCounter =
+        p.evidence?.cleanup === "completed"
+          ? -1
+          : Math.max(
+              p.lastClock?.[4] || 0,
+              ...GROUPS.flatMap((g) =>
+                ["timing", "configuration"].flatMap((k) =>
+                  p.samples[g][k].map((r) => r.nativeSourceCounter),
+                ),
+              ),
+            );
       emit(p, "cleanup", "queued");
       emit(p, "cleanup", "started");
       io(p, "stop");

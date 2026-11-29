@@ -57,6 +57,12 @@ const LIMIT = 2 ** 44;
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const signed = z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER);
 const counter = integer.max(LIMIT - 1);
+/** Monitoring arms while stopped and waits for the user to press play. */
+export const MAX_NATIVE_METRIC_LAUNCH_WAIT_MS = 600_000;
+/** Armed launch clock in samples, at up to 48 kHz. */
+const launchClock = signed.max(
+  (MAX_NATIVE_METRIC_LAUNCH_WAIT_MS / 1000) * 48_000,
+);
 const epoch = integer.min(1).max(1_000_000);
 const beat = z.number().finite().min(0).max(1_576_800);
 
@@ -179,7 +185,7 @@ export type NativeMetricOwnership = NativeMetricOwner;
 /** Actual compact8: seenEpoch,launchClock,rejected,active,phase,arm,origin,ABI. */
 export const nativeMetricCompactTimingSchema = z.tuple([
   epoch,
-  signed.max(480_000),
+  launchClock,
   z.literal(0),
   z.union([z.literal(0), z.literal(1)]),
   signed.max(1_024),
@@ -267,7 +273,7 @@ export const nativeMetricIdleConfigurationReadbackSchema = z.tuple([
 ]);
 export const nativeMetricIdleTimingSchema = z.tuple([
   z.literal(0),
-  signed.max(480_000),
+  launchClock,
   integer.max(15),
   z.literal(0),
   signed.max(1_024),
@@ -316,6 +322,7 @@ export interface NativeMetricAdmissionEvidence {
     mode: "arrangement" | "session";
     requestedMetrics: readonly string[];
     timingPolicy: z.infer<typeof listeningTimingPolicySchema>;
+    launchWaitMs?: number | undefined;
     geometry: Pick<
       MetricListeningGeometry,
       | "sampleRate"
@@ -472,7 +479,7 @@ export const nativeMetricLaunchProofSchema = z
     ownership: nativeMetricOwnershipSchema,
     timing: nativeMetricCompactTimingSchema,
     clock: nativeHostClockRowSchema,
-    elapsedMs: z.number().finite().min(0).max(10_000),
+    elapsedMs: z.number().finite().min(0).max(MAX_NATIVE_METRIC_LAUNCH_WAIT_MS),
   })
   .superRefine((value, ctx) => {
     if (
@@ -766,7 +773,7 @@ export function nativeMetricEvidenceLaunchCoordinates(
     timing[5] !== armCounter ||
     timing[4] > g.vectorSize ||
     timing[1] < timing[4] ||
-    timing[1] > 10 * g.sampleRate ||
+    timing[1] > ((armed.config.launchWaitMs ?? 10_000) / 1000) * g.sampleRate ||
     timing[6] !== originCounter ||
     originCounter + g.totalSamples + g.vectorSize >= LIMIT ||
     launched.clock[4] < originCounter ||

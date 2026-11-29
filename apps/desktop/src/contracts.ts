@@ -732,6 +732,8 @@ export const desktopMonitorSchema = z.object({
   trackReference: z.string().min(1),
   displayName: z.string().max(128),
   ready: z.boolean(),
+  /** False once a device seen this session drops out, e.g. after it failed. */
+  connected: z.boolean(),
   armed: z.boolean(),
   /** Armed during playback; starts listening at the next stop and play. */
   pending: z.boolean(),
@@ -1302,7 +1304,10 @@ export const sessionSchema = z
       .max(MAX_LIVE_EVENTS_PER_SESSION)
       .default([]),
     /** Live track references whose monitors re-arm when their device connects. */
-    armedMonitorTracks: z.array(z.string().min(1).max(200)).max(256).default([]),
+    armedMonitorTracks: z
+      .array(z.string().min(1).max(200))
+      .max(256)
+      .default([]),
   })
   .superRefine((session, context) => {
     const instanceIds = session.activeAgents.map(({ id }) => id);

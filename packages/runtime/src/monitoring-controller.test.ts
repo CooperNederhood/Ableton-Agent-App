@@ -34,7 +34,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function harness(passBeats = 64) {
+function harness(passBeats = 64, launchWaitMs?: number) {
   const passes: {
     plan: MonitoringPassPlan;
     result: ReturnType<typeof deferred<unknown>>;
@@ -45,8 +45,10 @@ function harness(passBeats = 64) {
   const plans: (number | "playing")[] = [];
   const planned: string[][] = [];
   const budgets: (number | undefined)[] = [];
+  const waits: number[] = [];
   const controller = createMonitoringController({
     pollMs: 1,
+    ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
     plan: async ({ listenerIds, maxBars }) => {
       planned.push([...listenerIds]);
       budgets.push(maxBars);
@@ -63,7 +65,8 @@ function harness(passBeats = 64) {
         })),
       };
     },
-    arm: async ({ plan, sink }): Promise<MonitoringPassHandle> => {
+    arm: async ({ plan, sink, launchWaitMs: wait }) => {
+      waits.push(wait);
       const pass = {
         plan,
         sink,
@@ -79,10 +82,10 @@ function harness(passBeats = 64) {
         result: pass.result.promise,
         nativeLaunch: pass.launch.promise,
         disarm: pass.disarm,
-      };
+      } satisfies MonitoringPassHandle;
     },
   });
-  return { controller, passes, plans, planned, budgets };
+  return { controller, passes, plans, planned, budgets, waits };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -113,6 +116,26 @@ describe("monitoring controller", () => {
     const rearmed = await controller.read();
     expect(rearmed).toMatchObject({ status: "armed", startBeat: 32 });
     expect(rearmed.episodes).toEqual([]);
+  });
+
+  it("re-arms cleanly before the device stops waiting for play", async () => {
+    const { controller, passes, waits } = harness(64, 40);
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    expect(waits[0]).toBe(40);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    // The waiting pass was cancelled by the app, never timed out, and replaced.
+    expect(passes[0]!.disarm).toHaveBeenCalled();
+    expect(passes.length).toBeGreaterThan(1);
+    const view = controller.snapshot();
+    expect(view.status).not.toBe("failed");
+    expect(view.episodes).toEqual([]);
+
+    passes.at(-1)!.launch.resolve();
+    await settle();
+    expect(controller.snapshot().status).toBe("monitoring");
+    expect(passes.at(-1)!.disarm).not.toHaveBeenCalled();
+    await controller.disarm(undefined, context);
   });
 
   it("closes a monitor after maxBars and ends monitoring", async () => {

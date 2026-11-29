@@ -245,6 +245,7 @@ class MetricCapture {
   readonly #inactivityTimeout: number;
   readonly #drainTimeout: number;
   readonly #setupTimeout: number;
+  readonly #launchWait: number;
   readonly #stages = new Map<string, number>();
   readonly #gate: Promise<never>;
   #rejectGate!: (error: Error) => void;
@@ -411,9 +412,10 @@ class MetricCapture {
     this.#inactivityTimeout = policy.inactivityMs;
     this.#drainTimeout = policy.drainMs;
     this.#setupTimeout = policy.setupMs;
+    this.#launchWait = policy.launchWaitMs;
     this.#resultTimeout = timeout(
       input.resultTimeoutMs ?? policy.totalMs,
-      960_000,
+      1_500_000,
     );
     this.#verify(true);
     this.result = new Promise((resolve, reject) => {
@@ -1087,6 +1089,10 @@ class MetricCapture {
     )
       return;
     this.#launched = true;
+    if (this.#launchWait > 0) {
+      const now = performance.now();
+      for (const item of this.#selected) item.lastActivity = now;
+    }
     this.#event("completed", "launch");
     this.#resolveLaunch();
   }
@@ -1512,10 +1518,18 @@ class MetricCapture {
           this.#verify();
           {
             const now = performance.now();
-            if (!this.#launched && now - this.#startedAt > this.#setupTimeout)
+            // An armed monitoring pass may wait for the user to press play.
+            if (
+              !this.#launched &&
+              now - this.#startedAt >
+                this.#setupTimeout + (this.#allArmed ? this.#launchWait : 0)
+            )
               this.#deny("metric-stream-setup-timeout");
+            const waitingForPlay =
+              this.#launchWait > 0 && this.#allArmed && !this.#launched;
             for (const item of this.#selected)
               if (
+                !waitingForPlay &&
                 !item.terminal &&
                 now - item.lastActivity > this.#inactivityTimeout
               )

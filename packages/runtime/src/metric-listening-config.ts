@@ -39,6 +39,7 @@ export function createMetricCaptureBinding(input: {
   readonly requestedMetrics?: Readonly<
     NativeMetricListeningConfig["requestedMetrics"]
   >;
+  readonly launchWaitMs?: number;
 }): MetricCaptureBinding {
   const descriptor = structuredClone(input.descriptor);
   const registration = descriptor.registration;
@@ -143,6 +144,9 @@ export function createMetricCaptureBinding(input: {
       coordinates: "capture-local",
     },
     requestedMetrics,
+    ...(input.launchWaitMs === undefined
+      ? {}
+      : { launchWaitMs: input.launchWaitMs }),
     ...(requestedMetrics.includes("attacks")
       ? {
           attacks: {

@@ -6312,6 +6312,50 @@ describe("desktop adapter over the shared application", () => {
     await service.stop();
   });
 
+  it("keeps a listening device that dropped out visible as disconnected", async () => {
+    let found = ["drums"];
+    const monitors = {
+      registry: {
+        snapshot: () => ({
+          status: "off" as const,
+          tracks: [],
+          episodes: [],
+          nextSequence: 0,
+        }),
+        subscribe: () => () => undefined,
+        shutdown: async () => {},
+      },
+      discover: async () => ({
+        action: "inspect-listeners" as const,
+        listeners: found.map((listenerId) => ({
+          listenerId,
+          instanceId: `${listenerId}-instance`,
+          trackReference: `${listenerId}-track`,
+          deviceReference: `${listenerId}-device`,
+          displayName: "Machine Listening",
+          capabilities: [],
+          ready: true,
+          limitations: [],
+        })),
+        truncated: false,
+      }),
+    };
+    const { service } = await harness({}, { monitors: monitors as never });
+    await service.start();
+    await service.refreshMonitors();
+
+    found = [];
+    expect((await service.refreshMonitors()).listeners).toMatchObject([
+      { trackReference: "drums-track", connected: false, ready: false },
+    ]);
+
+    found = ["drums"];
+    expect((await service.refreshMonitors()).listeners).toMatchObject([
+      { trackReference: "drums-track", connected: true, ready: true },
+    ]);
+    await service.stop();
+  });
+
   it("remembers armed monitor tracks and re-arms them when devices reconnect", async () => {
     const signals = new FakeSignalRuntime();
     let armed: string[] = [];

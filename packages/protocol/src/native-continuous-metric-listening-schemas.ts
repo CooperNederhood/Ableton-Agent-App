@@ -24,6 +24,7 @@ import {
   validateNativeMetricDspReceiptEvidence,
   validateNativeMetricReadyEvidence,
   validateNativeMetricArmEvidence,
+  MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   type NativeMetricListeningExpectation,
 } from "./native-metric-listening-schemas.js";
 import { listeningTimingPolicySchema } from "./listening-timing-schemas.js";
@@ -69,6 +70,13 @@ export const nativeContinuousMetricListeningConfigSchema = z
       .min(1)
       .max(MAX_METRIC_RECORD_PENDING_CHUNKS),
     maxChunkBytes: z.literal(MAX_METRIC_RECORD_CHUNK_BYTES),
+    /** How long an armed pass waits for playback; defaults to 10 seconds. */
+    launchWaitMs: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_NATIVE_METRIC_LAUNCH_WAIT_MS)
+      .optional(),
   })
   .superRefine((value, ctx) => {
     const g = value.geometry;

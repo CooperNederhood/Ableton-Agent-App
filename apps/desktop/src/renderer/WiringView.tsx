@@ -66,6 +66,7 @@ const PARAMETER_RESULT_LIMIT = 200;
 // ── Monitor helpers shared with the toolbar ──────────────────────────────
 
 export function monitorStateLabel(monitor: DesktopMonitor): string {
+  if (!monitor.connected) return "Disconnected · reload the device in Live";
   if (!monitor.ready) return "Device not ready";
   if (monitor.pending) return "Armed · waiting for play";
   switch (monitor.state) {

@@ -466,7 +466,8 @@ function createMetricRuntime({
               (control.config.geometry.totalSamples /
                 control.config.geometry.sampleRate) *
                 1000 +
-              20000,
+              20000 +
+              (control.config.launchWaitMs ?? 0),
             maxObservationBytes: protocol.MAX_METRIC_OBSERVATION_BYTES,
           });
           nativeEpoch = epoch;

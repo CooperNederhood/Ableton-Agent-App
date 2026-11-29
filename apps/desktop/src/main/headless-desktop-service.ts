@@ -370,6 +370,15 @@ export class HeadlessDesktopService implements DesktopService {
   #monitorListeners: Awaited<
     ReturnType<ListeningMonitors["discover"]>
   >["listeners"] = [];
+  /** Devices seen earlier in this app session that are no longer connected. */
+  #lostMonitors: {
+    sessionId: string | undefined;
+    listeners: {
+      listenerId: string;
+      trackReference: string;
+      displayName: string;
+    }[];
+  } = { sessionId: undefined, listeners: [] };
   #monitorError: string | undefined;
   #sessions: DesktopSession[] = [];
   readonly #listeningJobs = new Map<string, DesktopListeningJob>();
@@ -5680,7 +5689,9 @@ export class HeadlessDesktopService implements DesktopService {
     this.#assertAccepting();
     const monitors = this.#requireMonitors();
     try {
-      const found = await monitors.discover(this.#monitorContext());
+      const context = this.#monitorContext();
+      const found = await monitors.discover(context);
+      this.#rememberLostMonitors(context.sessionId, found.listeners);
       this.#monitorListeners = found.listeners;
       this.#monitorError = undefined;
       await this.#restoreArmedMonitors(monitors);
@@ -5814,6 +5825,30 @@ export class HeadlessDesktopService implements DesktopService {
     );
   }
 
+  // A device that fails frees itself and disconnects; keep showing it so the
+  // user knows to reload it instead of seeing it silently vanish.
+  #rememberLostMonitors(
+    sessionId: string,
+    found: readonly { trackReference: string }[],
+  ): void {
+    const present = new Set(found.map(({ trackReference }) => trackReference));
+    const previous =
+      this.#lostMonitors.sessionId === sessionId
+        ? [...this.#lostMonitors.listeners, ...this.#monitorListeners]
+        : [];
+    const lost = new Map<
+      string,
+      { listenerId: string; trackReference: string; displayName: string }
+    >();
+    for (const { listenerId, trackReference, displayName } of previous)
+      if (!present.has(trackReference))
+        lost.set(trackReference, { listenerId, trackReference, displayName });
+    this.#lostMonitors = {
+      sessionId,
+      listeners: [...lost.values()].slice(0, 64),
+    };
+  }
+
   /** Re-arms connected monitors on tracks the user left armed in this session. */
   async #restoreArmedMonitors(monitors: ListeningMonitors): Promise<void> {
     const saved = new Set(this.#activeSession()?.armedMonitorTracks ?? []);
@@ -5853,7 +5888,9 @@ export class HeadlessDesktopService implements DesktopService {
       const next = [...tracks].slice(0, 256);
       if (
         next.length === session.armedMonitorTracks.length &&
-        next.every((track, index) => track === session.armedMonitorTracks[index])
+        next.every(
+          (track, index) => track === session.armedMonitorTracks[index],
+        )
       )
         return;
       await this.#replaceActiveProductionSession({
@@ -5900,6 +5937,7 @@ export class HeadlessDesktopService implements DesktopService {
         trackReference: listener.trackReference,
         displayName: listener.displayName,
         ready: listener.ready,
+        connected: true,
       })),
       ...(view?.tracks ?? [])
         .filter(
@@ -5911,8 +5949,17 @@ export class HeadlessDesktopService implements DesktopService {
           trackReference: trackReference as string,
           displayName: "",
           ready: true,
+          connected: true,
         })),
     ];
+    if (this.#lostMonitors.sessionId === this.#activeAppSessionId) {
+      const shown = new Set(
+        listeners.map(({ trackReference }) => trackReference),
+      );
+      for (const listener of this.#lostMonitors.listeners)
+        if (!shown.has(listener.trackReference))
+          listeners.push({ ...listener, ready: false, connected: false });
+    }
     return {
       available: registry !== undefined,
       status: view?.status ?? "off",

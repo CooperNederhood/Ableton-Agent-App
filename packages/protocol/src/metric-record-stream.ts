@@ -27,6 +27,7 @@ import {
   METRIC_CONTINUOUS_LISTENING_CAPABILITY,
 } from "./metric-continuous-geometry.js";
 import {
+  MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   nativeMetricCompactTimingSchema,
   nativeMetricLaunchProofSchema,
   nativeMetricOwnershipSchema,
@@ -1182,7 +1183,7 @@ export async function verifyMetricRecordStreamManifest(
     timing[5] - before.frames.at(-1)![4] > g.sampleRate ||
     timing[4] > g.vectorSize ||
     timing[1] < timing[4] ||
-    timing[1] > 10 * g.sampleRate ||
+    timing[1] > (MAX_NATIVE_METRIC_LAUNCH_WAIT_MS / 1000) * g.sampleRate ||
     timing[5] + timing[1] - timing[4] !== g.startSample ||
     g.endSample + g.vectorSize >= 2 ** 44 ||
     launch.clock[4] < g.startSample ||

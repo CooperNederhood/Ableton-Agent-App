@@ -601,6 +601,7 @@ describe("desktop component interactions", () => {
       trackReference: "track-1",
       displayName: "Drums",
       ready: true,
+      connected: true,
       armed: false,
       pending: false,
       state: null,

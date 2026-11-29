@@ -77,6 +77,7 @@ async function controllerHarness({
   timingPolicy = { mode: "descriptive", maxClockDisagreementSamples: 64 },
   totalSamples = 9000,
   deadlineMs = 10000,
+  launchWaitMs,
   streamSend,
 } = {}) {
   const codec = await loadCodec();
@@ -115,6 +116,7 @@ async function controllerHarness({
       coordinates: "capture-local",
     },
     requestedMetrics,
+    ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
     ...(requestedMetrics.includes("attacks")
       ? { attacks: { thresholdDb: 6, minSpacingSamples: 4800 } }
       : {}),
@@ -2198,6 +2200,23 @@ test("launch waits for a native clock at or beyond the observed DSP origin", asy
     "native_launch_binding_operands",
     "completed",
   ]);
+  const stream = await verifiedStream(h);
+  assert.equal(stream.metric("level").status, "complete");
+});
+
+test("an armed monitoring pass waits past 10 seconds for play", async () => {
+  const h = await controllerHarness({ deadlineMs: 60000, launchWaitMs: 30000 });
+  await h.until(() => h.replies.some((r) => r.payload.status === "ready"));
+  h.controller.arm(h.arm);
+  await h.until(() => h.replies.some((r) => r.payload.status === "armed"));
+  const armedAt = h.now;
+  await h.until(() => h.now - armedAt > 12000, 48000 * 13);
+  assert.equal(h.controller.snapshot().reason, null);
+  assert.equal(h.controller.snapshot().state, "armed");
+  h.startPlayback();
+  await h.until(() => h.controller.snapshot().state === "completed");
+  const launch = h.results.find(({ payload }) => payload.nativeLaunch);
+  assert.ok(launch.payload.nativeLaunch.elapsedMs > 10000);
   const stream = await verifiedStream(h);
   assert.equal(stream.metric("level").status, "complete");
 });

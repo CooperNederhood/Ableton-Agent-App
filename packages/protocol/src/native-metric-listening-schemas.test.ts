@@ -26,6 +26,7 @@ import {
   nativeMetricLaunchCoordinates,
   snapshotNativeMetricListeningExpectation,
   NATIVE_METRIC_LISTENING_SCOPE,
+  MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   type NativeMetricListeningExpectation,
 } from "./native-metric-listening-schemas.js";
 import { createSyntheticNativeListeningFixtureV2 } from "./testing.js";
@@ -1170,7 +1171,7 @@ describe("shared source proof independent of all metric outputs", () => {
     const arm = structuredClone(f.proof.armed);
     arm.receipt.elapsedMs = 1001;
     expect(nativeMetricArmProofSchema.safeParse(arm).success).toBe(false);
-    f.proof.launched.elapsedMs = 10001;
+    f.proof.launched.elapsedMs = MAX_NATIVE_METRIC_LAUNCH_WAIT_MS + 1;
     expect(
       nativeMetricLaunchProofSchema.safeParse(f.proof.launched).success,
     ).toBe(false);

@@ -8,12 +8,14 @@ export function hostTimingCode({
   captureDelay = 0,
   nativeVersion = 1,
   musicalLevels = false,
+  armedWaitSeconds = 10,
 } = {}) {
   if (nativeVersion === 2)
     return descriptiveHostTimingCode({
       extraState,
       beforeOutputs,
       musicalLevels,
+      armedWaitSeconds,
     });
   if (musicalLevels) throw new Error("unsupported_musical_level_timing");
   if (nativeVersion !== 1) throw new Error("unsupported_native_version");
@@ -136,6 +138,12 @@ export function descriptiveFinitePredicate(suffix) {
 
 // Exact 2^44 comparisons without a wide Gen literal. Keep positivity/integer
 // checks at their original call sites; >= is not !< for unordered inputs.
+/**
+ * DSP backstop for a metric pass that never hears play. Monitoring arms while
+ * stopped; the controller enforces the requested wait (10 s by default).
+ */
+export const METRIC_ARMED_WAIT_SECONDS = 600;
+
 export function descriptiveCounterBound(value, atOrAbove = false) {
   return `floor((${value}) / 1048576) ${atOrAbove ? ">=" : "<"} 16777216`;
 }
@@ -162,6 +170,7 @@ export function descriptiveHostTimingCode({
   extraState = "",
   beforeOutputs = "",
   musicalLevels = false,
+  armedWaitSeconds = 10,
 } = {}) {
   return `${DESCRIPTIVE_PARAMETERS}
 ${musicalLevels ? `${MUSICAL_LEVEL_PARAMETERS}\n` : ""}History seenEpoch(0); History clock(0); History armed(0); History active(0);
@@ -200,7 +209,7 @@ if (newRequest) {
    passTotal = totalSamples; passHop = hopSamples; passTempo = tempoBpm;
    passFraction = startBeatFraction; passVector = captureVector; passRate = samplerate;${musicalLevels ? "\n   passLevelVersion = levelConfigurationVersion; passReportStartBeat = reportStartBeat;\n   passReportEndBeat = reportEndBeat; passReportRows = reportRowCount;" : ""}
    if (!(configValid)) { rejected = 13; }
-   else if (!(counterValid) || ${descriptiveCounterBound("in4 + 10 * samplerate + reportSamples + captureVector", true)}) { rejected = 12; }
+   else if (!(counterValid) || ${descriptiveCounterBound(`in4 + ${armedWaitSeconds} * samplerate + reportSamples + captureVector`, true)}) { rejected = 12; }
    else if (!(phaseValid) || periodicPhase != previousPhase || stablePhaseSamples < captureVector) { rejected = 1; }
    else if (retainedSamples < captureVector) { rejected = 10; }
    else { armed = 1; sealedEpoch = seenEpoch; }
@@ -218,7 +227,7 @@ if ((armed > 0 || active > 0) &&
 if ((armed > 0 || active > 0) && !(phaseValid)) {
  armed = 0; active = 0; rejected = 14;
 }
-if (armed > 0 && clock >= 10 * passRate) { armed = 0; rejected = 2; }
+if (armed > 0 && clock >= ${armedWaitSeconds} * passRate) { armed = 0; rejected = 2; }
 beatSamples = passTempo > 0 ? passRate * 60 / passTempo : 1;
 if (armed > 0 && periodicPhase != previousPhase) {
  phaseDistance = periodicPhase - passFraction;

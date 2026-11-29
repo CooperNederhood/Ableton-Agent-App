@@ -1979,7 +1979,7 @@ export function createListeningRuntimeHost(
         monitoringPlans.set(plan, snapshot);
         return plan;
       }),
-    arm: ({ plan, passId, sink, context }) =>
+    arm: ({ plan, passId, sink, launchWaitMs, context }) =>
       stage("monitoring-arm", context, async () => {
         const snapshot = monitoringPlans.get(plan)!;
         const timingPolicy = listeningTimingPolicySchema.parse(
@@ -1990,6 +1990,7 @@ export function createListeningRuntimeHost(
           const targetIndex = track.kind === "master" ? null : track.index;
           return createMetricCaptureBinding({
             requestedMetrics: ["mel-bands"],
+            launchWaitMs,
             descriptor,
             tempoBpm: plan.alignment.tempoBpm,
             timingPolicy,
@@ -2014,7 +2015,11 @@ export function createListeningRuntimeHost(
             : {}),
           bindings,
           streamSink: sink,
-          deadlines: { setupMs: 120_000, inactivityMs: 120_000 },
+          deadlines: {
+            setupMs: 120_000,
+            inactivityMs: 120_000,
+            launchWaitMs,
+          },
         });
         void capture.result.catch(() => {});
         return {

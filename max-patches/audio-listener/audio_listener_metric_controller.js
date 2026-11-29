@@ -1278,7 +1278,8 @@ function createMetricController(options) {
         admission.nativeEpoch > epochHighWater &&
         Number.isFinite(admission.deadlineMs) &&
         admission.deadlineMs > started &&
-        admission.deadlineMs <= started + 720000,
+        admission.deadlineMs <=
+          started + 720000 + (command.config.launchWaitMs ?? 0),
       "metric_admission_required",
     );
     const ownership = {
@@ -2076,7 +2077,10 @@ function createMetricController(options) {
       emit(p, "launch", "queued");
       emit(p, "launch", "started");
     } else if (p.state === "armed") {
-      requireValue(now - p.armStarted < 10000, "metric_launch_timeout");
+      requireValue(
+        now - p.armStarted < (p.config.launchWaitMs ?? 10000),
+        "metric_launch_timeout",
+      );
       const timing = p.samples.currentEpoch.timing.at(-1)?.raw;
       if (!timing || timing[1] < 0 || p.lastClock[0] !== 1) return;
       if (p.lastClock[4] < timing[6]) {

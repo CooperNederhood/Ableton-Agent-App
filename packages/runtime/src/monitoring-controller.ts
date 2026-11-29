@@ -5,6 +5,7 @@ import type {
 } from "@ableton-agent/application";
 import type { NonBlockingObservabilityRecorder } from "@ableton-agent/observability";
 import {
+  MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   MonitoringObserver,
   type ListeningFeature,
   type ListeningMusicalAlignment,
@@ -64,11 +65,20 @@ export interface MonitoringControllerDependencies {
     readonly plan: MonitoringPassPlan;
     readonly passId: string;
     readonly sink: MetricRecordStagedSink;
+    /** How long the armed pass waits for the user to press play. */
+    readonly launchWaitMs: number;
     readonly context: ListeningExecutionContext;
   }): Promise<MonitoringPassHandle>;
   readonly telemetry?: Pick<NonBlockingObservabilityRecorder, "enqueue">;
   readonly pollMs?: number;
+  readonly launchWaitMs?: number;
 }
+
+/**
+ * The listening device frees itself if play never comes, so a crashed app
+ * cannot leave it armed forever. The controller re-arms before that happens.
+ */
+const REARM_MARGIN_MS = 30_000;
 
 export interface MonitoringRegistry extends ListeningMonitoringPort {
   /** Current state without waiting. */
@@ -135,6 +145,12 @@ export function createMonitoringController(
   dependencies: MonitoringControllerDependencies,
 ): MonitoringRegistry {
   const pollMs = dependencies.pollMs ?? 500;
+  const launchWaitMs =
+    dependencies.launchWaitMs ?? MAX_NATIVE_METRIC_LAUNCH_WAIT_MS;
+  const rearmAfterMs = Math.max(
+    launchWaitMs - REARM_MARGIN_MS,
+    Math.ceil(launchWaitMs / 2),
+  );
   const monitors = new Map<string, Monitor>();
   const episodes: {
     sequence: number;
@@ -310,6 +326,7 @@ export function createMonitoringController(
         plan: pass,
         passId,
         sink,
+        launchWaitMs,
         context: passContext,
       });
       record("armed", {
@@ -331,12 +348,20 @@ export function createMonitoringController(
         },
         () => {},
       );
+      // Cancel cleanly and re-arm before the device's play wait runs out.
+      const armed = handle;
+      const rearm = setTimeout(() => {
+        if (launched || replan) return;
+        replan = true;
+        void armed.disarm().catch(() => {});
+      }, rearmAfterMs);
       let failure: unknown;
       try {
         await handle.result;
       } catch (cause) {
         failure = cause;
       }
+      clearTimeout(rearm);
       handle = undefined;
       if (signal.aborted) break;
       const bars = Math.max(0, ...sealed.values());

@@ -33,6 +33,7 @@ describe("continuous metric capture deadlines", () => {
       inactivityMs: 3000,
       drainMs: 4000,
       cleanupMs: 5000,
+      launchWaitMs: 0,
       totalMs: 191000,
     });
   });

@@ -258,7 +258,11 @@ runs the loop:
    `monitoringPassBars`). When every armed monitor has a `maxBars` budget,
    the pass ends after the largest one, so it finishes on its own instead of
    being cancelled mid-capture. While Live is playing, it waits and retries. Arming or disarming
-   a track while a pass is armed but not yet playing re-plans it.
+   a track while a pass is armed but not yet playing re-plans it. An armed
+   pass waits for play for up to `MAX_NATIVE_METRIC_LAUNCH_WAIT_MS` (10
+   minutes; capture listening keeps its 10-second default via
+   `launchWaitMs`). Shortly before that the controller cancels and re-arms,
+   so the device never times out and disconnects while the user is idle.
 2. Arm the listeners with a streaming sink
    (`packages/runtime/src/monitoring-stream.ts`), which seals each complete bar
    into a mel-band vector per track.
@@ -277,7 +281,9 @@ runs the loop:
 
 `createMonitoringController` returns a `MonitoringRegistry`: the tool port plus
 `snapshot()` and `subscribe()`, which the Desktop app uses to show status and
-to route episodes to wired agents. The match threshold
+to route episodes to wired agents. A listening device that drops out of Live
+stays listed as disconnected ("reload the device in Live") instead of
+silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
 

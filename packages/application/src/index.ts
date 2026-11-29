@@ -1423,18 +1423,27 @@ function waitForSessionCompletion(session: CopilotSessionAdapter): {
   readonly promise: Promise<CopilotResponse | undefined>;
   dispose(): void;
 } {
-  let lastAssistantMessage: CopilotResponse | undefined;
+  // A turn can hold several assistant messages (text, a tool call such as
+  // ask_user, more text); the chat shows all of them, so keep all of them.
+  let assistantMessages: string[] | undefined;
   let unsubscribe: () => void = () => {};
   const promise = new Promise<CopilotResponse | undefined>(
     (resolve, reject) => {
       unsubscribe = session.on((event) => {
         if (event.type === "assistant.message" && event.agentId === undefined) {
-          lastAssistantMessage = { data: { content: event.data.content } };
+          assistantMessages ??= [];
+          if (event.data.content.trim() !== "") {
+            assistantMessages.push(event.data.content);
+          }
         } else if (
           event.type === "session.idle" &&
           event.data.mode !== "autopilot"
         ) {
-          resolve(lastAssistantMessage);
+          resolve(
+            assistantMessages === undefined
+              ? undefined
+              : { data: { content: assistantMessages.join("\n\n") } },
+          );
         } else if (event.type === "session.error") {
           const error = new Error(event.data.message);
           if (event.data.stack !== undefined) error.stack = event.data.stack;

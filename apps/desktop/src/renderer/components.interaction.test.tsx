@@ -31,6 +31,7 @@ import {
   Workspace,
   type WorkspaceSidebarWidths,
 } from "./App";
+import { ArmAllButton } from "./WiringView";
 import { listeningFailureFixture } from "./test-fixtures/listening-failure.js";
 import {
   pendingListeningFixture,
@@ -581,6 +582,46 @@ describe("desktop component interactions", () => {
       }
     },
   );
+
+  it("shows Arming… and blocks a second click while monitors arm", async () => {
+    let finish!: () => void;
+    const arm = vi.fn(
+      () =>
+        new Promise<never>((resolve) => {
+          finish = () => resolve(undefined as never);
+        }),
+    );
+    const previous = window.desktop;
+    window.desktop = {
+      ...desktopApi(),
+      monitors: { ...desktopApi().monitors, arm },
+    };
+    const monitor = {
+      listenerId: "listener-1",
+      trackReference: "track-1",
+      displayName: "Drums",
+      ready: true,
+      armed: false,
+      pending: false,
+      state: null,
+      periodBars: null,
+      lastBar: null,
+    };
+    try {
+      await act(async () =>
+        root.render(<ArmAllButton monitors={[monitor]} onError={vi.fn()} />),
+      );
+      await clickAria(container, "Arm all monitors, 0 of 1 armed");
+      const control = container.querySelector("button")!;
+      expect(control.textContent).toContain("Arming…");
+      expect(control.disabled).toBe(true);
+      await act(async () => finish());
+      expect(control.textContent).toContain("Arm all");
+      expect(arm).toHaveBeenCalledOnce();
+    } finally {
+      window.desktop = previous;
+    }
+  });
 
   describe.each<ListeningStartAction>([
     "play-session-and-listen",

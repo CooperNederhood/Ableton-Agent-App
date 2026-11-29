@@ -2969,12 +2969,12 @@ export function ConnectionHeader({
             : "Waiting for snapshot"}
         </small>
       </div>
-      <MonitorArmMenu
-        state={state}
-        dispatch={dispatch}
-        onError={(error, fallback) => eventError(dispatch, error, fallback)}
-      />
       <div className="header-controls">
+        <MonitorArmMenu
+          state={state}
+          dispatch={dispatch}
+          onError={(error, fallback) => eventError(dispatch, error, fallback)}
+        />
         <select
           className="profile-selector scope-chip"
           data-scope="profile"
@@ -9500,7 +9500,9 @@ export function Composer({
             <small className="composer-mode-hint">
               {agentMode === "plan"
                 ? "Plan · the agent writes a plan you can review in the Inspector. ⇧Tab to switch."
-                : "Interactive · the agent can edit your Live set. ⇧Tab to switch."}
+                : activeAgent.autoApprove
+                  ? "Interactive · YOLO on: edits run without asking. /yolo off to stop."
+                  : "Interactive · the agent can edit your Live set. ⇧Tab to switch."}
             </small>
           ) : (
             <span />

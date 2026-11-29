@@ -104,19 +104,21 @@ function armSummary(monitors: readonly DesktopMonitor[]): {
 
 function useMonitorActions(onError: ReportError): {
   busy: boolean;
+  pending: "arm" | "disarm" | undefined;
   setArmed: (armed: boolean, listenerIds?: string[]) => void;
 } {
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"arm" | "disarm">();
   return {
-    busy,
+    busy: pending !== undefined,
+    pending,
     setArmed: (armed, listenerIds) => {
-      setBusy(true);
+      setPending(armed ? "arm" : "disarm");
       const api = window.desktop.monitors;
       void (armed ? api.arm(listenerIds) : api.disarm(listenerIds))
         .catch((error: unknown) =>
           onError(error, armed ? "Could not arm" : "Could not disarm"),
         )
-        .finally(() => setBusy(false));
+        .finally(() => setPending(undefined));
     },
   };
 }
@@ -131,9 +133,17 @@ export function ArmAllButton({
   disabled?: boolean;
   onError: ReportError;
 }): React.JSX.Element {
-  const { busy, setArmed } = useMonitorActions(onError);
+  const { busy, pending, setArmed } = useMonitorActions(onError);
   const summary = armSummary(monitors);
   const disarm = summary.ready > 0 && summary.armed === summary.ready;
+  const label =
+    pending === "arm"
+      ? "Arming…"
+      : pending === "disarm"
+        ? "Disarming…"
+        : disarm
+          ? "Disarm all"
+          : "Arm all";
   return (
     <button
       type="button"
@@ -143,7 +153,7 @@ export function ArmAllButton({
       onClick={() => setArmed(!disarm)}
     >
       <span className={`led ${summary.led}`} aria-hidden="true" />
-      {disarm ? "Disarm all" : "Arm all"}
+      {label}
       <span className="tabular">
         {summary.armed}/{summary.ready}
       </span>
@@ -695,15 +705,14 @@ export function WiringView({
           />
         )}
         <span className="wiring-spacer" />
-        {state.connection.state === "connected" &&
-          !state.connection.saved && (
-            <span
-              className="wiring-muted"
-              title="Wiring is kept with a saved Live Set. Untitled sets start fresh."
-            >
-              Save your Live Set to keep this Wiring
-            </span>
-          )}
+        {state.connection.state === "connected" && !state.connection.saved && (
+          <span
+            className="wiring-muted"
+            title="Wiring is kept with a saved Live Set. Untitled sets start fresh."
+          >
+            Save your Live Set to keep this Wiring
+          </span>
+        )}
         {inactiveDefinitions.length > 0 && (
           <span className="wiring-muted tabular">
             {inactiveDefinitions.length} inactive{" "}

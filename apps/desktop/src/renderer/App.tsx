@@ -2728,14 +2728,14 @@ export function LiveSetTransitionModal({
   };
 
   return (
-    <div className="project-transition-backdrop">
+    <div className="profile-conflict-backdrop" role="presentation">
       <section
-        className="project-transition-modal"
+        className="profile-conflict-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-transition-title"
       >
-        <h1 id="project-transition-title">Live Set changed</h1>
+        <h2 id="project-transition-title">Live Set changed</h2>
         <p>
           Ableton is now using <strong>{transition.liveSet.liveSetName}</strong>
           .
@@ -2762,7 +2762,23 @@ export function LiveSetTransitionModal({
           </p>
         )}
         {error !== undefined && <p className="error">{error}</p>}
-        <div className="project-transition-actions">
+        <div className="profile-conflict-actions">
+          {transition.decisions.includes("keep-existing-canonical") && (
+            <button
+              disabled={submitting}
+              onClick={() => void resolve("keep-existing-canonical")}
+            >
+              Keep existing session canonical
+            </button>
+          )}
+          {transition.decisions.includes("start-fresh") && (
+            <button
+              disabled={submitting}
+              onClick={() => void resolve("start-fresh")}
+            >
+              Start fresh
+            </button>
+          )}
           {transition.decisions.includes("resume-associated") && (
             <button
               className="primary"
@@ -2791,22 +2807,6 @@ export function LiveSetTransitionModal({
               onClick={() => void resolve("make-current-canonical")}
             >
               Make current session canonical
-            </button>
-          )}
-          {transition.decisions.includes("keep-existing-canonical") && (
-            <button
-              disabled={submitting}
-              onClick={() => void resolve("keep-existing-canonical")}
-            >
-              Keep existing session canonical
-            </button>
-          )}
-          {transition.decisions.includes("start-fresh") && (
-            <button
-              disabled={submitting}
-              onClick={() => void resolve("start-fresh")}
-            >
-              Start fresh
             </button>
           )}
         </div>

@@ -289,9 +289,9 @@ for (const rate of [44100, 48000]) {
 test("opt-in is explicit and every default shipping graph/source remains byte-identical", () => {
   for (const [version, expected] of [
     [1, "d102081c366e48f040661f4d08d0ae8c597f8549ee0493a341c3f0fd2fe4473e"],
-    [2, "c97ded54e5a62f7a63586ed35c6ebff712a0f9ca11b9139c7126c27f1828ec70"],
-    [3, "c97ded54e5a62f7a63586ed35c6ebff712a0f9ca11b9139c7126c27f1828ec70"],
-    [4, "c468d0246fa296e4d4badca3b6e79fcfe2f9e77213d4c63ce2f4754c463a1174"],
+    [2, "190f0dfc18e0e5932792ed10f3b08b8450c97d65b568ec2a719c227f0e28ca1f"],
+    [3, "190f0dfc18e0e5932792ed10f3b08b8450c97d65b568ec2a719c227f0e28ca1f"],
+    [4, "35beca637f792fcac44a69ef13dcb0724bbdaf18792a32c25a08d33c998cd2ba"],
   ])
     assert.equal(
       hash(JSON.stringify(nativeRuntimeDocuments({ nativeVersion: version }))),
@@ -299,11 +299,11 @@ test("opt-in is explicit and every default shipping graph/source remains byte-id
     );
   assert.equal(
     hash(descriptiveEnvelopeCode({ configurationReadback: true })),
-    "a1626464bbcdce928c73b68188bc76cacd4a155d18bfef1ba5870683bd1c791a",
+    "c4039f500b1f51e75b8278cd5296748ce9b51b337d7469210f9c0b8b1360931b",
   );
   assert.equal(
     hash(retainedNativeEnvelopeSource().code),
-    "bed49d8baac732486bc7dc19cd3e1aa9f98370b64ceae8395e8e588fc5d5c62a",
+    "68ba8bf454ebf647b39fbe0e35680f5789a5685c7441b1c206c3a1c27298f526",
   );
   assert.equal(
     musicalEnvelopeDocument().patcher.boxes[0].box.code,

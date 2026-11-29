@@ -7,7 +7,7 @@ export const NATIVE_MEL_GEN_PINS = Object.freeze({
   "audio_listener_native_clock.gendsp":
     "cc072d2bc9f529740db48e66d94417bc072d041a75cd537bc3328207ef93bbb3",
   "audio_listener_native_envelope.gendsp":
-    "52aa5936ab232495208309ca7d23026ae44aef324209a9eaf58e2926e248403f",
+    "df0249e6182254ecf9ca57584c0dc5252b5d9c04234450a603559a06908533af",
 });
 
 function object(value: unknown): Record<string, unknown> {

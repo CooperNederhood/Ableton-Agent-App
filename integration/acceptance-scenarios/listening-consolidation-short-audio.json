@@ -73,8 +73,7 @@
           "name": "capture",
           "parameters": {
             "sourceId": "session-short-audio",
-            "sampleRate": 48000,
-            "expectedFrames": 90000,
+            "expectedSeconds": 1.875,
             "metricFamilies": "level,spectral-centroid,attacks,mel-bands,pitch,spectral-shape"
           }
         }

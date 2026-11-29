@@ -22,7 +22,7 @@ const code = (document) => document.patcher.boxes[0].box.code;
 const current = () => nativeRuntimeDocuments({ nativeVersion: 2 });
 const envelope = () => code(current()[genName]);
 const canonicalAssignment =
-  "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 : in1;\n";
+  "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 :\n in1 >= 1 && (in1 - 1) * samplerate * 60 < captureVector * tempoBpm ? in1 - 1 : in1;\n";
 
 function fixture({
   rate = 48000,
@@ -53,7 +53,11 @@ function fixture({
     const nativeCounter = counterOverride ?? counter;
     const [left, right] = source(nativeCounter);
     const expected = gold.step(
-      referencePhase >= 1 && referencePhase - 1 <= 1e-9 ? 0 : referencePhase,
+      referencePhase >= 1 && referencePhase - 1 <= 1e-9
+        ? 0
+        : referencePhase >= 1 && (referencePhase - 1) * rate * 60 < 64 * tempo
+          ? referencePhase - 1
+          : referencePhase,
       left,
       right,
       nativeCounter,
@@ -171,10 +175,10 @@ for (const rate of [44100, 48000]) {
     assert.equal(cancelled.row[5], 0);
     assert.equal(cancelled.row[22], 0);
   });
-  test(`sub-nanophase upper endpoint aliases zero without changing exact capture at ${rate}`, () => {
-    // Native classification proves >1 with nano-excess rounding to zero;
-    // these representative doubles are not claimed as the recorded bits.
-    for (const phase of [1 + 2 ** -52, 1 + 1e-12, 1 + 2 ** -30]) {
+  test(`upper endpoint excess aliases or wraps without changing exact capture at ${rate}`, () => {
+    // Nano-excess aliases zero (native classification); larger excess within
+    // one host vector wraps by one beat and must still be continuous.
+    for (const phase of [1 + 2 ** -52, 1 + 1e-12, 1 + 2 ** -30, 1 + 2 ** -29]) {
       const f = fixture({ rate, total: rate });
       f.to(128 + rate / 2 - 1);
       f.advance(phase);
@@ -184,7 +188,7 @@ for (const rate of [44100, 48000]) {
       assert.equal(f.row[12], rate);
       assert.equal(f.rows.length, 10);
     }
-    for (const phase of [1 + 2 ** -29, 1.00001, -(2 ** -52)]) {
+    for (const phase of [1.00001, 1.25, -(2 ** -52)]) {
       const f = fixture({ rate, total: rate });
       f.to(128 + rate / 2 - 1);
       assert.equal(f.advance(phase)[4], 14);
@@ -205,7 +209,7 @@ test("archive differs only in bounded endpoint normalization and elapsed-sample 
   assert.ok(text.includes(canonicalAssignment));
   assert.equal(
     (text.match(/\bin1\b/g) ?? []).length,
-    3,
+    canonicalAssignment.match(/\bin1\b/g).length,
     "raw phase appears only in the bounded endpoint selector",
   );
   for (const fragment of [
@@ -416,5 +420,37 @@ for (const rate of [44100, 48000]) {
     assert.equal(launched[5], 1, "active");
     assert.equal(launched[1], 128, "launch clock is the first moving sample");
     assert.equal(launched[6], 0, "no phase offset is assumed");
+  });
+}
+
+// Measured in Live 11 at 128 BPM / 44.1 kHz (20671.875 samples per beat): the
+// host vector starting just past a beat end reported 20672 / 20671.875, i.e.
+// Live wraps the phase one 64-sample vector late.
+function lateWrappingLivePhase(beatSamples, alignment) {
+  return (tick) => {
+    if (tick < 128) return 0.75;
+    const position = (tick - 128) / beatSamples;
+    const vectorStart =
+      128 + Math.floor((tick - 128 + alignment) / 64) * 64 - alignment;
+    const beforeVector = Math.max(0, vectorStart - 1 - 128) / beatSamples;
+    return position - Math.floor(beforeVector);
+  };
+}
+
+for (const alignment of [0, 32]) {
+  test(`late phase wrap at a fractional beat end completes a 128 BPM pass at 44100 (vector alignment ${alignment})`, () => {
+    const rate = 44100;
+    const total = 2 * rate;
+    const phase = lateWrappingLivePhase((rate * 60) / 128, alignment);
+    const f = fixture({ rate, tempo: 128, total, compare: false });
+    let wrapped = 0;
+    while (f.clock < 128 + 64 + total + 2 * (rate / 10)) {
+      const value = phase(f.clock + 1);
+      if (value >= 1) wrapped++;
+      f.advance(value);
+      assert.equal(f.row[4], 0, `not rejected at ${f.clock}`);
+    }
+    assert.ok(wrapped > 0, "the model reports phase past 1");
+    assert.equal(f.row[12], total);
   });
 }

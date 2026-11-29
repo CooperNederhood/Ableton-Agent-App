@@ -645,9 +645,9 @@ export function createDefaultAssertions(): AssertionRegistry {
           capture.missingRecords === 0 &&
           capture.cleanupComplete &&
           capture.failure === null &&
-          capture.sampleRate === parameters.sampleRate &&
+          (capture.sampleRate === 44100 || capture.sampleRate === 48000) &&
           capture.endSample - capture.startSample ===
-            parameters.expectedFrames &&
+            Math.round(Number(parameters.expectedSeconds) * capture.sampleRate) &&
           families.every((family) => capture.metricFamilies.includes(family));
         return result(
           complete,
@@ -658,19 +658,17 @@ export function createDefaultAssertions(): AssertionRegistry {
       (parameters) => {
         rejectUnknownFields(parameters, [
           "metricFamilies",
-          "sampleRate",
-          "expectedFrames",
+          "expectedSeconds",
           "sourceId",
         ]);
         requiredStrings(parameters, ["metricFamilies", "sourceId"]);
         identifier(parameters.sourceId);
-        for (const key of ["sampleRate", "expectedFrames"])
-          requireCondition(
-            typeof parameters[key] === "number" &&
-              Number.isSafeInteger(parameters[key]) &&
-              Number(parameters[key]) > 0,
-            `Invalid ${key}`,
-          );
+        requireCondition(
+          typeof parameters.expectedSeconds === "number" &&
+            Number.isFinite(parameters.expectedSeconds) &&
+            parameters.expectedSeconds > 0,
+          "Invalid expectedSeconds",
+        );
         String(parameters.metricFamilies).split(",").forEach(identifier);
       },
     )

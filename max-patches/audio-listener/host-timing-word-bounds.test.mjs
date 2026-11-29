@@ -273,7 +273,7 @@ test("v2 coupled changes reverse exactly to historical clock and envelope code w
       previous = reverseOffFractionLaunch(previous);
       previous = replaceOne(
         previous,
-        "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 : in1;\n",
+        "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 :\n in1 >= 1 && (in1 - 1) * samplerate * 60 < captureVector * tempoBpm ? in1 - 1 : in1;\n",
         "",
       ).replaceAll(/\bperiodicPhase\b/g, "in1");
       previous = replaceOne(

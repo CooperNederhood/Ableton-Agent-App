@@ -164,8 +164,7 @@ const scenario: ScenarioManifest = {
           parameters: {
             sourceId: "a",
             metricFamilies: "peak,rms",
-            sampleRate: 48_000,
-            expectedFrames: 96_000,
+            expectedSeconds: 2,
           },
         },
         { name: "context", parameters: { afterRestart: false } },
@@ -1982,8 +1981,7 @@ describe("driver-neutral acceptance foundation (synthetic only)", () => {
         parameters: {
           sourceId: "a",
           metricFamilies: "peak,rms",
-          sampleRate: 48_000,
-          expectedFrames: 96_000,
+          expectedSeconds: 2,
         },
       },
       { name: "context", parameters: { afterRestart: true } },

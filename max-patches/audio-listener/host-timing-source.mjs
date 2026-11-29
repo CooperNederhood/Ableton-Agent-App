@@ -162,8 +162,9 @@ else { clock = clock - clockLow - (clockHigh - 16777216) * 1048576; }`;
  * The first phase transition resolves a nearby requested origin, not absolute
  * accuracy: vector retention is a bounded assumption awaiting Max qualification.
  * in4 is the continuously running native counter; no scheduler timestamps.
- * The closed endpoint and at most 1e-9 upper representation excess alias0.
- * This is at most 0.000144 sample at the largest supported beat length.
+ * Phase is periodic: Live keeps counting past 1 until its next host vector
+ * when a beat ends between samples (observed at 128 BPM, 44.1 kHz), so [1, 2)
+ * wraps by one beat and the step check below still enforces continuity.
  * A phase change must account for every sample since its last change.
  */
 export function descriptiveHostTimingCode({
@@ -182,7 +183,8 @@ History sealedEpoch(0);
 History passTotal(0); History passHop(0); History passTempo(0);
 History passFraction(0); History passVector(0); History passRate(0);
 ${musicalLevels ? "History passLevelVersion(0); History passReportStartBeat(0);\nHistory passReportEndBeat(0); History passReportRows(0);\n" : ""}${extraState}
-periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 : in1;
+periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 :
+ in1 >= 1 && (in1 - 1) * samplerate * 60 < captureVector * tempoBpm ? in1 - 1 : in1;
 ${musicalLevels ? MUSICAL_LEVEL_CONFIG_VALID : DESCRIPTIVE_CONFIG_VALID}
 reportSamples = configValid ? floor((totalSamples + hopSamples - 1) / hopSamples) * hopSamples : 0;
 newRequest = epoch != seenEpoch && epoch != 0;

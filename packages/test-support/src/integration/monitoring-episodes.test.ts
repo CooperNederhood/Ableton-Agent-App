@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { AssertionInput } from "./contracts.js";
-import { verifyMonitoringEpisodes } from "./monitoring-episodes.js";
+import {
+  verifyMonitoringEpisodes,
+  verifyMonitoringResumes,
+} from "./monitoring-episodes.js";
 
 const established = (bar: number, patternVersion: number) => ({
   kind: "pattern-established",
@@ -110,5 +113,35 @@ describe("monitoring-episodes assertion", () => {
         parameters,
       ),
     ).toThrow(/change exactly once/);
+  });
+});
+
+describe("monitoring-resumes assertion", () => {
+  const stopped = { kind: "uncertain", bar: 5, reason: "transport-stopped" };
+
+  it("requires each track to settle, stop, and settle again", () => {
+    expect(() =>
+      verifyMonitoringResumes(
+        input([
+          ["op", established(2, 1)],
+          ["dr", established(2, 1)],
+          ["op", stopped],
+          ["dr", stopped],
+          ["op", established(3, 2)],
+          ["dr", established(3, 2)],
+        ]),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      verifyMonitoringResumes(
+        input([
+          ["op", established(2, 1)],
+          ["dr", established(2, 1)],
+          ["op", stopped],
+          ["dr", stopped],
+          ["op", established(3, 2)],
+        ]),
+      ),
+    ).toThrow(/settle again/);
   });
 });

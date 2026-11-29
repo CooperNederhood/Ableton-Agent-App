@@ -219,6 +219,49 @@ describe("typed Ableton integration installation", () => {
     ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("upgrades a device whose installed dependency matches its own receipt but an older pin", async () => {
+    const { options, payloads } = await fixture();
+    const payload = payloads.find((item) => item.id === "machine-listening")!;
+    for (const dependency of FLUCOMA_DEPENDENCY_FILES) {
+      const raw = await readFile(
+        join(process.cwd(), "max-patches/audio-listener", dependency.name),
+      );
+      const file = join(payload.sourceDirectory, dependency.name);
+      await mkdir(join(file, ".."), { recursive: true });
+      await writeFile(file, raw, { mode: dependency.mode });
+      payload.files.push({
+        name: dependency.name,
+        bytes: raw.length,
+        sha256: hash(raw),
+      });
+    }
+    const pin = FLUCOMA_DEPENDENCY_FILES.find((file) =>
+      file.name.endsWith("listener-mel-build.json"),
+    )!;
+    const current = await readFile(join(payload.sourceDirectory, pin.name));
+    const first = await installAbletonIntegrations({
+      ...options,
+      components: ["machine-listening"],
+    });
+    const target = first.components[1]!.destination;
+    const older = Buffer.from('{"previous":"native build"}');
+    await writeFile(join(target, pin.name), older);
+    const receiptPath = join(target, ".ableton-agent-device-install.json");
+    const receipt = JSON.parse(await readFile(receiptPath, "utf8")) as {
+      installedHashes: Record<string, string>;
+    };
+    receipt.installedHashes[pin.name] = hash(older);
+    await writeFile(receiptPath, JSON.stringify(receipt));
+
+    const upgraded = await installAbletonIntegrations({
+      ...options,
+      components: ["machine-listening"],
+    });
+
+    expect(upgraded.components[1]!.status).toBe("installed");
+    expect(await readFile(join(target, pin.name))).toEqual(current);
+  });
+
   it("installs and verifies real generated canonical native5/ABI3 and portable MIDI resources through the production validator", async () => {
     const { root, options } = await fixture();
     const generated = join(root, "generated-integrations");

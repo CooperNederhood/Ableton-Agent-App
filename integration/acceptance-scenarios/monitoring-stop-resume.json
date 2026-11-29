@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "id": "monitoring-stop-resume",
+  "fixtureId": "monitoring-patterns",
+  "requiredCapabilities": [
+    "automation",
+    "session-midi"
+  ],
+  "permissions": [
+    {
+      "tool": "ableton_session_clips",
+      "action": "launch",
+      "risk": "medium",
+      "maxUses": 2,
+      "stepIds": [
+        "stop",
+        "resume"
+      ],
+      "sourceId": "drums-long",
+      "arguments": {
+        "action": "launch",
+        "index": 1,
+        "expectedReference": "$source.trackId",
+        "expectedName": "drums",
+        "sceneIndex": "$source.slotIndex",
+        "expectedClipReference": "$source.clipId"
+      }
+    },
+    {
+      "tool": "ableton_transport",
+      "action": "set-playing",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": [
+        "stop"
+      ],
+      "arguments": {
+        "action": "set-playing",
+        "isPlaying": false
+      }
+    },
+    {
+      "tool": "ableton_transport",
+      "action": "set-playing",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": [
+        "resume"
+      ],
+      "arguments": {
+        "action": "set-playing",
+        "isPlaying": true
+      }
+    }
+  ],
+  "budget": {
+    "runMs": 600000,
+    "cleanupMs": 60000,
+    "persistenceMs": 30000
+  },
+  "steps": [
+    {
+      "id": "stop",
+      "message": "Monitor the drums track for 32 bars, looking for patterns up to 8 bars long, and launch the third Session clip on the drums track. As soon as monitoring reports that its first pattern has settled, stop Live's transport and tell me the bar where it settled.",
+      "timeoutMs": 240000,
+      "assertions": [],
+      "sourceId": "drums-long"
+    },
+    {
+      "id": "resume",
+      "message": "Launch the third Session clip on the drums track again and follow along until monitoring reports that a pattern has settled. Tell me the bar where it settled.",
+      "timeoutMs": 300000,
+      "assertions": [],
+      "sourceId": "drums-long"
+    }
+  ],
+  "assertions": [
+    {
+      "name": "monitoring-resumes",
+      "parameters": {}
+    }
+  ]
+}

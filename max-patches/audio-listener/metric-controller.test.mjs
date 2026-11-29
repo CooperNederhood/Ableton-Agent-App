@@ -78,6 +78,8 @@ async function controllerHarness({
   initialMelDrains = 0,
   delayedLevelBank = false,
   clockHoldHostAdvance = false,
+  // Samples to hold IO evidence after a stop, as Live may deliver it late.
+  lateStopEvidenceSamples = 0,
   timingPolicy = { mode: "descriptive", maxClockDisagreementSamples: 64 },
   totalSamples = 9000,
   deadlineMs = 10000,
@@ -225,6 +227,7 @@ async function controllerHarness({
     playingOrigin = null,
     heldBeat = null,
     stoppedAt = null;
+  const heldEvidence = [];
   let polling = false,
     stoppedRequested = false,
     controller;
@@ -301,7 +304,13 @@ async function controllerHarness({
     now: () => now,
     emit(index, packet) {
       if (index === 0) {
-        controller.receiveNative("metric_envelope", packet);
+        if (
+          lateStopEvidenceSamples &&
+          stoppedAt !== null &&
+          packet[0] === "native_metric_evidence"
+        )
+          heldEvidence.push([...packet]);
+        else controller.receiveNative("metric_envelope", packet);
       } else if (index === 1) {
         if (packet[0] === "poll") polling = packet[1] === 1;
         else model.configure({ [packet[0]]: packet[1] });
@@ -594,6 +603,12 @@ async function controllerHarness({
   clockIO.packet("tempo", [tempoBpm], 1);
   function step() {
     counter++;
+    if (
+      heldEvidence.length &&
+      counter >= stoppedAt + lateStopEvidenceSamples
+    )
+      for (const packet of heldEvidence.splice(0))
+        controller.receiveNative("metric_envelope", packet);
     now = (counter * 1000) / sampleRate;
     const playing = playingOrigin !== null;
     const beat = playing
@@ -2265,9 +2280,16 @@ test("an armed monitoring pass waits past 10 seconds for play", async () => {
   assert.equal(stream.metric("level").status, "complete");
 });
 
-for (const melEnabled of [false, true])
-  test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled})`, async () => {
+for (const [melEnabled, lateStopEvidenceSamples] of [
+  [false, 0],
+  [true, 0],
+  // Live run: mel delayed cleanup past the IO's own stop readbacks, and the
+  // IO's completed evidence arrived after cleanup started.
+  [true, 4800],
+])
+  test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled}, late evidence=${lateStopEvidenceSamples})`, async () => {
     const h = await controllerHarness({
+      lateStopEvidenceSamples,
       melEnabled,
       analyzerEnabled: melEnabled,
       totalSamples: 48000,

@@ -495,7 +495,9 @@ function createMetricController(options) {
       codec.nativeMetricLaunchProofSchema.shape.clock.parse(values),
     );
     const previous = p.lastClock;
+    p.clockRows = (p.clockRows || 0) + 1;
     if (previous && row[4] === previous[4]) {
+      p.heldClocks = (p.heldClocks || 0) + 1;
       if (!equal(row, previous)) {
         p.failedClockReadback = row;
         p.inputFailureDetail ??= JSON.stringify({
@@ -1665,6 +1667,20 @@ function createMetricController(options) {
     if (time() >= p.cleanupDeadline || p.evidence?.cleanup === "failed") {
       p.failure ||= "metric_cleanup_unconfirmed";
       p.cleanupFailed = true;
+      // What cleanup was still waiting for when it gave up.
+      p.cleanupBlockers = {
+        io: p.evidence?.cleanup || "not-reported",
+        ioReason: p.evidence?.reason || null,
+        ioStarted: !!p.ioStarted,
+        started: !!p.cleanupStarted,
+        mel: melClean,
+        spectrum: spectrumClean,
+        diagnostics: diagnosticsClean,
+        timingCounter:
+          p.samples.cleanup.timing.at(-1)?.nativeSourceCounter ?? null,
+        configurationCounter:
+          p.samples.cleanup.configuration.at(-1)?.nativeSourceCounter ?? null,
+      };
       return true;
     }
     if (!p.ioStarted) return false;
@@ -1674,19 +1690,6 @@ function createMetricController(options) {
     if (!melClean) return false;
     if (!p.cleanupStarted) {
       p.cleanupStarted = time();
-      // After a shared fault the IO stops itself; its cleanup readbacks
-      // already postdate that stop, even if mel settled after them.
-      p.cleanupCounter =
-        p.evidence?.cleanup === "completed"
-          ? -1
-          : Math.max(
-              p.lastClock?.[4] || 0,
-              ...GROUPS.flatMap((g) =>
-                ["timing", "configuration"].flatMap((k) =>
-                  p.samples[g][k].map((r) => r.nativeSourceCounter),
-                ),
-              ),
-            );
       emit(p, "cleanup", "queued");
       emit(p, "cleanup", "started");
       io(p, "stop");
@@ -1694,15 +1697,15 @@ function createMetricController(options) {
     }
     const c = p.samples.cleanup.configuration.at(-1);
     const t = p.samples.cleanup.timing.at(-1);
+    // The IO completes cleanup only on readbacks after its own stop. It may
+    // have stopped itself (transport stopped) before this cleanup started.
     if (
       p.evidence?.cleanup === "completed" &&
       spectrumClean &&
       melClean &&
       diagnosticsClean &&
       c &&
-      t &&
-      c.nativeSourceCounter > p.cleanupCounter &&
-      t.nativeSourceCounter > p.cleanupCounter
+      t
     ) {
       codec.nativeMetricIdleConfigurationReadbackSchema.parse(c.raw);
       codec.nativeMetricIdleTimingSchema.parse(t.raw);
@@ -1775,6 +1778,15 @@ function createMetricController(options) {
                 field: "capture.cleanup",
                 actual: { state: "observed", value: "failed" },
               },
+              ...Object.entries(p.cleanupBlockers || {}).map(
+                ([field, value]) => ({
+                  field: `capture.cleanup.${field}`,
+                  actual:
+                    value === null
+                      ? { state: "unavailable", reason: "not-reported" }
+                      : { state: "observed", value },
+                }),
+              ),
             ]
           : undefined,
       );
@@ -2359,8 +2371,10 @@ function createMetricController(options) {
         pass.clocks.at(-1) ||
         pass.lastClock ||
         null,
+      clockRows: pass.clockRows || 0,
+      heldClocks: pass.heldClocks || 0,
+      bracketClocks: pass.clocks.length,
       clockFirstPhase: pass.clocks[0]?.[5] ?? null,
-      clockFirstReadback: pass.clocks[0] || null,
       launchTiming: pass.launch?.timing || null,
       launchClock: pass.launch?.clock || null,
       armCounter: pass.armProof?.receipt.timing[5] ?? null,

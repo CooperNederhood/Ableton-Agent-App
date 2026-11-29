@@ -14,9 +14,14 @@ import { automationDiscoveryDescriptorSchema } from "@ableton-agent/debug-contro
 import { resolveLiveAgentStorage } from "@ableton-agent/storage";
 import { AbletonBridgeService } from "@ableton-agent/bridge";
 import { withCorrelation } from "@ableton-agent/correlation";
-import { InMemoryEventPublisher } from "@ableton-agent/shared";
+import {
+  InMemoryEventPublisher,
+  PRODUCT_VERSIONS,
+} from "@ableton-agent/shared";
 import { metricCaptureRecordSchema } from "@ableton-agent/project-state";
 import { resolveBridgeCredential } from "../../apps/desktop/src/main/bridge-credentials.js";
+import { resolveIntegrationLibrary } from "../../apps/desktop/src/main/ableton-integrations-cli.js";
+import { inspectAbletonIntegrations } from "../../apps/desktop/src/main/ableton-integrations-install.js";
 import { preferencesSchema } from "../../apps/desktop/src/contracts.js";
 import {
   metricRecordStreamContextReferenceSchema,
@@ -537,11 +542,33 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
     this.#profile = join(this.options.runDirectory, "profile");
     await mkdir(this.#profile, { mode: 0o700 });
     const storage = this.#storage();
+    const resourcesPath = resolve(dirname(this.#executable), "../Resources");
+    // Live loads the Remote Script from the User Library, not from the packaged candidate.
+    const remoteScript = (
+      await inspectAbletonIntegrations({
+        payloadDirectory: join(resourcesPath, "ableton-integrations"),
+        remoteScriptSourcePath: join(
+          resourcesPath,
+          "remote-script",
+          "AbletonAgent",
+        ),
+        userLibraryPath: await resolveIntegrationLibrary({
+          environment: process.env,
+          homeDirectory: homedir(),
+        }),
+        storage,
+        remoteScriptVersion: PRODUCT_VERSIONS.remoteScript,
+      })
+    ).components.find(({ component }) => component === "remote-script")!;
+    if (remoteScript.status !== "current")
+      throw new Error(
+        `Installed Remote Script is ${remoteScript.status}, not the packaged candidate's copy (${remoteScript.destination}). Quit Live and every Ableton Agent copy, then run pnpm desktop:install:mac.`,
+      );
     this.#preservationPaths = new Set(
       staged.resources.map(({ target }) => target),
     );
     const provisioned = await provisionPackagedDependencies({
-      resourcesPath: resolve(dirname(this.#executable), "../Resources"),
+      resourcesPath,
       workingDirectory: staged.workingDirectory,
       dependencies: context.fixture.dependencies,
       storage,
@@ -700,6 +727,10 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         session
       ) {
         if (requireLiveListeners && context.fixture.listenerBindings?.length) {
+          if (state.outputs.status.state === "error")
+            throw new Error(
+              `Listener service prerequisite: ${state.outputs.status.detail}. Quit every other Ableton Agent copy before running acceptance.`,
+            );
           const listeners = state.outputs.connections.filter(
             (entry) =>
               entry.state === "connected" && entry.signalKind === "audio",
@@ -3068,7 +3099,8 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
           );
         const agentListening =
           context.scenario.assertions.some(
-            ({ name }) => name === "storage-shape",
+            ({ name }) =>
+              name === "storage-shape" || name === "monitoring-resumes",
           ) ||
           link.step.assertions.some(
             ({ name }) =>

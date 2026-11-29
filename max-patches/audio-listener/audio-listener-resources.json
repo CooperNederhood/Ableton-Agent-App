@@ -76,7 +76,7 @@
     "schema": "listener-mel-native/v1",
     "abi": 3,
     "bundle": "dependencies/flucoma/listener.mel~.mxo",
-    "binarySha256": "fa84889253daae1f94bef92c4318d87a4764f8e89f491b6a69bc25988dab53f1",
+    "binarySha256": "414d53191707f4a3c74fccb228fc0b9185ce08adf151621be60e5fa0de2cf377",
     "controlSelector": "mel_native_control",
     "returnSelector": "native_mel",
     "receiptSelector": "mel_drain",

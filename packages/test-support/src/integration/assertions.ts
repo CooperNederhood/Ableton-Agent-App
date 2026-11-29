@@ -34,7 +34,9 @@ import {
 import { verifyStorageShape } from "./storage-shape.js";
 import {
   validateMonitoringEpisodes,
+  validateMonitoringResumes,
   verifyMonitoringEpisodes,
+  verifyMonitoringResumes,
 } from "./monitoring-episodes.js";
 
 export class AssertionRegistry {
@@ -506,6 +508,28 @@ export function createDefaultAssertions(): AssertionRegistry {
         }
       },
       validateMonitoringEpisodes,
+    )
+    .register(
+      "monitoring-resumes",
+      (input) => {
+        try {
+          return result(
+            true,
+            "ok",
+            verifyMonitoringResumes(input).slice(0, 8192),
+          );
+        } catch (error) {
+          return result(
+            false,
+            "monitoring-resumes",
+            (error instanceof Error
+              ? error.message
+              : "Invalid monitoring evidence"
+            ).slice(0, 8192),
+          );
+        }
+      },
+      validateMonitoringResumes,
     )
     .register(
       "agent-listening-result",

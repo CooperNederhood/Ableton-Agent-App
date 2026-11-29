@@ -343,10 +343,9 @@ async function ownedDevice(
   } catch {
     throw new Error("Device destination contains unrelated files");
   }
+  // Installed files are checked against their own receipt; current pins describe the new payload.
   for (const [name, hash] of Object.entries(metadata.installedHashes)) {
-    const raw = isFlucomaDependencyResource(name)
-      ? await readFlucomaDependencyFile(path, name)
-      : await readFile(join(path, name));
+    const raw = await readFile(join(path, name));
     if (digest(raw) !== hash)
       throw new Error("Device destination has modified files");
   }

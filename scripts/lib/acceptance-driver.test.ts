@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => ({
   runnerSetPlaying: vi.fn(),
   credential: vi.fn(),
   bridgeHandoff: vi.fn(),
+  integrations: vi.fn(),
 }));
 vi.mock("@ableton-agent/bridge", async (original) => ({
   ...(await original<object>()),
@@ -101,6 +102,12 @@ vi.mock("@ableton-agent/bridge", async (original) => ({
 }));
 vi.mock("../../apps/desktop/src/main/bridge-credentials.js", () => ({
   resolveBridgeCredential: mocks.credential,
+}));
+vi.mock("../../apps/desktop/src/main/ableton-integrations-cli.js", () => ({
+  resolveIntegrationLibrary: async () => "/library",
+}));
+vi.mock("../../apps/desktop/src/main/ableton-integrations-install.js", () => ({
+  inspectAbletonIntegrations: mocks.integrations,
 }));
 vi.mock("@playwright/test", () => ({ _electron: { launch: mocks.launch } }));
 vi.mock("@ableton-agent/debug-control", async (original) => ({
@@ -433,6 +440,11 @@ beforeEach(async () => {
     },
   );
   mocks.melLoading.mockResolvedValue(melBinaryFacts("baseline"));
+  mocks.integrations.mockResolvedValue({
+    components: [
+      { component: "remote-script", status: "current", destination: "/rs" },
+    ],
+  });
   mocks.bridgeStart.mockResolvedValue(54321);
   mocks.bridgeSnapshot.mockReturnValue({ records: [] });
   vi.stubGlobal("window", { desktop: api });
@@ -555,6 +567,7 @@ beforeEach(async () => {
   ]);
   api.outputs.list.mockResolvedValue({
     activeSessionId: identity.appSessionId,
+    status: { state: "listening", host: "127.0.0.1", port: 45832 },
     connections: [],
   });
   api.listening.list.mockResolvedValue({ jobs: [] });
@@ -657,6 +670,7 @@ async function audioBaseline(
     }),
   );
   api.outputs.list.mockResolvedValue({
+    status: { state: "listening", host: "127.0.0.1", port: 45832 },
     activeSessionId: identity.appSessionId,
     connections: [
       {
@@ -821,6 +835,7 @@ async function twoSources() {
     track: { id: source.trackId },
   }));
   api.outputs.list.mockResolvedValue({
+    status: { state: "listening", host: "127.0.0.1", port: 45832 },
     activeSessionId: identity.appSessionId,
     connections,
   });
@@ -1013,6 +1028,7 @@ async function midiBaseline() {
     device: { id: String(devices[1]!.reference), name: "Listener" },
   };
   api.outputs.list.mockResolvedValue({
+    status: { state: "listening", host: "127.0.0.1", port: 45832 },
     activeSessionId: identity.appSessionId,
     connections: [connection],
   });
@@ -1812,6 +1828,7 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
         }),
       );
       api.outputs.list.mockResolvedValue({
+        status: { state: "listening", host: "127.0.0.1", port: 45832 },
         activeSessionId: identity.appSessionId,
         connections: [
           midi.connection,
@@ -3538,6 +3555,7 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
       if (kind === "media-changed") await writeFile(b.mediaPath, "changed");
       if (kind === "listener-replaced") {
         api.outputs.list.mockResolvedValue({
+          status: { state: "listening", host: "127.0.0.1", port: 45832 },
           activeSessionId: identity.appSessionId,
           connections: connections.map((connection, index) => ({
             ...connection,
@@ -3922,6 +3940,30 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
     expect(mocks.send).not.toHaveBeenCalled();
     await driver.cleanup(context);
   });
+  it("reports a listener service that could not bind rather than waiting for listeners", async () => {
+    context = {
+      ...context,
+      fixture: {
+        ...context.fixture,
+        dependencies: ["machine-listening"],
+        listenerBindings: [listenerBinding],
+      },
+    };
+    api.outputs.list.mockResolvedValue({
+      activeSessionId: identity.appSessionId,
+      status: {
+        state: "error",
+        detail: "listen EADDRINUSE: address already in use 127.0.0.1:45832",
+      },
+      connections: [],
+    });
+    await driver.launch(context);
+    await expect(driver.ready(context)).rejects.toThrow(
+      "Listener service prerequisite: listen EADDRINUSE",
+    );
+    expect(mocks.send).not.toHaveBeenCalled();
+    await driver.cleanup(context);
+  });
   it.each(["missing-device", "wrong-track", "extra-listener"])(
     "denies %s before submission and cleans up its hosts",
     async (kind) => {
@@ -3941,6 +3983,7 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
         ...(kind === "missing-device" ? {} : { device: { id: "2140" } }),
       };
       api.outputs.list.mockResolvedValue({
+        status: { state: "listening", host: "127.0.0.1", port: 45832 },
         activeSessionId: identity.appSessionId,
         connections:
           kind === "extra-listener"
@@ -4060,6 +4103,7 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
         },
       };
       api.outputs.list.mockResolvedValue({
+        status: { state: "listening", host: "127.0.0.1", port: 45832 },
         activeSessionId: identity.appSessionId,
         connections: [
           {
@@ -4785,6 +4829,24 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
       await driver.cleanup(context);
     },
   );
+  it("refuses to launch Live with a User Library Remote Script that differs from the candidate", async () => {
+    mocks.integrations.mockResolvedValue({
+      components: [
+        { component: "remote-script", status: "outdated", destination: "/rs" },
+      ],
+    });
+    await expect(driver.provision(context)).rejects.toThrow(
+      "Installed Remote Script is outdated",
+    );
+    expect(mocks.integrations.mock.calls[0]?.[0]).toMatchObject({
+      remoteScriptSourcePath:
+        "/candidate/Contents/Resources/remote-script/AbletonAgent",
+      userLibraryPath: "/library",
+    });
+    expect(mocks.provision).not.toHaveBeenCalled();
+    expect(mocks.liveLaunch).not.toHaveBeenCalled();
+    await driver.cleanup(context);
+  });
   it("provisions explicitly before launch and never provisions a case twice", async () => {
     const inventory = await driver.provision(context);
     expect(inventory).toMatchObject({ schemaVersion: 1, resources: [] });
@@ -5096,6 +5158,7 @@ describe("packaged acceptance adapter lifecycle (controlled processes)", () => {
           }),
         );
         api.outputs.list.mockResolvedValue({
+          status: { state: "listening", host: "127.0.0.1", port: 45832 },
           activeSessionId: identity.appSessionId,
           connections: [
             {

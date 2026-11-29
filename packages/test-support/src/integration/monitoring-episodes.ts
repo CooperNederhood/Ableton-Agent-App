@@ -3,6 +3,7 @@ import { rejectUnknownFields, requireCondition } from "./validation.js";
 
 interface Episode {
   readonly kind: string;
+  readonly reason?: string;
   readonly bar?: number;
   readonly songBeat?: number;
   readonly patternVersion?: number;
@@ -42,10 +43,8 @@ function monitoringViews(value: unknown, views: Record<string, unknown>[]) {
   else for (const item of Object.values(object)) monitoringViews(item, views);
 }
 
-/** Collects every monitoring episode the agent received, de-duplicated by sequence. */
-export function summarizeMonitoring(
-  input: AssertionInput,
-): readonly MonitoringTrackSummary[] {
+/** Every monitoring view the agent received, and their episodes in sequence order. */
+function collectMonitoring(input: AssertionInput) {
   const records = (input.turn ? [input.turn] : input.turns).flatMap(
     (turn) => turn.agentListening?.records ?? [],
   );
@@ -83,6 +82,14 @@ export function summarizeMonitoring(
   const ordered = [...episodes.entries()]
     .sort(([left], [right]) => left - right)
     .map(([, value]) => value);
+  return { views, tracks, ordered };
+}
+
+/** Collects every monitoring episode the agent received, de-duplicated by sequence. */
+export function summarizeMonitoring(
+  input: AssertionInput,
+): readonly MonitoringTrackSummary[] {
+  const { views, tracks, ordered } = collectMonitoring(input);
   // Live picks where playback starts; the first monitoring view reports it.
   const startBeat = views.find(
     (view) =>
@@ -185,5 +192,51 @@ export function verifyMonitoringEpisodes(
       `New pattern did not settle by bar ${want + slack + establish}: ${detail}`,
     );
   });
+  return detail;
+}
+
+export function validateMonitoringResumes(parameters: Facts): void {
+  rejectUnknownFields(parameters, []);
+}
+
+/**
+ * Stopping Live mid-pass must not end monitoring: each track settles, is
+ * interrupted by the stop, and settles again once Live plays.
+ */
+export function verifyMonitoringResumes(input: AssertionInput): string {
+  const { views, tracks, ordered } = collectMonitoring(input);
+  const statuses = views.map((view) => view.status);
+  const detail = JSON.stringify({
+    statuses: [...new Set(statuses)],
+    episodes: ordered.map(({ track, episode }) => ({
+      track,
+      kind: episode.kind,
+      reason: episode.reason,
+    })),
+  });
+  requireCondition(
+    !statuses.includes("failed"),
+    `Monitoring failed: ${detail}`,
+  );
+  requireCondition(tracks.size > 0, `No monitored track: ${detail}`);
+  for (const trackReference of tracks) {
+    const kinds = ordered
+      .filter(({ track }) => track === trackReference)
+      .map(({ episode }) => episode);
+    const stopped = kinds.findIndex(
+      ({ kind, reason }) =>
+        kind === "uncertain" && reason === "transport-stopped",
+    );
+    requireCondition(
+      stopped > 0 &&
+        kinds
+          .slice(0, stopped)
+          .some(({ kind }) => kind === "pattern-established") &&
+        kinds
+          .slice(stopped + 1)
+          .some(({ kind }) => kind === "pattern-established"),
+      `Track did not settle, stop, and settle again: ${detail}`,
+    );
+  }
   return detail;
 }

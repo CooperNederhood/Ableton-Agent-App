@@ -3639,52 +3639,79 @@ progress {
   margin: 0;
 }
 
-.artifact-scope-ladder {
+.artifact-scope-picker {
   display: grid;
   gap: 4px;
 }
 
-.artifact-scope-rung {
+.artifact-scope-picker-label {
+  color: var(--text-muted);
+  font-size: 0.9167rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.artifact-scope-bar {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.artifact-scope-segment {
   display: grid;
-  grid-template-columns: 18px 1fr auto;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  text-align: left;
-  border-left: 3px solid var(--scope);
+  flex: 1 1 0;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 4px 3px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--surface-raised);
+  color: var(--text);
   cursor: pointer;
 }
 
-.artifact-scope-rung.selected {
-  background: color-mix(in srgb, var(--scope) 18%, var(--surface-raised));
-  border-color: var(--scope);
+.artifact-scope-segment:last-child {
+  border-right: 0;
 }
 
-.artifact-scope-rung:disabled {
+.artifact-scope-segment[aria-checked="true"] {
+  background: var(--scope);
+  box-shadow: inset 0 -2px 0 var(--text);
+  font-weight: 700;
+}
+
+.artifact-scope-segment:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
 
-.artifact-scope-glyph {
-  color: var(--scope);
-  text-align: center;
-}
-
-.artifact-scope-text {
-  display: grid;
-  min-width: 0;
-}
-
-.artifact-scope-text small {
-  color: var(--text-muted);
-  font-size: 1rem;
+.artifact-scope-segment-name {
   overflow: hidden;
+  font-size: 1rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.artifact-scope-segment-name > span {
+  margin-right: 3px;
+}
+
 .artifact-topic-meter {
-  width: 56px;
+  width: 100%;
+  height: 4px;
+}
+
+.artifact-scope-help {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 1rem;
+}
+
+.artifact-scope-help strong {
+  color: var(--text);
 }
 
 .artifact-scope-chip {
@@ -3732,8 +3759,12 @@ progress {
 }
 
 .artifact-file-list select {
-  border-left: 3px solid var(--scope);
-  padding: 3px 4px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--scope);
+  color: var(--text);
+  font-weight: 700;
 }
 
 .artifact-file-name {

@@ -2310,7 +2310,7 @@ describe("desktop component interactions", () => {
 
     const rungs = [
       ...container.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Publish to"] [role="radio"]',
+        '.artifact-scope-bar [role="radio"]',
       ),
     ];
     const rung = (label: string): HTMLButtonElement => {

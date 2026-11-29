@@ -15,6 +15,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -7380,6 +7381,7 @@ export function ArtifactReviewPanel({
   const targets = workspace.artifactReviewTargets;
   const [selectedFileId, setSelectedFileId] = useState<string>();
   const [view, setView] = useState<ArtifactReviewView>("diff");
+  const scopeBarLabelId = useId();
   if (review === undefined || agent === undefined) {
     return <p className="muted">No draft is waiting for review.</p>;
   }
@@ -7410,6 +7412,8 @@ export function ArtifactReviewPanel({
       : undefined;
   const selectedScope =
     selected === undefined ? undefined : artifactFileTarget(selected, targets);
+  const allEntry = scopes.find(({ scope }) => scope === allTarget);
+  const allCount = allTarget === undefined ? undefined : budget.get(allTarget);
 
   return (
     <section className="artifact-review" aria-label="Draft review">
@@ -7421,58 +7425,68 @@ export function ArtifactReviewPanel({
         {review.revision > 1 && <small>Revision {review.revision}</small>}
       </header>
 
-      <div
-        className="artifact-scope-ladder"
-        role="radiogroup"
-        aria-label={
-          movable.length > 1 ? "Move every movable file to" : "Publish to"
-        }
-      >
-        {scopes.map((entry) => {
-          const count = budget.get(entry.scope);
-          const checked = allTarget === entry.scope;
-          return (
-            <button
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              key={entry.scope}
-              className={`artifact-scope-rung scope-${entry.scope} ${checked ? "selected" : ""}`}
-              disabled={!entry.available || movable.length === 0}
-              title={
-                entry.available
-                  ? entry.meaning
-                  : `${entry.label} is locked: ${entry.unavailableReason ?? "unavailable"}`
-              }
-              onClick={() => {
-                for (const file of movable) moveFile(file.id, entry.scope);
-              }}
-            >
-              <span className="artifact-scope-glyph" aria-hidden="true">
-                {entry.available ? artifactScopeGlyph[entry.scope] : "🔒"}
-              </span>
-              <span className="artifact-scope-text">
-                <strong>{entry.label}</strong>
-                <small>
-                  {entry.available
-                    ? entry.meaning
-                    : (entry.unavailableReason ?? "Unavailable")}
-                </small>
-              </span>
-              {review.kind === "memory" && count !== undefined && (
-                <meter
-                  className="artifact-topic-meter"
-                  min={0}
-                  max={review.maxTopicsPerScope}
-                  high={review.maxTopicsPerScope - 2}
-                  value={Math.min(count, review.maxTopicsPerScope)}
-                  aria-label={`${entry.label} topics`}
-                  title={`${count} of ${review.maxTopicsPerScope} topics after publish`}
-                />
-              )}
-            </button>
-          );
-        })}
+      <div className="artifact-scope-picker">
+        <span className="artifact-scope-picker-label" id={scopeBarLabelId}>
+          {movable.length > 1 ? "Move every file to" : "Publish to"}
+        </span>
+        <div
+          className="artifact-scope-bar"
+          role="radiogroup"
+          aria-labelledby={scopeBarLabelId}
+        >
+          {scopes.map((entry) => {
+            const count = budget.get(entry.scope);
+            const checked = allTarget === entry.scope;
+            return (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                key={entry.scope}
+                className={`artifact-scope-segment scope-${entry.scope}`}
+                disabled={!entry.available || movable.length === 0}
+                title={
+                  entry.available
+                    ? `${entry.label}: ${entry.meaning}`
+                    : `${entry.label} is locked: ${entry.unavailableReason ?? "unavailable"}`
+                }
+                onClick={() => {
+                  for (const file of movable) moveFile(file.id, entry.scope);
+                }}
+              >
+                <span className="artifact-scope-segment-name">
+                  <span aria-hidden="true">
+                    {entry.available ? artifactScopeGlyph[entry.scope] : "🔒"}
+                  </span>
+                  {entry.label}
+                </span>
+                {review.kind === "memory" && count !== undefined && (
+                  <meter
+                    className="artifact-topic-meter"
+                    min={0}
+                    max={review.maxTopicsPerScope}
+                    high={review.maxTopicsPerScope - 2}
+                    value={Math.min(count, review.maxTopicsPerScope)}
+                    aria-label={`${entry.label} topics`}
+                    title={`${count} of ${review.maxTopicsPerScope} topics after publish`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className="artifact-scope-help">
+          {allEntry === undefined ? (
+            "Files go to different scopes. Change each one below."
+          ) : (
+            <>
+              <strong>{allEntry.label}:</strong> {allEntry.meaning}
+              {review.kind === "memory" &&
+                allCount !== undefined &&
+                ` · ${allCount} of ${review.maxTopicsPerScope} topics`}
+            </>
+          )}
+        </p>
       </div>
 
       <ul className="artifact-file-list" aria-label="Draft files">
@@ -7537,7 +7551,6 @@ export function ArtifactReviewPanel({
       {selected !== undefined && selectedScope !== undefined && (
         <div className="artifact-file-view">
           <div className="artifact-file-view-heading">
-            <ArtifactScopeChip review={review} scope={selectedScope} />
             <div
               className="artifact-view-toggle"
               role="tablist"

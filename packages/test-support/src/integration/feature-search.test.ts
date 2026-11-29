@@ -154,6 +154,25 @@ describe("delivered musical analysis evidence", () => {
       },
     ]);
   });
+  it("accepts interim assistant notes that Desktop joins into the turn text", () => {
+    const { turn } = deliveredAnalysisFixture();
+    const history = turn.agentListening!;
+    const answer = history.records.find(
+      (record) => record.kind === "message" && record.role === "assistant",
+    )!;
+    const before = new Date(Date.parse(answer.occurredAt) - 1000).toISOString();
+    Reflect.set(history, "records", [
+      { ...answer, id: "blank", content: "", occurredAt: before },
+      { ...answer, id: "interim", content: "Continuing.", occurredAt: before },
+      ...history.records,
+    ]);
+    Reflect.set(turn, "assistantText", `Continuing.\n\n${turn.assistantText}`);
+    expect(readFeatureToolPairs(turn)).toHaveLength(1);
+    Reflect.set(turn, "assistantText", "Continuing.");
+    expect(() => readFeatureToolPairs(turn)).toThrow(
+      "missing attributable terminal turn",
+    );
+  });
   function pagedFixture() {
     const fixture = deliveredAnalysisFixture();
     const row = {

@@ -146,6 +146,22 @@ function complete(value: unknown, typedPagination = false): void {
   }
 }
 
+/** The turn text Desktop shows: non-blank main-agent assistant messages, joined by a blank line. */
+export function assistantTurnText(
+  records: AgentListeningEvidence["records"],
+): string {
+  return records
+    .filter(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.role === "assistant" &&
+        entry.content.trim() !== "",
+    )
+    .sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
+    .map((entry) => (entry.kind === "message" ? entry.content : ""))
+    .join("\n\n");
+}
+
 export function validateAgentListeningEvidence(
   value: unknown,
 ): asserts value is AgentListeningEvidence {
@@ -540,7 +556,7 @@ export function verifyAgentListeningResult(
   requireEvidence(
     final[0]?.kind === "message" &&
       (final.length === 1 || final[0].occurredAt !== final[1]?.occurredAt) &&
-      final[0].content === turn.assistantText &&
+      assistantTurnText(records) === turn.assistantText &&
       terminal.length === 1 &&
       terminal[0]?.kind === "turn" &&
       terminal[0].status === "completed" &&

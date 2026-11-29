@@ -49,6 +49,7 @@ import type {
 } from "./contracts.js";
 import {
   requireListeningSummary,
+  assistantTurnText,
   validateAgentListeningEvidence,
   type AgentListeningEvidence,
 } from "./agent-listening-result.js";
@@ -547,7 +548,7 @@ export function readFeatureToolPairs(turn: TurnEvidence, storageShape = false) {
     terminals.length === 1 &&
       terminals[0]?.status === "completed" &&
       final?.kind === "message" &&
-      final.content === turn.assistantText &&
+      assistantTurnText(history.records) === turn.assistantText &&
       Date.parse(terminals[0].completedAt ?? "") >=
         Date.parse(final.occurredAt),
     "missing attributable terminal turn",

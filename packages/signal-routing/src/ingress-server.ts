@@ -584,9 +584,14 @@ export class SignalIngressServer implements ListenerService {
 
   #captureDuration(control: ListenerControl): number {
     if (!control.config) return 0;
-    return Math.ceil(
-      (control.config.geometry.totalSamples * 1000) /
-        control.config.geometry.sampleRate,
+    const launchWaitMs =
+      "launchWaitMs" in control.config ? (control.config.launchWaitMs ?? 0) : 0;
+    return (
+      launchWaitMs +
+      Math.ceil(
+        (control.config.geometry.totalSamples * 1000) /
+          control.config.geometry.sampleRate,
+      )
     );
   }
 

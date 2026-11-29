@@ -389,9 +389,12 @@ describe("durable metric result delivery", () => {
       fatal: true,
     });
   });
-  async function continuousPreparing() {
+  async function continuousPreparing(
+    options: Partial<SignalIngressServerOptions> = {},
+    launchWaitMs?: number,
+  ) {
     const f = createSyntheticMetricWireFixture("arrangement");
-    const s = await start();
+    const s = await start(options);
     const message = hello(f);
     s.client.send({
       ...message,
@@ -442,12 +445,35 @@ describe("durable metric result delivery", () => {
         }),
         maxPendingChunks: 8,
         maxChunkBytes: MAX_METRIC_RECORD_CHUNK_BYTES,
+        ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
       }),
     });
     void preparing.catch(() => {});
     const prepare = listenerControlMetricSchema.parse(await s.client.next());
     return { ...s, prepare, preparing };
   }
+
+  it("gives a monitoring pass its launch wait before the capture watchdog", async () => {
+    let clock = 0;
+    const s = await continuousPreparing(
+      { now: () => clock, idleCheckIntervalMs: 5, idleTimeoutMs: 600_000 },
+      120_000,
+    );
+    const results: unknown[] = [];
+    s.server.onListenerResult((event) => {
+      results.push(event.result);
+    });
+    const capture = 500;
+    clock = capture + 100_000;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(results).not.toContainEqual(
+      expect.objectContaining({ reason: "capture_watchdog_timeout" }),
+    );
+    clock = capture + 140_001;
+    await expect
+      .poll(() => results.at(-1), { timeout: 1000 })
+      .toMatchObject({ status: "failed", reason: "capture_watchdog_timeout" });
+  });
 
   it("does not apply the continuous chunk quota to a coalesced burst of native progress messages", async () => {
     const s = await continuousPreparing();

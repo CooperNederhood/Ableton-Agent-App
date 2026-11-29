@@ -10,7 +10,6 @@ function setupCase() {
     name: "arrangement-listening",
     parameters: {
       sourceId: definition.id,
-      hostSampleRate: 48_000,
       playbackAfterCapture: "playing",
       "records.level": 1,
     },

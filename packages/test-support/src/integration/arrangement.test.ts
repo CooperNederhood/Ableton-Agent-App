@@ -105,7 +105,6 @@ describe("fixed-tempo single-track Arrangement evidence", () => {
     const registry = createDefaultAssertions();
     const parameters = {
       sourceId: "arrangement-source",
-      hostSampleRate: 48_000,
       playbackAfterCapture: "playing",
       "records.spectral-centroid": "verified-fft-phase",
     };
@@ -183,6 +182,22 @@ describe("fixed-tempo single-track Arrangement evidence", () => {
       ...expected,
       hostSampleRate: 44_100,
     });
+    const hop = { level: 1800, spectral: "fft-hop" as const };
+    for (const [rate, records] of [
+      [48_000, 4218],
+      [44_100, 3875],
+    ] as const) {
+      const hopped = structuredClone(rate === 48_000 ? capture : alternate);
+      Object.assign(hopped.metrics[1]!, {
+        expectedRecords: records,
+        receivedRecords: records,
+      });
+      verifyArrangementCapture(hopped, baseline, {
+        ...expected,
+        hostSampleRate: rate,
+        metricRecords: hop,
+      });
+    }
   });
   it.each([
     [
@@ -384,7 +399,6 @@ describe("fixed-tempo single-track Arrangement evidence", () => {
       name: "arrangement-listening",
       parameters: {
         sourceId: "arrangement-source",
-        hostSampleRate: 48_000,
         playbackAfterCapture: "stopped",
         "records.level": 1800,
         "records.spectral": 9000,
@@ -394,7 +408,7 @@ describe("fixed-tempo single-track Arrangement evidence", () => {
     expect(() =>
       registry.validate({
         ...assertion,
-        parameters: { sourceId: "arrangement-source", hostSampleRate: 48_000 },
+        parameters: { sourceId: "arrangement-source" },
       }),
     ).toThrow();
     const scenario: ScenarioManifest = {
@@ -465,7 +479,6 @@ describe("fixed-tempo single-track Arrangement evidence", () => {
       name: "arrangement-listening",
       parameters: {
         sourceId: "arrangement-source",
-        hostSampleRate: 48_000,
         playbackAfterCapture: "stopped",
         "records.level": 1800,
         "records.spectral": 9000,

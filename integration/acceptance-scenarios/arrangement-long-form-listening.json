@@ -40,14 +40,13 @@
           "name": "arrangement-listening",
           "parameters": {
             "sourceId": "arrangement-source",
-            "hostSampleRate": 48000,
             "playbackAfterCapture": "playing",
             "records.level": 1536,
             "records.spectral-centroid": "verified-fft-phase",
             "records.attacks": 1800,
-            "records.mel-bands": 4218,
-            "records.pitch": 4218,
-            "records.spectral-shape": 4218
+            "records.mel-bands": "fft-hop",
+            "records.pitch": "fft-hop",
+            "records.spectral-shape": "fft-hop"
           }
         }
       ]
@@ -58,14 +57,13 @@
       "name": "arrangement-listening",
       "parameters": {
         "sourceId": "arrangement-source",
-        "hostSampleRate": 48000,
         "playbackAfterCapture": "playing",
         "records.level": 1536,
         "records.spectral-centroid": "verified-fft-phase",
         "records.attacks": 1800,
-        "records.mel-bands": 4218,
-        "records.pitch": 4218,
-        "records.spectral-shape": 4218
+        "records.mel-bands": "fft-hop",
+        "records.pitch": "fft-hop",
+        "records.spectral-shape": "fft-hop"
       }
     },
     {

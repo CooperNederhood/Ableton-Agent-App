@@ -231,7 +231,8 @@ function assertLoadedArrangementState(
     state.arrangementRecord !== false ||
     state.sessionRecord !== false ||
     state.overdub !== false ||
-    state.sessionAutomationRecord !== false ||
+    // Automation Arm is a global Live preference; alone it writes nothing.
+    typeof state.sessionAutomationRecord !== "boolean" ||
     (requireArrangementSource
       ? state.globalBackToArrangement !== false
       : typeof state.globalBackToArrangement !== "boolean") ||

@@ -60,6 +60,16 @@ export interface StreamMelSmokeEvidence {
 export type MelSmokeEvidence =
   HistoricalMelSmokeEvidence | StreamMelSmokeEvidence;
 
+const melSmokeSeconds = 1.875;
+function melSmokeGeometry(sampleRate: number) {
+  if (sampleRate !== 44_100 && sampleRate !== 48_000) return null;
+  const totalSamples = Math.round(melSmokeSeconds * sampleRate);
+  return {
+    totalSamples,
+    melRecords: Math.floor((totalSamples - 2048) / 2048) + 1,
+  };
+}
+
 function streamMelSource(
   evidence: Omit<StreamMelSmokeEvidence, "nativeLifecycle">,
 ) {
@@ -69,10 +79,11 @@ function streamMelSource(
   validateArrangementStreamProof(evidence.stream);
   const digest = (value: unknown) =>
     createHash("sha256").update(canonicalMetricRecordJson(value)).digest("hex");
+  const expected = melSmokeGeometry(descriptor.geometry.sampleRate);
   requireMel(
     descriptor.source.view === "session" &&
-      descriptor.geometry.sampleRate === 48_000 &&
-      descriptor.geometry.totalSamples === 90_000 &&
+      expected &&
+      descriptor.geometry.totalSamples === expected.totalSamples &&
       evidence.stream.contextId === evidence.contextId &&
       evidence.stream.passId === descriptor.ownership.passId &&
       evidence.stream.listenerId === descriptor.ownership.listenerId &&
@@ -148,7 +159,7 @@ function streamMelSource(
   const mel = projected.metrics["mel-bands"];
   requireMel(mel, "missing original mel records");
   requireMel(
-    mel.frames.length === 43 &&
+    mel.frames.length === expected.melRecords &&
       [0, 1].every((channel) =>
         mel.frames.some((frame) =>
           frame.magnitudes[channel]!.some((magnitude) => magnitude > 0),
@@ -158,7 +169,7 @@ function streamMelSource(
   );
   return {
     ownership: descriptor.ownership,
-    metrics: { "mel-bands": { ...mel, expectedRecords: 43 } },
+    metrics: { "mel-bands": { ...mel, expectedRecords: expected.melRecords } },
   };
 }
 function requireMel(value: unknown, detail: string): asserts value {
@@ -352,14 +363,15 @@ export function validateMelSmoke(
   const observation = metricAudioObservationSchema.parse(evidence.observation);
   const mel = observation.metrics["mel-bands"];
   validateMelLifecycle(evidence.nativeLifecycle, observation);
+  const expected = melSmokeGeometry(observation.geometry.sampleRate);
   requireMel(
     observation.outcome === "complete" &&
       observation.source.view === "session" &&
-      observation.geometry.sampleRate === 48_000 &&
-      observation.geometry.totalSamples === 90_000 &&
+      expected &&
+      observation.geometry.totalSamples === expected.totalSamples &&
       observation.sourceCoverage.endSample -
         observation.sourceCoverage.startSample ===
-        90_000 &&
+        expected.totalSamples &&
       observation.reduction.mode === "none" &&
       (["level", "spectral-centroid", "attacks", "mel-bands"] as const).every(
         (metric) =>
@@ -367,8 +379,8 @@ export function validateMelSmoke(
           observation.metrics[metric]?.status === "complete",
       ) &&
       mel?.status === "complete" &&
-      mel.expectedRecords === 43 &&
-      mel.frames.length === 43 &&
+      mel.expectedRecords === expected.melRecords &&
+      mel.frames.length === expected.melRecords &&
       mel.gaps.length === 0 &&
       [0, 1].every((channel) =>
         mel.frames.some((frame) =>

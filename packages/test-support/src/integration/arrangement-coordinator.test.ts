@@ -120,7 +120,6 @@ describe("Arrangement coordinator admission and bounded receipts (synthetic only
         name: "arrangement-listening",
         parameters: {
           sourceId: "arrangement-source",
-          hostSampleRate: 48_000,
           playbackAfterCapture: "stopped",
           "records.level": 1800,
           "records.spectral": 9000,

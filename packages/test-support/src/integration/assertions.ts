@@ -314,14 +314,15 @@ export function createDefaultAssertions(): AssertionRegistry {
                   ArrangementMetricRecordExpectation,
                 ] => [
                   key.slice("records.".length),
-                  value === "verified-fft-phase" ? value : Number(value),
+                  value === "verified-fft-phase" || value === "fft-hop"
+                    ? value
+                    : Number(value),
                 ],
               ),
           );
           verifyArrangementListening(
             input,
             String(parameters.sourceId),
-            Number(parameters.hostSampleRate),
             metricRecords,
             parameters.playbackAfterCapture === "playing"
               ? "playing"
@@ -344,12 +345,6 @@ export function createDefaultAssertions(): AssertionRegistry {
       },
       (parameters) => {
         identifier(parameters.sourceId);
-        requireCondition(
-          Number.isSafeInteger(parameters.hostSampleRate) &&
-            Number(parameters.hostSampleRate) >= 8_000 &&
-            Number(parameters.hostSampleRate) <= 768_000,
-          "Invalid expected host sample rate",
-        );
         const keys = Object.keys(parameters).filter((key) =>
           key.startsWith("records."),
         );
@@ -359,7 +354,6 @@ export function createDefaultAssertions(): AssertionRegistry {
         );
         rejectUnknownFields(parameters, [
           "sourceId",
-          "hostSampleRate",
           "playbackAfterCapture",
           ...keys,
         ]);
@@ -368,6 +362,7 @@ export function createDefaultAssertions(): AssertionRegistry {
           requireCondition(
             (key === "records.spectral-centroid" &&
               parameters[key] === "verified-fft-phase") ||
+              parameters[key] === "fft-hop" ||
               (Number.isSafeInteger(parameters[key]) &&
                 Number(parameters[key]) > 0),
             "Invalid expected metric count",

@@ -1898,6 +1898,9 @@ function verifyDeliveredFeatures(
       ),
       "delivered analysis contains a foreign capture",
     );
+  // Beat boundaries fall between samples at 44.1 kHz; delivered bounds are whole samples.
+  const atSampleBoundary = (actual: unknown, expected: number) =>
+    Number.isInteger(actual) && Math.abs((actual as number) - expected) <= 0.5;
   for (const source of sources) {
     const analyses = available.filter(
       (analysis) =>
@@ -1933,14 +1936,14 @@ function verifyDeliveredFeatures(
           analysis.source.requestedRange,
           analysis.readTarget.range,
         ) &&
-        close(
+        Math.round(
           ((analysis.readTarget.range.endBeat -
             analysis.readTarget.range.startBeat) *
             source.sampleRate *
             60) /
             geometry.tempoBpm,
+        ) ===
           end - start,
-        ),
       "delivered geometry differs from independent original acquisition",
     );
     const features = deliveredAnalysisFeatures(analysis);
@@ -1983,7 +1986,7 @@ function verifyDeliveredFeatures(
       check(
         segment.startBeat === nextBeat &&
           segment.sampleRate === source.sampleRate &&
-          close(
+          atSampleBoundary(
             segment.startSample,
             start +
               ((segment.startBeat - analysis.readTarget.range.startBeat) *
@@ -1991,7 +1994,7 @@ function verifyDeliveredFeatures(
                 60) /
                 geometry.tempoBpm,
           ) &&
-          close(
+          atSampleBoundary(
             segment.endSample,
             start +
               ((segment.endBeat - analysis.readTarget.range.startBeat) *

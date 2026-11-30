@@ -184,6 +184,46 @@ describe("bounded durable metric ingestion", () => {
       persistedChunks: 1,
     });
   });
+  it("keeps durable coverage monotonic when a metric gap follows committed records", async () => {
+    const f = await fixture();
+    const half = Math.floor(f.chunk.records.length / 2);
+    const records = f.chunk.records.slice(0, half);
+    const first: MetricRecordChunk = { ...f.chunk, records };
+    first.digest = await metricRecordChunkDigest(first);
+    const rest = f.chunk.records.slice(half);
+    const gap: MetricRecordChunk = {
+      ...f.chunk,
+      chunkSequence: 1,
+      recordOffset: half,
+      slotOffset: half,
+      previousDigest: first.digest,
+      records: [],
+      gaps: [
+        {
+          firstIndex: half,
+          count: rest.length,
+          support: {
+            startSample: rest[0]!.support.startSample,
+            endSample: rest.at(-1)!.support.endSample,
+          },
+          reason: "capture-failed",
+          detail: "analyzer_failed",
+        },
+      ],
+    };
+    gap.digest = await metricRecordChunkDigest(gap);
+    await f.ingestion.begin(f.descriptor);
+    await f.ingestion.append(first);
+    const before = f.ingestion.coverage!.persistedSamples;
+    expect(before).toBe(
+      records.at(-1)!.support.endSample - f.descriptor.geometry.startSample,
+    );
+    await f.ingestion.append(gap);
+    expect(f.ingestion.coverage).toMatchObject({
+      persistedSamples: f.descriptor.geometry.totalSamples,
+      persistedChunks: 2,
+    });
+  });
   it.each([30])(
     "stages a %ss continuous span without retaining or replaying a terminal observation",
     async (seconds) => {

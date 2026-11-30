@@ -893,6 +893,17 @@ export function metricRecordStreamCapturedTrailingSupport(
   ).trailingSupport;
 }
 
+/** End sample of the contiguous slots a metric has accounted for, records and gaps alike. */
+export function metricRecordStreamAccountedEndSample(
+  descriptor: MetricRecordStreamDescriptor,
+  metric: MetricRecordStreamMetric,
+  nextIndex: number,
+): number {
+  return nextIndex === 0
+    ? descriptor.geometry.startSample
+    : slotSupport(descriptor, metric, nextIndex - 1).endSample;
+}
+
 function slotSupport(
   descriptor: MetricRecordStreamDescriptor,
   metric: MetricRecordStreamMetric,

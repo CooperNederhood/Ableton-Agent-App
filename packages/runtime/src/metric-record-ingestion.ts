@@ -5,6 +5,7 @@ import {
   createMetricRecordStreamState,
   metricRecordChunkSchema,
   metricRecordStreamDescriptorSchema,
+  metricRecordStreamAccountedEndSample,
   metricRecordStreamAlignment,
   verifyMetricRecordStreamManifest,
   type MetricRecordChunk,
@@ -79,12 +80,14 @@ export class MetricRecordIngestion {
       ? g.totalSamples
       : Math.min(
           ...this.#state.metrics.map((metric) =>
-            metric.missingRecords > 0
-              ? 0
-              : Math.max(
-                  0,
-                  (metric.lastRecordEndSample ?? g.startSample) - g.startSample,
-                ),
+            Math.max(
+              0,
+              metricRecordStreamAccountedEndSample(
+                this.#descriptor!,
+                metric.metric,
+                metric.nextIndex,
+              ) - g.startSample,
+            ),
           ),
         );
     return {

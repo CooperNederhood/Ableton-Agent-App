@@ -3171,6 +3171,47 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(responses[4]["result"]["before"], responses[4]["result"]["after"])
         self.assertEqual(track.clip_slots[0].fire_calls, 1)
 
+    def test_session_clip_launch_fires_clip_left_playing_after_stop(self):
+        scheduled = []
+        responses = []
+        context = FakeContext()
+        track = context.song.tracks[0]
+        track.clip_slots[0].create_clip(4.0)
+        source = track.clip_slots[0].clip
+        track_reference = "00000000-0000-4000-8000-000000000001"
+        clip_reference = "00000000-0000-4000-8000-000000000010"
+        context._track_references = [(track, track_reference)]
+        context._clip_references = [(source, clip_reference)]
+        source.is_playing = True
+        track.playing_slot_index = 0
+        context.song.is_playing = False
+        registry = CommandRegistry()
+        register_system_commands(registry)
+        executor = MainThreadExecutor(
+            lambda _delay, callback: scheduled.append(callback),
+            registry,
+            context,
+        )
+
+        executor.submit(
+            request(
+                "clips.launch",
+                {
+                    "index": 0,
+                    "expectedReference": track_reference,
+                    "expectedName": "Drums",
+                    "sceneIndex": 0,
+                    "expectedClipReference": clip_reference,
+                },
+            ),
+            responses.append,
+        )
+        scheduled.pop()()
+        context.scheduled.pop()[1]()
+
+        self.assertEqual(track.clip_slots[0].fire_calls, 1)
+        self.assertTrue(responses[0]["result"]["verified"])
+
     def test_session_audio_clip_duplication_and_properties_are_supported(self):
         scheduled = []
         responses = []

@@ -226,7 +226,8 @@ async function controllerHarness({
     sourceClock,
     playingOrigin = null,
     heldBeat = null,
-    stoppedAt = null;
+    stoppedAt = null,
+    stopAtHeldVector = false;
   const heldEvidence = [];
   let polling = false,
     stoppedRequested = false,
@@ -603,10 +604,7 @@ async function controllerHarness({
   clockIO.packet("tempo", [tempoBpm], 1);
   function step() {
     counter++;
-    if (
-      heldEvidence.length &&
-      counter >= stoppedAt + lateStopEvidenceSamples
-    )
+    if (heldEvidence.length && counter >= stoppedAt + lateStopEvidenceSamples)
       for (const packet of heldEvidence.splice(0))
         controller.receiveNative("metric_envelope", packet);
     now = (counter * 1000) / sampleRate;
@@ -841,6 +839,25 @@ async function controllerHarness({
         sourceClock[7],
       ]);
       clockIO.anchorPost(tuple);
+      if (stopAtHeldVector && playing) {
+        // Live reports Stop one vector on, before the native counter advances.
+        const stopped = [
+          0,
+          beat + (vectorSize * tempoBpm) / (sampleRate * 60),
+          counter + 800000 + vectorSize,
+          31,
+        ];
+        clockIO.anchorPre(stopped);
+        clockIO.anchorClock([
+          sourceClock[1],
+          phase,
+          sourceClock[1],
+          sourceClock[7],
+        ]);
+        clockIO.anchorPost(stopped);
+        stopAtHeldVector = false;
+        stopTransport(beat);
+      }
       if (clockHoldHostAdvance) {
         const advanced = [...tuple];
         advanced[2] += vectorSize;
@@ -871,6 +888,11 @@ async function controllerHarness({
         sdkStatuses: sdkStatuses.slice(-8),
       }),
     );
+  }
+  function stopTransport(beat) {
+    heldBeat = beat;
+    playingOrigin = null;
+    stoppedAt = counter;
   }
   function launch({ clockBeforeOnset = false } = {}) {
     until(() => replies.some((r) => r.payload.status === "ready"));
@@ -922,11 +944,13 @@ async function controllerHarness({
     startPlayback() {
       playingOrigin = counter + 1;
     },
-    stopPlayback() {
-      heldBeat =
-        launchBeat + ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60);
-      playingOrigin = null;
-      stoppedAt = counter;
+    stopPlayback({ atHeldVector = false } = {}) {
+      if (atHeldVector) stopAtHeldVector = true;
+      else
+        stopTransport(
+          launchBeat +
+            ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60),
+        );
     },
     pauseClock(samples) {
       clockPausedUntil = counter + samples;
@@ -2287,27 +2311,28 @@ for (const [melEnabled, lateStopEvidenceSamples] of [
   // IO's completed evidence arrived after cleanup started.
   [true, 4800],
 ])
-  test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled}, late evidence=${lateStopEvidenceSamples})`, async () => {
-    const h = await controllerHarness({
-      lateStopEvidenceSamples,
-      melEnabled,
-      analyzerEnabled: melEnabled,
-      totalSamples: 48000,
-      deadlineMs: 20000,
-      requestedMetrics: melEnabled
-        ? ["level", "mel-bands", "pitch", "spectral-shape"]
-        : ["level", "attacks"],
+  for (const atHeldVector of [false, true])
+    test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled}, late evidence=${lateStopEvidenceSamples}, held vector=${atHeldVector})`, async () => {
+      const h = await controllerHarness({
+        lateStopEvidenceSamples,
+        melEnabled,
+        analyzerEnabled: melEnabled,
+        totalSamples: 48000,
+        deadlineMs: 20000,
+        requestedMetrics: melEnabled
+          ? ["level", "mel-bands", "pitch", "spectral-shape"]
+          : ["level", "attacks"],
+      });
+      h.launch();
+      await h.until(() => h.counter > 12000);
+      h.stopPlayback({ atHeldVector });
+      await h.until(() => h.controller.snapshot().state === "failed", 300000);
+      const snapshot = h.controller.snapshot();
+      assert.deepEqual(
+        [snapshot.reason, snapshot.cleanup],
+        ["metric_source_transport_stopped", "completed"],
+      );
     });
-    h.launch();
-    await h.until(() => h.counter > 12000);
-    h.stopPlayback();
-    await h.until(() => h.controller.snapshot().state === "failed", 300000);
-    const snapshot = h.controller.snapshot();
-    assert.deepEqual(
-      [snapshot.reason, snapshot.cleanup],
-      ["metric_source_transport_stopped", "completed"],
-    );
-  });
 
 for (const interruption of ["cancel", "observer-failure", "timeout"]) {
   test(`pending launch clock preserves bounded ${interruption} and cleanup`, async () => {

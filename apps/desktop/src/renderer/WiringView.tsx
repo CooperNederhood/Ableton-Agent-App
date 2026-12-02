@@ -505,6 +505,9 @@ export function WiringView({
     { sourceId: string; x: number; y: number } | undefined
   >(undefined);
   const dragged = useRef(false);
+  // A drop can reach connect twice (pointerup and the agent's click); a
+  // second run would create a duplicate event before state catches up.
+  const connectingSources = useRef(new Set<string>());
   const stageRef = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<{
     outs: Record<string, Point>;
@@ -602,6 +605,8 @@ export function WiringView({
       setSelection({ kind: "wire", sourceId, agentId });
       return;
     }
+    if (connectingSources.current.has(sourceId)) return;
+    connectingSources.current.add(sourceId);
     try {
       let eventId = source.event?.definition.id;
       if (eventId === undefined && source.kind === "monitor") {
@@ -635,6 +640,8 @@ export function WiringView({
       setSelection({ kind: "wire", sourceId, agentId });
     } catch (error) {
       onError(error, "Could not connect");
+    } finally {
+      connectingSources.current.delete(sourceId);
     }
   };
 

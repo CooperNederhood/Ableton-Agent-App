@@ -1040,7 +1040,7 @@ small,
   border: 0;
   padding-left: 0;
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .event-activity ol {
@@ -4918,6 +4918,11 @@ kbd {
 .wiring-panel-head h3 {
   flex: 1;
   min-width: 0;
+}
+.wiring-panel-head h3 .icon {
+  width: 14px;
+  height: 14px;
+  vertical-align: -2px;
 }
 .wiring-close {
   min-width: 24px;

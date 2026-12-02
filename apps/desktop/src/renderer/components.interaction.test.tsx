@@ -11,6 +11,8 @@ import type {
   DesktopAgentModel,
   DesktopApi,
   DesktopAppEvent,
+  DesktopLiveEventState,
+  DesktopLiveSetSnapshot,
 } from "../contracts";
 import {
   App,
@@ -31,7 +33,7 @@ import {
   Workspace,
   type WorkspaceSidebarWidths,
 } from "./App";
-import { ArmAllButton } from "./WiringView";
+import { ArmAllButton, monitorPatternEvent } from "./WiringView";
 import { listeningFailureFixture } from "./test-fixtures/listening-failure.js";
 import {
   pendingListeningFixture,
@@ -582,6 +584,41 @@ describe("desktop component interactions", () => {
       }
     },
   );
+
+  it("lets a monitor reuse its track's pattern event instead of duplicating it", () => {
+    const pattern = (
+      id: string,
+      name: string,
+      resolution: DesktopLiveEventState["resolution"],
+    ) =>
+      ({
+        definition: {
+          id,
+          kind: "track.pattern_changed",
+          target: { track: { name, occurrence: 0 } },
+        },
+        resolution,
+      }) as unknown as DesktopLiveEventState;
+    const snapshot = {
+      tracks: [{ id: "track-1", name: "1 808 Core Kit" }],
+    } as unknown as DesktopLiveSetSnapshot;
+    const unresolved = { status: "unresolved", reason: "missing" } as const;
+    const stale = pattern("stale", "1-MIDI", unresolved);
+    const aimed = pattern("aimed", "1 808 Core Kit", unresolved);
+    const resolved = pattern("resolved", "1-MIDI", {
+      status: "resolved",
+      trackReference: "track-1",
+    } as DesktopLiveEventState["resolution"]);
+
+    expect(
+      monitorPatternEvent([stale, aimed, resolved], "track-1", snapshot)
+        ?.definition.id,
+    ).toBe("resolved");
+    expect(
+      monitorPatternEvent([stale, aimed], "track-1", snapshot)?.definition.id,
+    ).toBe("aimed");
+    expect(monitorPatternEvent([stale], "track-1", snapshot)).toBeUndefined();
+  });
 
   it("shows Arming… and blocks a second click while monitors arm", async () => {
     let finish!: () => void;

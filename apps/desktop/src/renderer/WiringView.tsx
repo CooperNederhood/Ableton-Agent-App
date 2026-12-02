@@ -338,15 +338,43 @@ function resolvedTrack(
   return snapshot?.tracks.find(({ id }) => id === reference);
 }
 
+/**
+ * The pattern event that carries a monitor's updates: one resolved to the
+ * monitor's track, or one still aimed at that track by name and occurrence.
+ */
+export function monitorPatternEvent(
+  events: readonly DesktopLiveEventState[],
+  trackReference: string | null,
+  snapshot: DesktopLiveSetSnapshot | undefined,
+): DesktopLiveEventState | undefined {
+  const patterns = events.filter(
+    ({ definition }) => definition.kind === "track.pattern_changed",
+  );
+  const resolved = patterns.find(
+    ({ resolution }) =>
+      resolution.status === "resolved" &&
+      resolution.trackReference === trackReference,
+  );
+  if (resolved) return resolved;
+  const track = snapshot?.tracks.find(({ id }) => id === trackReference);
+  if (!snapshot || !track) return undefined;
+  const locator = trackLocator(snapshot, track);
+  return patterns.find(
+    ({ definition, resolution }) =>
+      resolution.status !== "resolved" &&
+      definition.target.track.name === locator.name &&
+      definition.target.track.occurrence === locator.occurrence,
+  );
+}
+
 function buildSources(state: DesktopState): Source[] {
   const events = state.events.events;
   const claimed = new Set<string>();
   const monitors: Source[] = state.events.monitors.listeners.map((monitor) => {
-    const event = events.find(
-      (candidate) =>
-        candidate.definition.kind === "track.pattern_changed" &&
-        candidate.resolution.status === "resolved" &&
-        candidate.resolution.trackReference === monitor.trackReference,
+    const event = monitorPatternEvent(
+      events.filter(({ definition }) => !claimed.has(definition.id)),
+      monitor.trackReference,
+      state.snapshot,
     );
     if (event) claimed.add(event.definition.id);
     const track = state.snapshot?.tracks.find(
@@ -577,15 +605,27 @@ export function WiringView({
     try {
       let eventId = source.event?.definition.id;
       if (eventId === undefined && source.kind === "monitor") {
-        if (!source.track || !state.snapshot)
+        // Track names change in Live (loading a kit renames the track), so
+        // aim the event with a fresh read rather than the cached snapshot.
+        const snapshot = await window.desktop.ableton.requestSnapshot();
+        const track = snapshot.tracks.find(
+          ({ id }) => id === source.monitor.trackReference,
+        );
+        if (!track)
           throw new Error(
             "The monitor's track is not in the current Live set.",
           );
-        eventId = (
-          await window.desktop.events.create(
-            trackDraft(source.track, state.snapshot, "track.pattern_changed"),
-          )
-        ).id;
+        eventId =
+          monitorPatternEvent(
+            state.events.events,
+            source.monitor.trackReference,
+            snapshot,
+          )?.definition.id ??
+          (
+            await window.desktop.events.create(
+              trackDraft(track, snapshot, "track.pattern_changed"),
+            )
+          ).id;
       }
       if (eventId === undefined) return;
       await window.desktop.events.assignListener(agentId, eventId, {

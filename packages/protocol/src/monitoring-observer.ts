@@ -2,6 +2,11 @@
  * Per-track monitoring observer. Pure bar-level state machine: it receives one
  * complete bar at a time and decides whether the bar repeats the established
  * pattern, is a short fill, or starts a new pattern. No Live, no I/O.
+ *
+ * Memory is bounded. The working buffer holds bars still being judged (at most
+ * twice the longest period). State memory holds the current pattern's bars and
+ * the previous pattern's bars (at most one longest period each), so whatever
+ * a bar carries is kept only while it belongs to one of those.
  */
 
 export type MonitoringObserverState =
@@ -86,6 +91,7 @@ export class MonitoringObserver<T> {
   #state: MonitoringObserverState = "armed";
   #history: MonitoringBar<T>[] = [];
   #template: MonitoringBar<T>[] = [];
+  #previous: MonitoringBar<T>[] = [];
   #anchorBar = 0;
   #pending: { bar: MonitoringBar<T>; distance: number }[] = [];
   #patternVersion = 0;
@@ -123,6 +129,26 @@ export class MonitoringObserver<T> {
       lastDistance: this.#lastDistance,
       threshold: this.#floor,
     };
+  }
+
+  /** The current pattern, one bar per phase in playing order; empty if none. */
+  get pattern(): readonly MonitoringBar<T>[] {
+    return [...this.#template];
+  }
+
+  /** The pattern that played before the last change; empty if none. */
+  get previousPattern(): readonly MonitoringBar<T>[] {
+    return [...this.#previous];
+  }
+
+  /** Bars held in the working buffer and state memory together. */
+  get heldBars(): number {
+    return (
+      this.#history.length +
+      this.#pending.length +
+      this.#template.length +
+      this.#previous.length
+    );
   }
 
   observeBar(input: MonitoringBar<T>): MonitoringEpisode[] {
@@ -173,6 +199,7 @@ export class MonitoringObserver<T> {
     this.#history = [];
     this.#pending = [];
     this.#template = [];
+    this.#previous = [];
     if (this.#state === "uncertain" || this.#state === "armed") {
       this.#state = "uncertain";
       return [];
@@ -187,6 +214,7 @@ export class MonitoringObserver<T> {
     this.#history = [];
     this.#pending = [];
     this.#template = [];
+    this.#previous = [];
     return [{ kind: "closed", bar: this.#lastBar, reason }];
   }
 
@@ -240,6 +268,7 @@ export class MonitoringObserver<T> {
     const pending = this.#pending;
     const first = pending[0]!.bar;
     this.#pending = [];
+    this.#previous = this.#template;
     this.#template = [];
     this.#history = pending.slice(0, -1).map((item) => item.bar);
     this.#state = "acquiring";

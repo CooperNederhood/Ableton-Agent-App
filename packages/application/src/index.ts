@@ -1744,8 +1744,12 @@ function liveEventTypedState(
       return { kind: occurrence.kind, state: occurrence.current };
     case "track.recording_state_changed":
       return { kind: occurrence.kind, state: occurrence.current };
-    case "track.pattern_changed":
-      return { kind: occurrence.kind, state: occurrence.current };
+    case "track.pattern_changed": {
+      // The listen summary stays in the occurrence text, not the typed state.
+      const { listen, ...state } = occurrence.current;
+      void listen;
+      return { kind: occurrence.kind, state };
+    }
   }
 }
 
@@ -7218,7 +7222,7 @@ export class CopilotAgentService implements AgentService {
       ...(request.listener.messagePrefix === undefined
         ? {}
         : { messagePrefix: request.listener.messagePrefix }),
-      occurrence: JSON.stringify(request.occurrence, undefined, 2),
+      occurrence: JSON.stringify(request.occurrence),
       summary: request.occurrence.summary,
       status,
       updatedAt: new Date().toISOString(),

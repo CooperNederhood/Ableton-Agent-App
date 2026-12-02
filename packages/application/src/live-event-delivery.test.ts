@@ -40,7 +40,7 @@ describe("Live event delivery formatting", () => {
       ...entry,
       listener: { ...entry.listener, responseMode: "automatic" },
     });
-    const occurrenceJson = JSON.stringify(entry.occurrence, undefined, 2);
+    const occurrenceJson = JSON.stringify(entry.occurrence);
     const adjacent = `Please inspect this.\n${occurrenceJson}`;
 
     expect(automatic).toContain(adjacent);
@@ -49,12 +49,12 @@ describe("Live event delivery formatting", () => {
     );
     expect(automatic).toContain("</live-event-trigger>");
     expect(nextPrompt.additionalContext).toContain(adjacent);
-    expect(automatic).toContain('"slotIndex": 0');
-    expect(automatic).toContain('"clipName": "Verse"');
-    expect(automatic).toContain('"name": "Keys"');
-    expect(automatic).toContain('"state": "stopped"');
-    expect(automatic).toContain('"observedAt": "2026-08-29T18:00:00.000Z"');
-    expect(automatic).toContain('"sequence": 1');
+    expect(automatic).toContain('"slotIndex":0');
+    expect(automatic).toContain('"clipName":"Verse"');
+    expect(automatic).toContain('"name":"Keys"');
+    expect(automatic).toContain('"state":"stopped"');
+    expect(automatic).toContain('"observedAt":"2026-08-29T18:00:00.000Z"');
+    expect(automatic).toContain('"sequence":1');
     expect(automatic).not.toContain("[Internal Live event");
     expect(automatic).not.toContain("Inspect current Live state");
   });
@@ -75,8 +75,8 @@ describe("Live event delivery formatting", () => {
       maximumContexts: 2,
     });
     expect(result.deliveryIds).toEqual(["delivery", "delivery-2"]);
-    expect(result.additionalContext!.indexOf('"sequence": 1')).toBeLessThan(
-      result.additionalContext!.indexOf('"sequence": 2'),
+    expect(result.additionalContext!.indexOf('"sequence":1')).toBeLessThan(
+      result.additionalContext!.indexOf('"sequence":2'),
     );
   });
 });

@@ -5400,9 +5400,9 @@ describe("CopilotAgentService managed sessions", () => {
     } satisfies LiveEventTurnRequest;
     await expect(
       service.enqueueLiveEventTurn(liveEventTurn),
-    ).resolves.toContain('"slotIndex": 0');
+    ).resolves.toContain('"slotIndex":0');
     expect(managedSession.prompts.at(-1)).toContain(
-      'Check the launch.\n{\n  "occurrenceId"',
+      'Check the launch.\n{"occurrenceId"',
     );
     expect(managedSession.prompts.at(-1)).not.toContain("Internal Live event");
     expect(managedSession.prompts.at(-1)).not.toContain(

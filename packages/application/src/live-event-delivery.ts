@@ -54,7 +54,7 @@ function formatOccurrence(entry: PendingLiveEventContext): string {
     ...(entry.listener.messagePrefix === undefined
       ? []
       : [entry.listener.messagePrefix]),
-    JSON.stringify(entry.occurrence, undefined, 2),
+    JSON.stringify(entry.occurrence),
   ].join("\n");
 }
 

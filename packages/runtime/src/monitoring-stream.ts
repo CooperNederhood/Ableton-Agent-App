@@ -2,7 +2,7 @@ import {
   LISTENING_FEATURE_LIMITS,
   MAX_CONTINUOUS_METRIC_LISTENING_SECONDS,
   compareListeningFeatures,
-  extractListeningFeature,
+  extractListeningFeatures,
   projectMetricFeatureSource,
   segmentListeningObservation,
   type ListeningFeature,
@@ -12,14 +12,37 @@ import {
   type MetricRecordStreamContextReference,
   type MetricRecordStreamDescriptor,
   type MetricRecordStreamManifest,
+  type MetricRecordStreamMetric,
+  type MonitoringBar,
   type MonitoringEpisode,
   type MonitoringObserver,
   type MonitoringObserverSnapshot,
+  type PatternListen,
 } from "@ableton-agent/protocol";
+import { summarizeListeningFeatures } from "@ableton-agent/tools";
 import type { MetricRecordStagedSink } from "./metric-record-ingestion.js";
 
 /** Monitoring compares bars by their normalized mel spectrum on a 16th grid. */
 export const MONITORING_FEATURE = "mel-grid/v1" as const;
+const MONITORING_FEATURE_METRIC = "mel-bands";
+
+/**
+ * What a monitor measures: the metric families an explicit listen summarizes.
+ * Pitch and spectral shape need the analyzer-timeline capability and are not
+ * part of the summary, so monitors leave them out.
+ */
+export const MONITORING_METRICS = [
+  "level",
+  "spectral-centroid",
+  "attacks",
+  "mel-bands",
+] as const satisfies readonly MetricRecordStreamMetric[];
+
+/** Every feature of one sealed bar, derived once when the bar seals. */
+export interface MonitoringBarFeatures {
+  readonly segment: ListeningFeatureSegment;
+  readonly features: readonly ListeningFeature[];
+}
 
 /**
  * Distance at or below which two bars count as the same pattern bar. In real
@@ -49,6 +72,55 @@ export function monitoringFeatureDistance(
   );
 }
 
+/** Bars compare by their mel grids; a bar without one never matches. */
+export function monitoringBarDistance(
+  left: MonitoringBarFeatures,
+  right: MonitoringBarFeatures,
+): number {
+  const mel = (bar: MonitoringBarFeatures) =>
+    bar.features.find((feature) => feature.type === MONITORING_FEATURE);
+  const a = mel(left);
+  const b = mel(right);
+  return a && b ? monitoringFeatureDistance(a, b) : Number.POSITIVE_INFINITY;
+}
+
+/** The same musical summary an explicit listen returns, for one pattern. */
+export type MonitoringPatternListen = PatternListen;
+
+/**
+ * Summarizes a pattern held in state memory, one bar per phase. Each phase may
+ * come from a different repeat (matching bars refresh their phase), so the
+ * bars are laid end to end from the first one to read as one cycle.
+ */
+export function summarizeMonitoringPattern(
+  bars: readonly MonitoringBar<MonitoringBarFeatures>[],
+  budget: number,
+): MonitoringPatternListen | undefined {
+  const first = bars[0];
+  if (first === undefined) return undefined;
+  const startBeat = first.features.segment.startBeat;
+  let cursor = startBeat;
+  const views = bars.flatMap(({ features: { segment, features } }) => {
+    const shift = cursor - segment.startBeat;
+    cursor += segment.endBeat - segment.startBeat;
+    const placed = {
+      ...segment,
+      startBeat: segment.startBeat + shift,
+      endBeat: segment.endBeat + shift,
+    };
+    return features.map((feature) => ({
+      record: { feature },
+      segment: placed,
+    }));
+  });
+  return summarizeListeningFeatures(
+    { startBeat, endBeat: cursor, periodBars: bars.length },
+    { startBeat, endBeat: cursor },
+    views,
+    budget,
+  );
+}
+
 /**
  * Bars in one armed pass: capped by the continuous listening window and by the
  * feature grid, which segments the whole pass into 16th cells up front. One
@@ -75,7 +147,7 @@ export interface MonitoringStreamSinkOptions {
   readonly alignment: ListeningMusicalAlignment;
   readonly observer: (
     listenerId: string,
-  ) => MonitoringObserver<ListeningFeature> | undefined;
+  ) => MonitoringObserver<MonitoringBarFeatures> | undefined;
   readonly onBar: (report: MonitoringBarReport) => void;
   /** Where Live actually started playback, which may differ from the plan. */
   readonly onBegin?: (startBeat: number) => void;
@@ -86,13 +158,15 @@ interface ListenerStream {
   readonly bars: readonly ListeningFeatureSegment[];
   next: number;
   chunks: MetricRecordChunk[];
-  frontier: number;
+  /** How far each requested metric has arrived; a bar seals once all have. */
+  readonly frontiers: Map<MetricRecordStreamMetric, number>;
 }
 
 /**
- * Seals each complete bar as soon as its mel-band records have arrived and
- * feeds it to that listener's observer. Retains only the chunks still needed
- * by unsealed bars; nothing is persisted.
+ * Seals each complete bar as soon as every requested metric has arrived for
+ * it, derives all of the bar's features once, and feeds the bar to that
+ * listener's observer. Retains only the chunks still needed by unsealed bars;
+ * the observer decides which sealed bars it keeps.
  */
 export function createMonitoringStreamSink(
   options: MonitoringStreamSinkOptions,
@@ -105,7 +179,8 @@ export function createMonitoringStreamSink(
     const observer = options.observer(listenerId);
     while (stream.next < stream.bars.length) {
       const segment = stream.bars[stream.next]!;
-      if (!all && stream.frontier < segment.endSample) break;
+      if (!all && Math.min(...stream.frontiers.values()) < segment.endSample)
+        break;
       stream.next++;
       const bar = Math.floor(segment.startBeat / barBeats + 1e-9) + 1;
       if (!observer) continue;
@@ -123,23 +198,29 @@ export function createMonitoringStreamSink(
             support.endSample > range.startSample,
         ),
       );
-      const gapped = relevant.some((chunk) =>
-        chunk.gaps.some(
-          (gap) =>
-            gap.support.startSample < range.endSample &&
-            gap.support.endSample > range.startSample,
-        ),
+      // Bars are compared by mel bands, so only a mel gap breaks the pattern;
+      // a gap in another metric leaves just that feature unavailable.
+      const gapped = relevant.some(
+        (chunk) =>
+          chunk.metric === MONITORING_FEATURE_METRIC &&
+          chunk.gaps.some(
+            (gap) =>
+              gap.support.startSample < range.endSample &&
+              gap.support.endSample > range.startSample,
+          ),
       );
       const episodes = gapped
         ? observer.interrupt("gap", bar)
         : observer.observeBar({
             bar,
             songBeat: segment.startBeat,
-            features: extractListeningFeature(
-              MONITORING_FEATURE,
-              projectMetricFeatureSource(stream.reference, relevant, range),
+            features: {
               segment,
-            ),
+              features: extractListeningFeatures(
+                projectMetricFeatureSource(stream.reference, relevant, range),
+                segment,
+              ),
+            },
           });
       options.onBar({
         listenerId,
@@ -179,12 +260,16 @@ export function createMonitoringStreamSink(
         ).filter((segment) => segment.kind === "bar"),
         next: 0,
         chunks: [],
-        frontier: Number.NEGATIVE_INFINITY,
+        // A metric Live cannot measure never arrives; bars must not wait on it.
+        frontiers: new Map(
+          descriptor.algorithms
+            .filter(({ availability }) => availability === "available")
+            .map(({ metric }) => [metric, Number.NEGATIVE_INFINITY]),
+        ),
       });
       options.onBegin?.(geometry.startBeat);
     },
     async append(chunk: MetricRecordChunk) {
-      if (chunk.metric !== "mel-bands") return;
       const listenerId = chunk.ownership.listenerId;
       const stream = streams.get(listenerId);
       if (!stream) return;
@@ -193,12 +278,15 @@ export function createMonitoringStreamSink(
           descriptorDigest: chunk.descriptorDigest,
         });
       stream.chunks.push(chunk);
-      // Records arrive in sample order: a record starting at s means every
-      // record covering samples before s has already arrived.
+      // Each metric's records arrive in sample order: a record starting at s
+      // means every record of that metric covering samples before s arrived.
+      let frontier =
+        stream.frontiers.get(chunk.metric) ?? Number.NEGATIVE_INFINITY;
       for (const record of chunk.records)
-        stream.frontier = Math.max(stream.frontier, record.support.startSample);
+        frontier = Math.max(frontier, record.support.startSample);
       for (const gap of chunk.gaps)
-        stream.frontier = Math.max(stream.frontier, gap.support.endSample);
+        frontier = Math.max(frontier, gap.support.endSample);
+      stream.frontiers.set(chunk.metric, frontier);
       seal(listenerId, stream, false);
     },
     async finalize(manifest: MetricRecordStreamManifest) {

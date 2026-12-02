@@ -6425,10 +6425,18 @@ export function TriggerCard({
           <strong>Message prefix:</strong> {trigger.messagePrefix}
         </p>
       )}
-      <pre>{trigger.occurrence}</pre>
+      <pre>{readableOccurrence(trigger.occurrence)}</pre>
       {trigger.error && <p className="warning">Warning: {trigger.error}</p>}
     </details>
   );
+}
+
+function readableOccurrence(occurrence: string): string {
+  try {
+    return JSON.stringify(JSON.parse(occurrence), undefined, 2);
+  } catch {
+    return occurrence;
+  }
 }
 
 function AgentColoredItem({

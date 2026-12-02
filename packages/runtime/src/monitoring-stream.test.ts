@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import { createSyntheticMetricRecordStreamFixture } from "@ableton-agent/protocol/testing";
 import {
   MonitoringObserver,
-  type ListeningFeature,
   type ListeningMusicalAlignment,
   type MetricRecordChunk,
 } from "@ableton-agent/protocol";
+import { summarizeListeningFeatures } from "@ableton-agent/tools";
 import {
+  MONITORING_METRICS,
   createMonitoringStreamSink,
-  monitoringFeatureDistance,
+  monitoringBarDistance,
   monitoringPassBars,
+  summarizeMonitoringPattern,
+  type MonitoringBarFeatures,
   type MonitoringBarReport,
 } from "./monitoring-stream.js";
 
@@ -47,15 +50,23 @@ function shape(chunk: MetricRecordChunk, origin: number, silentBar?: number) {
   } as unknown as MetricRecordChunk;
 }
 
-async function run(options: { silentBar?: number } = {}) {
+async function run(
+  options: {
+    silentBar?: number;
+    onBar?: (
+      report: MonitoringBarReport,
+      observer: MonitoringObserver<MonitoringBarFeatures>,
+    ) => void;
+  } = {},
+) {
   const fixture = await createSyntheticMetricRecordStreamFixture({
     seconds: 24,
-    requestedMetrics: ["mel-bands"],
+    requestedMetrics: [...MONITORING_METRICS],
     recordsPerChunk: 16,
   });
   const reports: MonitoringBarReport[] = [];
-  const observer = new MonitoringObserver<ListeningFeature>({
-    distance: monitoringFeatureDistance,
+  const observer = new MonitoringObserver<MonitoringBarFeatures>({
+    distance: monitoringBarDistance,
     maxWindowBars: 8,
     matchThreshold: SYNTHETIC_MATCH_THRESHOLD,
   });
@@ -65,7 +76,10 @@ async function run(options: { silentBar?: number } = {}) {
       listenerId === fixture.descriptor.ownership.listenerId
         ? observer
         : undefined,
-    onBar: (report) => reports.push(report),
+    onBar: (report) => {
+      reports.push(report);
+      options.onBar?.(report, observer);
+    },
   });
   await sink.begin(fixture.descriptor);
   const origin = fixture.descriptor.geometry.startSample;
@@ -106,6 +120,64 @@ describe("monitoring stream sink", () => {
     ]);
     expect(episodes[1]).toMatchObject({ bar: 7, previousPatternVersion: 1 });
     expect(episodes[2]).toMatchObject({ periodBars: 1, patternVersion: 2 });
+  });
+
+  it("derives every feature once per bar and summarizes the held pattern", async () => {
+    const heard: { kind: string; bars: MonitoringBarFeatures[] }[] = [];
+    await run({
+      onBar: (report, observer) => {
+        for (const episode of report.episodes) {
+          if (episode.kind === "pattern-established")
+            heard.push({
+              kind: episode.kind,
+              bars: observer.pattern.map(({ features }) => features),
+            });
+          if (episode.kind === "pattern-changed")
+            heard.push({
+              kind: episode.kind,
+              bars: observer.previousPattern.map(({ features }) => features),
+            });
+        }
+      },
+    });
+    expect(heard.map(({ kind, bars }) => [kind, bars.length])).toEqual([
+      ["pattern-established", 1],
+      ["pattern-changed", 1],
+      ["pattern-established", 1],
+    ]);
+    const [bar] = heard[0]!.bars;
+    expect(bar!.features.map(({ type }) => type)).toEqual(
+      expect.arrayContaining([
+        "mel-grid/v1",
+        "level-grid/v1",
+        "centroid-grid/v1",
+        "attack-activity-grid/v1",
+        "peak-summary/v1",
+      ]),
+    );
+    const range = {
+      startBeat: bar!.segment.startBeat,
+      endBeat: bar!.segment.endBeat,
+    };
+    const listen = summarizeMonitoringPattern(
+      [{ bar: 2, songBeat: range.startBeat, features: bar! }],
+      4_000,
+    );
+    expect(listen).toEqual(
+      summarizeListeningFeatures(
+        { ...range, periodBars: 1 },
+        range,
+        bar!.features.map((feature) => ({
+          record: { feature },
+          segment: bar!.segment,
+        })),
+        4_000,
+      ),
+    );
+    expect(listen!.grid).not.toBeNull();
+    expect(Buffer.byteLength(JSON.stringify(listen))).toBeLessThanOrEqual(
+      4_000,
+    );
   });
 
   it("reports a single silent bar inside a pattern as a fill", async () => {

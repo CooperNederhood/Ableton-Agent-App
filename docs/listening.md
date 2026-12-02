@@ -249,8 +249,9 @@ Wiring receives its episodes as Live events, so it does not need to poll.
   they are omitted.
 
 Monitoring reuses the existing `arrangement` device mode: each pass arms at the
-current stopped playhead and records mel bands from whatever is audible on the
-track, Session or Arrangement. `packages/runtime/src/monitoring-controller.ts`
+current stopped playhead and records the same measurements a capture listen
+uses (level, spectral centroid, attacks and mel bands) from whatever is audible
+on the track, Session or Arrangement. `packages/runtime/src/monitoring-controller.ts`
 runs the loop:
 
 1. Plan a pass for every armed track from the stopped playhead (up to 600
@@ -264,8 +265,10 @@ runs the loop:
    `launchWaitMs`). Shortly before that the controller cancels and re-arms,
    so the device never times out and disconnects while the user is idle.
 2. Arm the listeners with a streaming sink
-   (`packages/runtime/src/monitoring-stream.ts`), which seals each complete bar
-   into a mel-band vector per track.
+   (`packages/runtime/src/monitoring-stream.ts`). Once every measurement has
+   arrived for a bar, it seals the bar and derives that bar's listening
+   features once, exactly as a capture listen would. Mel bands decide whether
+   bars match; the other features are kept for the summary.
 3. Each sealed bar goes to that track's `MonitoringObserver`
    (`packages/protocol/src/monitoring-observer.ts`). This state machine tries
    loop lengths of 1, 2, 4 and 8 bars (up to `maxWindowBars`). It emits
@@ -274,12 +277,44 @@ runs the loop:
    again for the new loop. Each matching bar replaces the stored copy of
    its place in the loop. This lets slow drift in how bars line up with the
    analysis frames go unflagged, while a sudden change still stands out.
+   When a pattern settles, the controller summarizes the bars of the current
+   loop with the same `summarizeListeningFeatures` a capture listen uses and
+   attaches it to the episode as `listen`. When the pattern changes, it
+   summarizes the loop that just ended. Both summaries share
+   `listeningSummaryContentSchema` in protocol; a capture listen adds where the
+   capture is stored, and a monitor adds the loop's beat span and length.
+   Wired agents therefore hear what the pattern sounds like without a second
+   listen.
 4. If playback stops or jumps, the pass ends, the observers emit `uncertain`,
    and monitoring re-arms from the new stopped position. The device reports a
    stop mid-pass as `metric_source_transport_stopped` and still confirms its
    cleanup, so it stays connected and ready for the next pass. A pass that fills
    its planned bars while Live keeps playing emits `uncertain` with reason
    `pass-limit` and re-arms after the next stop.
+
+### What a monitor remembers
+
+Each observer keeps two kinds of memory, both bounded:
+
+- **Working buffer**: the most recent bars still being judged, at most twice
+  the longest loop (16 bars with the default 8-bar window).
+- **State memory**: one copy of each bar of the current pattern and of the
+  previous pattern (at most 8 bars each).
+
+So a monitor never holds more than 32 bars of features, however long Live
+plays. For example, a 4-bar loop A played 8 times, then a 4-bar loop B played
+8 times:
+
+| Bar | What happens                                                        | Event                                         |
+| --- | ------------------------------------------------------------------- | --------------------------------------------- |
+| 8   | A has repeated twice, so the loop is known and saved                | `pattern-established`, `listen` = A           |
+| 33  | First bar of B misses; it is held as a possible fill                | none                                          |
+| 34  | A second bar misses, so A becomes the previous pattern              | `pattern-changed` at bar 33, `listen` = A     |
+| 40  | B has repeated twice since the change                               | `pattern-established`, `listen` = B           |
+
+The `pattern-established` Live event at bar 40 carries B as its current state
+and the change (with A's summary) as its previous state, so the agent gets
+both patterns in one message.
 
 `createMonitoringController` returns a `MonitoringRegistry`: the tool port plus
 `snapshot()` and `subscribe()`, which the Desktop app uses to show status and

@@ -1,7 +1,5 @@
-import type {
-  FeatureRelationship,
-  ListeningSummary,
-} from "./listening-feature-views.js";
+import type { FeatureRelationship } from "@ableton-agent/protocol";
+import type { ListeningSummary } from "./listening-feature-views.js";
 
 /** One cell of an ordered full grid. Unknown support must remain null, not zero. */
 export interface ListeningSummaryCell {

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  listeningFeatureTypeSchema,
+  type ListeningFeatureType,
+} from "./listening-summary-contracts.js";
+import {
   MAX_MEL_BAND_MAGNITUDE,
   MEL_BAND_DENOMINATOR_FLOOR,
 } from "./mel-band-profile.js";
@@ -12,24 +16,6 @@ import {
   MAX_ANALYZER_FRAMES,
 } from "./analyzer-profile.js";
 
-export const listeningFeatureTypeSchema = z.enum([
-  "peak-summary/v1",
-  "level-grid/v1",
-  "spectral-energy-summary/v1",
-  "centroid-grid/v1",
-  "attack-activity-grid/v1",
-  "attack-strength-grid/v1",
-  "mel-shape/v1",
-  "mel-grid/v1",
-  "mel-region-summary/v1",
-  "mel-ratio-summary/v1",
-  "pitch-grid/v1",
-  "pitch-confidence-summary/v1",
-  "flatness-summary/v1",
-  "spread-summary/v1",
-  "rolloff-summary/v1",
-]);
-export type ListeningFeatureType = z.infer<typeof listeningFeatureTypeSchema>;
 const MAX_LISTENING_FEATURE_VALUE =
   (24 * MAX_MEL_BAND_MAGNITUDE) / MEL_BAND_DENOMINATOR_FLOOR;
 
@@ -712,3 +698,5 @@ export const listeningFeatureComparisonSchema = z.discriminatedUnion("status", [
     ]),
   }),
 ]);
+
+export * from "./listening-summary-contracts.js";

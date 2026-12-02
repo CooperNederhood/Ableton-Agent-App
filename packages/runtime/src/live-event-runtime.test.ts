@@ -436,8 +436,30 @@ describe("DefaultLiveEventRuntime", () => {
       episode,
       track: {} as MonitoringUpdate["track"],
     });
-    runtime.recordMonitorUpdate(
-      update(0, {
+    const listen: NonNullable<MonitoringUpdate["listen"]> = {
+      startBeat: 12,
+      endBeat: 28,
+      periodBars: 4,
+      grid: {
+        startBeat: 12,
+        firstBinBeats: 0.25,
+        stepBeats: 0.25,
+        binCount: 64,
+        aggregation: "native",
+        attacks: [
+          [0, 1],
+          [8, 2],
+        ],
+        attackCoverage: [[0, 64]],
+        rmsAmplitude: [],
+        centroidHz: [],
+      },
+      peakAmplitude: 0.8,
+      featureRelationships: [],
+      candidateChecks: [],
+    };
+    runtime.recordMonitorUpdate({
+      ...update(0, {
         kind: "pattern-established",
         bar: 3,
         songBeat: 12,
@@ -445,16 +467,18 @@ describe("DefaultLiveEventRuntime", () => {
         patternVersion: 1,
         maxDistance: 0.1,
       }),
-    );
-    runtime.recordMonitorUpdate(
-      update(1, {
+      listen,
+    });
+    runtime.recordMonitorUpdate({
+      ...update(1, {
         kind: "pattern-changed",
         bar: 11,
         songBeat: 44,
         previousPatternVersion: 1,
         distances: [0.5],
       }),
-    );
+      listen,
+    });
     runtime.recordMonitorUpdate(
       update(
         2,
@@ -465,7 +489,7 @@ describe("DefaultLiveEventRuntime", () => {
 
     expect(runtime.getState(eventOne)?.latestState).toEqual({
       kind: "track.pattern_changed",
-      state: { episode: "pattern-changed", bar: 11, patternVersion: 1 },
+      state: { episode: "pattern-changed", bar: 11, patternVersion: 1, listen },
     });
     expect(
       (await runtime.getPendingLiveEventContexts("agent-all")).map(

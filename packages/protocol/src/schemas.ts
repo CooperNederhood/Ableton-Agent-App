@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { PROTOCOL_VERSION } from "./constants.js";
+import { listeningSummaryContentSchema } from "./listening-summary-contracts.js";
 
 export const MAX_LIVE_EVENT_OCCURRENCE_BYTES = 16_384;
 export const LIVE_11_MAX_COLOR_INDEX = 69;
@@ -48,6 +49,17 @@ export const monitoringEpisodeKindSchema = z.enum([
   "closed",
 ]);
 export type MonitoringEpisodeKind = z.infer<typeof monitoringEpisodeKindSchema>;
+/**
+ * One pattern cycle with the same content an explicit listen returns for a
+ * stored capture. A monitor stores nothing, so instead of a source and read
+ * target it carries the beat span and loop length it summarized.
+ */
+export const patternListenSchema = listeningSummaryContentSchema.extend({
+  startBeat: z.number().finite(),
+  endBeat: z.number().finite(),
+  periodBars: z.number().int().positive(),
+});
+export type PatternListen = z.infer<typeof patternListenSchema>;
 /** What a Machine Listening monitor last reported for its track. */
 export const patternStateSchema = z.object({
   episode: monitoringEpisodeKindSchema,
@@ -55,6 +67,8 @@ export const patternStateSchema = z.object({
   periodBars: z.number().int().positive().optional(),
   patternVersion: z.number().int().positive().optional(),
   reason: z.string().max(256).optional(),
+  /** The settled pattern, or on a change the pattern that just ended. */
+  listen: patternListenSchema.optional(),
 });
 export const parameterInitialStateSchema = z.object({
   kind: z.literal("parameter.value_changed"),

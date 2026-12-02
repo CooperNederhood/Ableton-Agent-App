@@ -7,7 +7,6 @@ import type { NonBlockingObservabilityRecorder } from "@ableton-agent/observabil
 import {
   MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   MonitoringObserver,
-  type ListeningFeature,
   type ListeningMusicalAlignment,
   type MonitoringEpisode,
 } from "@ableton-agent/protocol";
@@ -16,7 +15,10 @@ import type { MetricRecordStagedSink } from "./metric-record-ingestion.js";
 import {
   createMonitoringStreamSink,
   MONITORING_MATCH_THRESHOLD,
-  monitoringFeatureDistance,
+  monitoringBarDistance,
+  summarizeMonitoringPattern,
+  type MonitoringBarFeatures,
+  type MonitoringPatternListen,
 } from "./monitoring-stream.js";
 
 export type MonitoringView = Awaited<
@@ -48,7 +50,15 @@ export interface MonitoringUpdate {
   readonly trackReference: string | null;
   readonly episode: ViewEpisode;
   readonly track: MonitoringView["tracks"][number];
+  /**
+   * What the pattern sounds like, as an explicit listen would summarize it:
+   * the new pattern when one is established, the old one when it changes.
+   */
+  readonly listen?: MonitoringPatternListen;
 }
+
+/** Leaves room for two summaries (current and previous) in one Live event. */
+export const MONITORING_LISTEN_BUDGET_BYTES = 4_000;
 
 export interface MonitoringControllerDependencies {
   /**
@@ -101,7 +111,7 @@ const PAGE_EPISODES = 256;
 
 interface Monitor {
   readonly listenerId: string;
-  readonly observer: MonitoringObserver<ListeningFeature>;
+  readonly observer: MonitoringObserver<MonitoringBarFeatures>;
   trackReference: string | null;
   /** Armed while a pass was already playing; joins at the next stop. */
   pending: boolean;
@@ -239,11 +249,54 @@ export function createMonitoringController(
         episode: viewEpisode(episode),
       };
       episodes.push(item);
-      record("episode", item);
-      notify({ ...item, track: trackView(monitor) });
+      const listen = listenFor(monitor, episode);
+      record("episode", {
+        ...item,
+        heldBars: monitor.observer.heldBars,
+        ...(listen === undefined
+          ? {}
+          : {
+              listenBytes: Buffer.byteLength(JSON.stringify(listen)),
+              listenBars: listen.periodBars,
+            }),
+      });
+      notify({
+        ...item,
+        track: trackView(monitor),
+        ...(listen === undefined ? {} : { listen }),
+      });
     }
     if (episodes.length > MAX_EPISODES)
       episodes.splice(0, episodes.length - MAX_EPISODES);
+  };
+
+  const listenFor = (
+    monitor: Monitor,
+    episode: MonitoringEpisode,
+  ): MonitoringPatternListen | undefined => {
+    const bars =
+      episode.kind === "pattern-established"
+        ? monitor.observer.pattern
+        : episode.kind === "pattern-changed"
+          ? monitor.observer.previousPattern
+          : [];
+    if (bars.length === 0) return undefined;
+    try {
+      return summarizeMonitoringPattern(bars, MONITORING_LISTEN_BUDGET_BYTES);
+    } catch (cause) {
+      // The episode still goes out; only its summary is missing.
+      record(
+        "listen-failed",
+        {
+          listenerId: monitor.listenerId,
+          kind: episode.kind,
+          bars: bars.length,
+          error: messageOf(cause),
+        },
+        "failure",
+      );
+      return undefined;
+    }
   };
 
   const close = (monitor: Monitor, reason: string) => {
@@ -470,8 +523,8 @@ export function createMonitoringController(
           trackReference: null,
           pending: playing,
           barsRemaining: request.maxBars ?? null,
-          observer: new MonitoringObserver<ListeningFeature>({
-            distance: monitoringFeatureDistance,
+          observer: new MonitoringObserver<MonitoringBarFeatures>({
+            distance: monitoringBarDistance,
             maxWindowBars: request.maxWindowBars ?? 8,
             matchThreshold: MONITORING_MATCH_THRESHOLD,
           }),

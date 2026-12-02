@@ -616,7 +616,7 @@ describe("acceptance catalog admission", () => {
             assertions: [
               {
                 name: "capture",
-                parameters: { sampleRate: 48000, expectedFrames: 90000 },
+                parameters: { expectedSeconds: 1.875 },
               },
               { name: "context" },
             ],

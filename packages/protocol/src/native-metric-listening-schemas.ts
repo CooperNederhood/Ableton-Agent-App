@@ -57,6 +57,12 @@ const LIMIT = 2 ** 44;
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const signed = z.number().int().min(-1).max(Number.MAX_SAFE_INTEGER);
 const counter = integer.max(LIMIT - 1);
+/** Monitoring arms while stopped and waits for the user to press play. */
+export const MAX_NATIVE_METRIC_LAUNCH_WAIT_MS = 600_000;
+/** Armed launch clock in samples, at up to 48 kHz. */
+const launchClock = signed.max(
+  (MAX_NATIVE_METRIC_LAUNCH_WAIT_MS / 1000) * 48_000,
+);
 const epoch = integer.min(1).max(1_000_000);
 const beat = z.number().finite().min(0).max(1_576_800);
 
@@ -179,7 +185,7 @@ export type NativeMetricOwnership = NativeMetricOwner;
 /** Actual compact8: seenEpoch,launchClock,rejected,active,phase,arm,origin,ABI. */
 export const nativeMetricCompactTimingSchema = z.tuple([
   epoch,
-  signed.max(480_000),
+  launchClock,
   z.literal(0),
   z.union([z.literal(0), z.literal(1)]),
   signed.max(1_024),
@@ -267,7 +273,7 @@ export const nativeMetricIdleConfigurationReadbackSchema = z.tuple([
 ]);
 export const nativeMetricIdleTimingSchema = z.tuple([
   z.literal(0),
-  signed.max(480_000),
+  launchClock,
   integer.max(15),
   z.literal(0),
   signed.max(1_024),
@@ -314,8 +320,10 @@ export interface NativeMetricAdmissionEvidence {
   ownership: z.infer<typeof nativeMetricOwnershipSchema>;
   config: {
     mode: "arrangement" | "session";
+    sourceContext?: MetricObservationSource | undefined;
     requestedMetrics: readonly string[];
     timingPolicy: z.infer<typeof listeningTimingPolicySchema>;
+    launchWaitMs?: number | undefined;
     geometry: Pick<
       MetricListeningGeometry,
       | "sampleRate"
@@ -346,7 +354,7 @@ export function validateNativeMetricReadyEvidence(
   if (
     value.before.dsp[1] !== g.sampleRate ||
     value.before.dsp[2] !== g.vectorSize ||
-    (value.config.mode === "arrangement" &&
+    (!nativeMetricLiveChoosesStart(value.config) &&
       value.before.frames.some((row) => row[1] !== g.startBeat)) ||
     (value.config.timingPolicy.mode === "strict" &&
       value.before.frames.some(
@@ -440,7 +448,7 @@ export function validateNativeMetricArmEvidence(
       Math.ceil(g.totalSamples / (g.sampleRate / 10)) * (g.sampleRate / 10) +
       g.vectorSize >=
       LIMIT ||
-    (value.config.mode === "arrangement" &&
+    (!nativeMetricLiveChoosesStart(value.config) &&
       value.before.frames.some((row) => row[1] !== g.startBeat)) ||
     (value.config.timingPolicy.mode === "strict" &&
       value.before.frames.some(
@@ -472,7 +480,7 @@ export const nativeMetricLaunchProofSchema = z
     ownership: nativeMetricOwnershipSchema,
     timing: nativeMetricCompactTimingSchema,
     clock: nativeHostClockRowSchema,
-    elapsedMs: z.number().finite().min(0).max(10_000),
+    elapsedMs: z.number().finite().min(0).max(MAX_NATIVE_METRIC_LAUNCH_WAIT_MS),
   })
   .superRefine((value, ctx) => {
     if (
@@ -746,6 +754,66 @@ export function assertNativeMetricArmProof(
   return freeze(proof);
 }
 
+type MetricObservationSource = z.infer<typeof metricObservationSourceSchema>;
+
+/** Session clips and monitoring passes start wherever Live starts playback. */
+export function nativeMetricLiveChoosesStart(config: {
+  mode: "arrangement" | "session";
+  sourceContext?: MetricObservationSource | undefined;
+}): boolean {
+  return (
+    config.mode === "session" ||
+    (config.sourceContext?.view === "arrangement" &&
+      config.sourceContext.launch === "live-chosen")
+  );
+}
+
+/**
+ * Beats the captured audio actually covers. A live-chosen Arrangement start is
+ * measured from the launch clock and snapped to the planned 0.25-beat grid, so
+ * report rows stay aligned with the DSP's cuts. Other sources keep the plan.
+ */
+export function nativeMetricObservedPlayback<
+  Source extends MetricObservationSource | undefined,
+>(
+  config: {
+    geometry: {
+      sampleRate: number;
+      tempoBpm: number;
+      startBeat: number;
+      endBeat: number;
+    };
+    sourceContext?: Source;
+  },
+  armed: { before: { frames: readonly (readonly number[])[] } },
+  launch: { timing: readonly number[]; clock: readonly number[] },
+): { startBeat: number; endBeat: number; source: Source } {
+  const g = config.geometry;
+  const source = config.sourceContext;
+  if (source?.view !== "arrangement" || source.launch !== "live-chosen")
+    return {
+      startBeat: g.startBeat,
+      endBeat: g.endBeat,
+      source: source as Source,
+    };
+  // The DSP cuts report rows from the planned start, so a live-chosen plan sits
+  // on the 16th-note grid and Live's start is labelled on that same grid.
+  if (g.startBeat * 4 !== Math.floor(g.startBeat * 4))
+    throw new Error("metric_live_chosen_start_off_grid");
+  const first = armed.before.frames[0]!;
+  const hostStartSample = launch.timing[6]! + first[2]! - first[4]!;
+  const samplesPerBeat = (g.sampleRate * 60) / g.tempoBpm;
+  const estimate =
+    launch.clock[1]! - (launch.clock[2]! - hostStartSample) / samplesPerBeat;
+  const startBeat = Math.max(0, Math.round(estimate * 4) / 4);
+  const endBeat = startBeat + (g.endBeat - g.startBeat);
+  return {
+    startBeat,
+    endBeat,
+    source: { ...source, transport: { startBeat, endBeat } },
+  };
+}
+
 /** Host projection is for clock alignment only, never metric coordinates. */
 export function nativeMetricEvidenceLaunchCoordinates(
   armed: NativeMetricAdmissionEvidence & {
@@ -766,7 +834,7 @@ export function nativeMetricEvidenceLaunchCoordinates(
     timing[5] !== armCounter ||
     timing[4] > g.vectorSize ||
     timing[1] < timing[4] ||
-    timing[1] > 10 * g.sampleRate ||
+    timing[1] > ((armed.config.launchWaitMs ?? 10_000) / 1000) * g.sampleRate ||
     timing[6] !== originCounter ||
     originCounter + g.totalSamples + g.vectorSize >= LIMIT ||
     launched.clock[4] < originCounter ||
@@ -779,16 +847,15 @@ export function nativeMetricEvidenceLaunchCoordinates(
       launched.clock[2] - startSample > g.sampleRate / 10 + g.vectorSize)
   )
     throw new Error("native_metric_launch_binding_mismatch");
-  // Session geometry is clip-local and Live picks the transport start beat,
-  // so the launch row is the only start reference: nothing to compare.
-  const residual =
-    armed.config.mode === "session"
-      ? 0
-      : launched.clock[2] -
-        Math.round(
-          ((launched.clock[1] - g.startBeat) * g.sampleRate * 60) / g.tempoBpm,
-        ) -
-        startSample;
+  // When Live picks the transport start beat, the launch row is the only
+  // start reference: nothing to compare.
+  const residual = nativeMetricLiveChoosesStart(armed.config)
+    ? 0
+    : launched.clock[2] -
+      Math.round(
+        ((launched.clock[1] - g.startBeat) * g.sampleRate * 60) / g.tempoBpm,
+      ) -
+      startSample;
   evaluateListeningAlignment(armed.config.timingPolicy, {
     sampleRate: g.sampleRate,
     vectorSize: g.vectorSize,
@@ -869,7 +936,7 @@ export function nativeMetricEvidenceSourceCoverage(
   const checked = assertNativeCheckedTransportSourceCoverage({
     policy: armed.config.timingPolicy,
     geometry: armed.config.geometry,
-    ...(armed.config.mode === "session"
+    ...(nativeMetricLiveChoosesStart(armed.config)
       ? { stoppedBeat: armed.before.frames[0]![1] }
       : {}),
     before: armed.before,

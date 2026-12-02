@@ -55,6 +55,7 @@ function stateWithAgents(): DesktopState {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
+        armedMonitorTracks: [],
       },
     ],
   };
@@ -1174,6 +1175,70 @@ describe("desktop reducer", () => {
         },
       }),
     ).toBe(state);
+  });
+
+  it("replaces live replies with their saved copies when history hydrates", () => {
+    let state = stateWithAgents();
+    const live = (messageId: string, activityId: string, content: string) => {
+      for (const event of [
+        {
+          type: "agent.working_update" as const,
+          messageId,
+          agentInstanceId: secondAgentId,
+          update: {
+            kind: "started" as const,
+            activityId,
+            occurredAt: new Date(1).toISOString(),
+          },
+        },
+        {
+          type: "agent.working_update" as const,
+          messageId,
+          agentInstanceId: secondAgentId,
+          update: {
+            kind: "finished" as const,
+            activityId,
+            outcome: "completed" as const,
+            occurredAt: new Date(2).toISOString(),
+          },
+        },
+        {
+          type: "agent.message_complete" as const,
+          messageId,
+          agentInstanceId: secondAgentId,
+          content,
+        },
+      ]) {
+        state = desktopReducer(state, { type: "event", event });
+      }
+    };
+    live("live-1", "00000000-0000-4000-8000-0000000000b1", "Bar 10 heard");
+    live("live-2", "00000000-0000-4000-8000-0000000000b2", "Bar 11 heard");
+
+    state = desktopReducer(state, {
+      type: "event",
+      event: {
+        type: "agent.history_hydrated",
+        agentInstanceId: secondAgentId,
+        history: ["Bar 10 heard", "Bar 11 heard"].map((content, index) => ({
+          role: "assistant" as const,
+          content,
+          timestamp: new Date(10 + index).toISOString(),
+          eventId: `history-${index}`,
+          agentInstanceId: secondAgentId,
+        })),
+      },
+    });
+
+    const messages = state.agentWorkspaces[secondAgentId]?.messages ?? [];
+    expect(messages.map(({ id, content }) => [id, content])).toEqual([
+      ["history-0", "Bar 10 heard"],
+      ["history-1", "Bar 11 heard"],
+    ]);
+    expect(messages.map(({ working }) => working?.status)).toEqual([
+      "completed",
+      "completed",
+    ]);
   });
 
   it("turns selected project objects into explicit context", () => {

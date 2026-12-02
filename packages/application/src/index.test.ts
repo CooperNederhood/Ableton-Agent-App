@@ -2258,6 +2258,69 @@ describe("CopilotAgentService", () => {
     );
   });
 
+  it("keeps assistant text written before a mid-turn question", async () => {
+    const events = new InMemoryEventPublisher();
+    const appEvents: AppEvent[] = [];
+    events.subscribe((event) => appEvents.push(event));
+    const listeners = new Set<(event: SessionEvent) => void>();
+    const emit = (event: SessionEvent): void => {
+      for (const listener of listeners) listener(event);
+    };
+    const message = (id: string, content: string): SessionEvent => ({
+      type: "assistant.message",
+      id,
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      data: { messageId: id, content },
+    });
+    const service = new CopilotAgentService({
+      events,
+      getAbletonStatus: async () => ({ state: "disconnected" }),
+      clientFactory: () => ({
+        createSession: async () => ({
+          sessionId: "session",
+          send: async () => {
+            emit(message("summary", "Quiz result: 3 of 4 right."));
+            emit(message("tool-call", ""));
+            emit(message("after-question", "I'm keeping the Quiz clip."));
+            emit({
+              type: "session.idle",
+              id: "idle",
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: { mode: "interactive" },
+            });
+            return "message";
+          },
+          abort: async () => undefined,
+          disconnect: async () => undefined,
+          on: (listener: (event: SessionEvent) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        }),
+        resumeSession: async () => {
+          throw new Error("unused");
+        },
+        stop: async () => undefined,
+      }),
+    } as unknown as CopilotAgentServiceOptions);
+    await service.start();
+
+    const reply = await service.send("run the quiz");
+
+    const expected = "Quiz result: 3 of 4 right.\n\nI'm keeping the Quiz clip.";
+    expect(reply).toBe(expected);
+    expect(appEvents).toContainEqual(
+      expect.objectContaining({
+        type: "agent.message_complete",
+        content: expected,
+      }),
+    );
+    await service.stop();
+  });
+
   it("normalizes assistant and tool execution events", async () => {
     const events = new InMemoryEventPublisher();
     const received: AppEvent[] = [];

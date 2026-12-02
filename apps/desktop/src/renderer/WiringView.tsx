@@ -66,8 +66,9 @@ const PARAMETER_RESULT_LIMIT = 200;
 // ── Monitor helpers shared with the toolbar ──────────────────────────────
 
 export function monitorStateLabel(monitor: DesktopMonitor): string {
+  if (!monitor.connected) return "Disconnected · reload the device in Live";
   if (!monitor.ready) return "Device not ready";
-  if (monitor.pending) return "Armed · waiting for play";
+  if (monitor.pending) return "Armed · stop Live to start";
   switch (monitor.state) {
     case "tracking":
       return "Established";
@@ -104,19 +105,21 @@ function armSummary(monitors: readonly DesktopMonitor[]): {
 
 function useMonitorActions(onError: ReportError): {
   busy: boolean;
+  pending: "arm" | "disarm" | undefined;
   setArmed: (armed: boolean, listenerIds?: string[]) => void;
 } {
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"arm" | "disarm">();
   return {
-    busy,
+    busy: pending !== undefined,
+    pending,
     setArmed: (armed, listenerIds) => {
-      setBusy(true);
+      setPending(armed ? "arm" : "disarm");
       const api = window.desktop.monitors;
       void (armed ? api.arm(listenerIds) : api.disarm(listenerIds))
         .catch((error: unknown) =>
           onError(error, armed ? "Could not arm" : "Could not disarm"),
         )
-        .finally(() => setBusy(false));
+        .finally(() => setPending(undefined));
     },
   };
 }
@@ -131,9 +134,17 @@ export function ArmAllButton({
   disabled?: boolean;
   onError: ReportError;
 }): React.JSX.Element {
-  const { busy, setArmed } = useMonitorActions(onError);
+  const { busy, pending, setArmed } = useMonitorActions(onError);
   const summary = armSummary(monitors);
   const disarm = summary.ready > 0 && summary.armed === summary.ready;
+  const label =
+    pending === "arm"
+      ? "Arming…"
+      : pending === "disarm"
+        ? "Disarming…"
+        : disarm
+          ? "Disarm all"
+          : "Arm all";
   return (
     <button
       type="button"
@@ -143,7 +154,7 @@ export function ArmAllButton({
       onClick={() => setArmed(!disarm)}
     >
       <span className={`led ${summary.led}`} aria-hidden="true" />
-      {disarm ? "Disarm all" : "Arm all"}
+      {label}
       <span className="tabular">
         {summary.armed}/{summary.ready}
       </span>
@@ -327,15 +338,43 @@ function resolvedTrack(
   return snapshot?.tracks.find(({ id }) => id === reference);
 }
 
+/**
+ * The pattern event that carries a monitor's updates: one resolved to the
+ * monitor's track, or one still aimed at that track by name and occurrence.
+ */
+export function monitorPatternEvent(
+  events: readonly DesktopLiveEventState[],
+  trackReference: string | null,
+  snapshot: DesktopLiveSetSnapshot | undefined,
+): DesktopLiveEventState | undefined {
+  const patterns = events.filter(
+    ({ definition }) => definition.kind === "track.pattern_changed",
+  );
+  const resolved = patterns.find(
+    ({ resolution }) =>
+      resolution.status === "resolved" &&
+      resolution.trackReference === trackReference,
+  );
+  if (resolved) return resolved;
+  const track = snapshot?.tracks.find(({ id }) => id === trackReference);
+  if (!snapshot || !track) return undefined;
+  const locator = trackLocator(snapshot, track);
+  return patterns.find(
+    ({ definition, resolution }) =>
+      resolution.status !== "resolved" &&
+      definition.target.track.name === locator.name &&
+      definition.target.track.occurrence === locator.occurrence,
+  );
+}
+
 function buildSources(state: DesktopState): Source[] {
   const events = state.events.events;
   const claimed = new Set<string>();
   const monitors: Source[] = state.events.monitors.listeners.map((monitor) => {
-    const event = events.find(
-      (candidate) =>
-        candidate.definition.kind === "track.pattern_changed" &&
-        candidate.resolution.status === "resolved" &&
-        candidate.resolution.trackReference === monitor.trackReference,
+    const event = monitorPatternEvent(
+      events.filter(({ definition }) => !claimed.has(definition.id)),
+      monitor.trackReference,
+      state.snapshot,
     );
     if (event) claimed.add(event.definition.id);
     const track = state.snapshot?.tracks.find(
@@ -466,6 +505,9 @@ export function WiringView({
     { sourceId: string; x: number; y: number } | undefined
   >(undefined);
   const dragged = useRef(false);
+  // A drop can reach connect twice (pointerup and the agent's click); a
+  // second run would create a duplicate event before state catches up.
+  const connectingSources = useRef(new Set<string>());
   const stageRef = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<{
     outs: Record<string, Point>;
@@ -563,18 +605,32 @@ export function WiringView({
       setSelection({ kind: "wire", sourceId, agentId });
       return;
     }
+    if (connectingSources.current.has(sourceId)) return;
+    connectingSources.current.add(sourceId);
     try {
       let eventId = source.event?.definition.id;
       if (eventId === undefined && source.kind === "monitor") {
-        if (!source.track || !state.snapshot)
+        // Track names change in Live (loading a kit renames the track), so
+        // aim the event with a fresh read rather than the cached snapshot.
+        const snapshot = await window.desktop.ableton.requestSnapshot();
+        const track = snapshot.tracks.find(
+          ({ id }) => id === source.monitor.trackReference,
+        );
+        if (!track)
           throw new Error(
             "The monitor's track is not in the current Live set.",
           );
-        eventId = (
-          await window.desktop.events.create(
-            trackDraft(source.track, state.snapshot, "track.pattern_changed"),
-          )
-        ).id;
+        eventId =
+          monitorPatternEvent(
+            state.events.events,
+            source.monitor.trackReference,
+            snapshot,
+          )?.definition.id ??
+          (
+            await window.desktop.events.create(
+              trackDraft(track, snapshot, "track.pattern_changed"),
+            )
+          ).id;
       }
       if (eventId === undefined) return;
       await window.desktop.events.assignListener(agentId, eventId, {
@@ -584,6 +640,8 @@ export function WiringView({
       setSelection({ kind: "wire", sourceId, agentId });
     } catch (error) {
       onError(error, "Could not connect");
+    } finally {
+      connectingSources.current.delete(sourceId);
     }
   };
 
@@ -695,6 +753,14 @@ export function WiringView({
           />
         )}
         <span className="wiring-spacer" />
+        {state.connection.state === "connected" && !state.connection.saved && (
+          <span
+            className="wiring-muted"
+            title="Wiring is kept with a saved Live Set. Untitled sets start fresh."
+          >
+            Save your Live Set to keep this Wiring
+          </span>
+        )}
         {inactiveDefinitions.length > 0 && (
           <span className="wiring-muted tabular">
             {inactiveDefinitions.length} inactive{" "}

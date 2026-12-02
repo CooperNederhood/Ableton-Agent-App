@@ -11,6 +11,7 @@ import {
   validateMidiSourcePreconditions,
 } from "./sources.js";
 import {
+  supportedHostSampleRates,
   verifyArrangementCapture,
   verifyArrangementSource,
 } from "./arrangement.js";
@@ -27,7 +28,6 @@ export function validateListeningComprehension(parameters: Facts): void {
     "sessionSourceIds",
     "arrangementSourceId",
     "expectedPattern",
-    "hostSampleRate",
   ]);
   requireCondition(
     typeof parameters.sessionSourceIds === "string",
@@ -48,10 +48,6 @@ export function validateListeningComprehension(parameters: Facts): void {
     typeof parameters.expectedPattern === "string" &&
       /^\|(?:[1-4](?:-[1-4]){3}\|){5}$/u.test(parameters.expectedPattern),
     "Expected pattern requires twenty measures in five groups of four",
-  );
-  requireCondition(
-    parameters.hostSampleRate === 48_000,
-    "Comprehension requires independently verified 48 kHz host evidence",
   );
 }
 
@@ -192,12 +188,13 @@ export function verifyListeningComprehension(
         capture.missingRecords === 0 &&
         capture.cleanupComplete &&
         capture.failure === null &&
-        capture.sampleRate === 48_000 &&
-        capture.endSample - capture.startSample === 90_000 &&
-        observation.geometry.sampleRate === 48_000 &&
+        supportedHostSampleRates.includes(capture.sampleRate) &&
+        capture.endSample - capture.startSample ===
+          Math.round(1.875 * capture.sampleRate) &&
+        observation.geometry.sampleRate === capture.sampleRate &&
         observation.geometry.tempoBpm === 128 &&
         observation.geometry.endSample - observation.geometry.startSample ===
-          90_000 &&
+          capture.endSample - capture.startSample &&
         observation.geometry.startSample === capture.startSample &&
         observation.geometry.endSample === capture.endSample &&
         observation.ownership.passId === capture.passId &&
@@ -295,9 +292,14 @@ export function verifyListeningComprehension(
     !causes.has(turn.facts["arrangement.captureCausationId"]),
     "Arrangement capture reused a Session tool call",
   );
+  const sampleRate = capture.sampleRate;
+  requireCondition(
+    sampleRate === 44_100 || sampleRate === 48_000,
+    "Arrangement capture host sample rate is unsupported",
+  );
   const geometry = createContinuousMetricListeningGeometry({
     captureMode: "finite-metric-stream",
-    sampleRate: 48_000,
+    sampleRate,
     vectorSize: 64,
     tempoBpm: 128,
     startBeat: 0,
@@ -309,12 +311,14 @@ export function verifyListeningComprehension(
     traceId: turn.facts.sdkTurnId,
     causationId: turn.facts["arrangement.captureCausationId"],
     tempoBpm: 128,
-    hostSampleRate: 48_000,
+    hostSampleRate: capture.sampleRate,
     playbackAfterCapture: "playing",
     metricRecords: {
       level: geometry.rows.length,
       "spectral-centroid": "verified-fft-phase",
-      attacks: Math.ceil(geometry.totalSamples / 4800),
+      attacks: Math.ceil(
+        geometry.totalSamples / Math.round(capture.sampleRate / 10),
+      ),
       "mel-bands": Math.floor(geometry.totalSamples / 2048),
       pitch: Math.floor(geometry.totalSamples / 2048),
       "spectral-shape": Math.floor(geometry.totalSamples / 2048),

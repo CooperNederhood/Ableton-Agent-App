@@ -2152,6 +2152,47 @@ class ExecutorTests(unittest.TestCase):
         rack.drum_pads[36].chains = [FakeChain("Foreign")]
         self.assertFalse(execute(dict(includeInstrumentTree=True))["ok"])
 
+    def test_repeated_instrument_tree_reuses_references_without_rescanning(self):
+        # Each Live object comparison crosses into Live; a Drum Rack walk that
+        # rescanned every cached reference blocked Live for ~4.7 s.
+        scheduled = []
+        responses = []
+        context = FakeContext()
+        rack = FakeDevice("Drum Rack")
+        rack.chains = [FakeChain("Pad %d" % i, [FakeDevice("Simpler")]) for i in range(16)]
+        for chain in rack.chains:
+            chain.devices[0].parameters = [FakeParameter(0.5) for _ in range(100)]
+        for pad in rack.drum_pads:
+            pad.chains = []
+        context.song.tracks[0].devices = [rack]
+        reference = "00000000-0000-4000-8000-000000000001"
+        context._track_references = [(context.song.tracks[0], reference)]
+        registry = CommandRegistry()
+        register_system_commands(registry)
+        executor = MainThreadExecutor(lambda _delay, callback: scheduled.append(callback), registry, context)
+        params = dict(index=0, expectedReference=reference, expectedName="Drums",
+                      offset=0, limit=8, includeInstrumentTree=True)
+
+        def execute():
+            executor.submit(request("devices.inspect", params), responses.append)
+            scheduled.pop()()
+            return responses[-1]
+
+        first = execute()
+        self.assertTrue(first["ok"], first)
+        import AbletonAgent.device_commands as device_commands
+        original = device_commands._same_lom_object
+        calls = [0]
+
+        def counting(left, right):
+            calls[0] += 1
+            return original(left, right)
+
+        with mock.patch.object(device_commands, "_same_lom_object", counting):
+            second = execute()
+        self.assertEqual(first["result"], second["result"])
+        self.assertLess(calls[0], 5000)
+
     def test_live_eleven_device_moves_and_chain_edits_are_exact_and_verified(self):
         scheduled = []
         responses = []
@@ -3129,6 +3170,47 @@ class ExecutorTests(unittest.TestCase):
         self.assertFalse(track.clip_slots[1].has_clip)
         self.assertEqual(responses[4]["result"]["before"], responses[4]["result"]["after"])
         self.assertEqual(track.clip_slots[0].fire_calls, 1)
+
+    def test_session_clip_launch_fires_clip_left_playing_after_stop(self):
+        scheduled = []
+        responses = []
+        context = FakeContext()
+        track = context.song.tracks[0]
+        track.clip_slots[0].create_clip(4.0)
+        source = track.clip_slots[0].clip
+        track_reference = "00000000-0000-4000-8000-000000000001"
+        clip_reference = "00000000-0000-4000-8000-000000000010"
+        context._track_references = [(track, track_reference)]
+        context._clip_references = [(source, clip_reference)]
+        source.is_playing = True
+        track.playing_slot_index = 0
+        context.song.is_playing = False
+        registry = CommandRegistry()
+        register_system_commands(registry)
+        executor = MainThreadExecutor(
+            lambda _delay, callback: scheduled.append(callback),
+            registry,
+            context,
+        )
+
+        executor.submit(
+            request(
+                "clips.launch",
+                {
+                    "index": 0,
+                    "expectedReference": track_reference,
+                    "expectedName": "Drums",
+                    "sceneIndex": 0,
+                    "expectedClipReference": clip_reference,
+                },
+            ),
+            responses.append,
+        )
+        scheduled.pop()()
+        context.scheduled.pop()[1]()
+
+        self.assertEqual(track.clip_slots[0].fire_calls, 1)
+        self.assertTrue(responses[0]["result"]["verified"])
 
     def test_session_audio_clip_duplication_and_properties_are_supported(self):
         scheduled = []

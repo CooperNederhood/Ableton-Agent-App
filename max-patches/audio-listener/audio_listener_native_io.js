@@ -1630,11 +1630,13 @@ NativeMessageIO.prototype.anchorPost = function (values) {
     row[0] === 1 &&
     row[5] === 0 &&
     row[2] === row[4] + 1;
+  // Live can report Stop, one vector on, before the native counter advances.
+  var transportStop = previous && previous[0] === 1 && row[0] === 0;
   var beatAdvanceMatches =
     previous &&
     (transportStart ||
-      (row[0] === 0 && row[1] === previous[1]) ||
-      (row[0] === 1 &&
+      (row[0] === 0 && !transportStop && row[1] === previous[1]) ||
+      ((row[0] === 1 || transportStop) &&
         (this.clockSampleRate === 44100 || this.clockSampleRate === 48000) &&
         this.clockTempoBpm >= 20 &&
         this.clockTempoBpm <= 999 &&
@@ -1660,7 +1662,7 @@ NativeMessageIO.prototype.anchorPost = function (values) {
         index === 2 ||
         index === 8 ||
         index === 9 ||
-        (transportStart && (index === 0 || index === 7)) ||
+        ((transportStart || transportStop) && (index === 0 || index === 7)) ||
         value === previous[index]
       );
     })

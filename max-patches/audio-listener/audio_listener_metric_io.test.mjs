@@ -1675,6 +1675,35 @@ test("shared rejection, wrong seal/configuration and foreign current-owner IDs a
   }
 });
 
+for (const continuous of [false, true])
+  test(`Live stopping mid-capture ends the pass as a transport stop with cleanup (continuous=${continuous})`, () => {
+    const h = harness(undefined, { continuous });
+    h.begin();
+    h.arm();
+    const g = h.g;
+    let phase;
+    for (let sample = -127; sample < g.totalSamples / 2; sample++) {
+      phase =
+        sample < g.captureVector
+          ? 0.618
+          : (g.reportStartBeat + (sample * g.tempoBpm) / (g.sampleRate * 60)) %
+            1;
+      h.step(phase, [0.1, 0.1]);
+      if (sample % 16 === 0) h.receipts();
+    }
+    // Live's playhead holds still once the transport stops.
+    for (let n = 0; n < 4 * g.captureVector; n++) {
+      h.step(phase);
+      if (n % 16 === 0) h.receipts();
+    }
+    h.step(phase);
+    h.receipts();
+    const snapshot = h.io.snapshot();
+    assert.equal(snapshot.state, "failed");
+    assert.equal(snapshot.reason, "metric_source_transport_stopped");
+    assert.equal(snapshot.cleanup, "completed");
+  });
+
 test("cancel gates late callbacks and consumer reentrancy before ACK", () => {
   const h = harness(undefined, {
     consume: (_f, _r, io) => {

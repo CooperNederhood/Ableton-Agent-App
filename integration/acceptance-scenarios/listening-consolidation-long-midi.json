@@ -73,8 +73,7 @@
           "name": "capture",
           "parameters": {
             "sourceId": "session-long-midi",
-            "sampleRate": 48000,
-            "expectedFrames": 1800000,
+            "expectedSeconds": 37.5,
             "metricFamilies": "level,spectral-centroid,attacks,mel-bands,pitch,spectral-shape"
           }
         }

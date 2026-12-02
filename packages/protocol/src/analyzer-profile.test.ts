@@ -36,7 +36,7 @@ describe("pinned diagnostic analyzer profiles", () => {
       { producerAbi: 2 },
       { expectedEpoch: 0 },
       { expectedGeneration: 0 },
-      { completedFrames: 704 },
+      { completedFrames: 14_063 },
       { sourceAbi: NaN },
       { sourceClock: Infinity },
       { sourceEpoch: "null" },

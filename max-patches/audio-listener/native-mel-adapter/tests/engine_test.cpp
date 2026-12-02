@@ -180,6 +180,15 @@ void handshakeAndBounds() {
   timeout.origin = -1;
   timeout.feed(480001);
   assert(timeout.drain().back().reason == Reason::handshakeTimeout);
+  Harness armed;
+  armed.origin = -1;
+  armed.feed(48000 * 30);
+  auto waiting = armed.drain();
+  assert(waiting.empty() || (waiting.size() == 1 && waiting[0].kind == Kind::ready));
+  armed.origin = static_cast<double>(armed.position);
+  armed.feed(window);
+  a = armed.drain();
+  assert(a.size() == 2 && a[0].kind == Kind::started && a[1].kind == Kind::frame);
   Harness bound;
   bound.position = clockLimit - window;
   bound.origin = bound.position;

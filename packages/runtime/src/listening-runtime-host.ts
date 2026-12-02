@@ -1952,7 +1952,9 @@ export function createListeningRuntimeHost(
         const meter = transport.timeSignature;
         const barBeats = (meter.numerator * 4) / meter.denominator;
         const passBars = monitoringPassBars(transport.tempo, barBeats);
-        const startBeat = transport.currentBeat;
+        // Live picks where playback starts; the plan only fixes the DSP's
+        // 16th-note row grid, so the stopped playhead is just a hint.
+        const startBeat = Math.floor(transport.currentBeat * 4) / 4;
         const firstBar = Math.ceil(startBeat / barBeats) * barBeats;
         const plan: MonitoringPassPlan = {
           startBeat,
@@ -1979,7 +1981,7 @@ export function createListeningRuntimeHost(
         monitoringPlans.set(plan, snapshot);
         return plan;
       }),
-    arm: ({ plan, passId, sink, context }) =>
+    arm: ({ plan, passId, sink, launchWaitMs, context }) =>
       stage("monitoring-arm", context, async () => {
         const snapshot = monitoringPlans.get(plan)!;
         const timingPolicy = listeningTimingPolicySchema.parse(
@@ -1990,6 +1992,7 @@ export function createListeningRuntimeHost(
           const targetIndex = track.kind === "master" ? null : track.index;
           return createMetricCaptureBinding({
             requestedMetrics: ["mel-bands"],
+            launchWaitMs,
             descriptor,
             tempoBpm: plan.alignment.tempoBpm,
             timingPolicy,
@@ -2001,6 +2004,7 @@ export function createListeningRuntimeHost(
                 expectedReference: track.expectedReference,
               },
               transport: { startBeat: plan.startBeat, endBeat: plan.endBeat },
+              launch: "live-chosen",
             },
           });
         });
@@ -2014,7 +2018,11 @@ export function createListeningRuntimeHost(
             : {}),
           bindings,
           streamSink: sink,
-          deadlines: { setupMs: 120_000, inactivityMs: 120_000 },
+          deadlines: {
+            setupMs: 120_000,
+            inactivityMs: 120_000,
+            launchWaitMs,
+          },
         });
         void capture.result.catch(() => {});
         return {

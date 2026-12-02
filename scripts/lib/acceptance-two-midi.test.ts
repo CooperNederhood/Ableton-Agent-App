@@ -55,8 +55,7 @@ describe("reviewed two-MIDI listener smoke contract", () => {
         name: "capture",
         parameters: {
           sourceId: index === 0 ? "a" : "b",
-          sampleRate: 48000,
-          expectedFrames: 90000,
+          expectedSeconds: 1.875,
           metricFamilies:
             "level,spectral-centroid,attacks,mel-bands,pitch,spectral-shape",
         },

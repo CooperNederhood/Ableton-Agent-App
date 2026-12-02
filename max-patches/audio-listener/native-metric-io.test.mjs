@@ -178,6 +178,25 @@ test("clock reader waits for a new native vector when Live starts at another bea
   assert.equal(f.packets.filter((p) => p[2] === "clock").length, 2);
 });
 
+// Live run (44.1 kHz, 120 BPM): Stop reached the host snapshot one vector
+// before the native counter advanced.
+test("clock reader waits for a new native vector each time Live stops", () => {
+  const f = clockFixture({ playing: 1, sampleRate: 44100, tempoBpm: 120 });
+  // Observed Live values: Stop arrived one vector on at a held native counter.
+  const beat = 136.29823129251702,
+    stoppedBeat = 136.30113378684808;
+  let host = 12645644,
+    counter = 8001535;
+  for (let stop = 1; stop <= 3; stop += 1) {
+    assert.equal(f.read(host, counter, 0.25, beat, 1), true);
+    assert.equal(f.read(host + 64, counter, 0.25, stoppedBeat, 0), false);
+    assert.equal(f.read(host + 64, counter + 64, 0.25, stoppedBeat, 0), true);
+    assert.equal(f.packets.filter((p) => p[2] === "clock").length, stop * 2);
+    host += 6400;
+    counter += 6400;
+  }
+});
+
 for (const [label, host, counter, phase, beat, wasPlaying, isPlaying] of [
   ["phase change", 1449984, 1449983, 0.1, 0, 0, 1],
   ["over one vector", 1450048, 1449983, 0, 0, 0, 1],

@@ -1218,17 +1218,32 @@ function mergeHydratedMessages(
   current: MessageView[],
   history: DesktopAgentHistoryMessage[],
 ): MessageView[] {
-  const hydrated = history.map((message) => ({
-    id: message.eventId,
-    role: message.role,
-    content: message.content,
-    streaming: false,
-    timestamp: Date.parse(message.timestamp) || 0,
-    ...(message.agentMode === undefined
-      ? {}
-      : { agentMode: message.agentMode }),
-  }));
-  const hydratedIds = new Set(hydrated.map(({ id }) => id));
+  const hydratedIds = new Set(history.map(({ eventId }) => eventId));
+  const liveCopies = current.filter(
+    (message) => !hydratedIds.has(message.id) && !message.streaming,
+  );
+  const matchedLiveIds = new Set<string>();
+  const hydrated = history.map((message): MessageView => {
+    // Live replies use desktop IDs; the saved transcript uses SDK IDs.
+    const live = liveCopies.find(
+      (candidate) =>
+        !matchedLiveIds.has(candidate.id) &&
+        candidate.role === message.role &&
+        candidate.content.trim() === message.content.trim(),
+    );
+    if (live !== undefined) matchedLiveIds.add(live.id);
+    return {
+      id: message.eventId,
+      role: message.role,
+      content: message.content,
+      streaming: false,
+      timestamp: Date.parse(message.timestamp) || 0,
+      ...(message.agentMode === undefined
+        ? {}
+        : { agentMode: message.agentMode }),
+      ...(live?.working === undefined ? {} : { working: live.working }),
+    };
+  });
   const latestHydratedTimestamp = Math.max(
     0,
     ...hydrated.map(({ timestamp }) => timestamp),
@@ -1239,7 +1254,10 @@ function mergeHydratedMessages(
       ...current.filter(
         (message) =>
           !hydratedIds.has(message.id) &&
-          (message.streaming || message.timestamp > latestHydratedTimestamp),
+          !matchedLiveIds.has(message.id) &&
+          (message.streaming ||
+            message.working?.status === "running" ||
+            message.timestamp > latestHydratedTimestamp),
       ),
     ].sort((left, right) => left.timestamp - right.timestamp),
     maxMessages,

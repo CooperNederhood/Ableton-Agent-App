@@ -28,7 +28,6 @@ const assertion = {
     sessionSourceIds: "clip-1,clip-2,clip-3,clip-4",
     arrangementSourceId: "arrangement",
     expectedPattern: pattern,
-    hostSampleRate: 48_000,
   },
 };
 function fixture(): AssertionInput {

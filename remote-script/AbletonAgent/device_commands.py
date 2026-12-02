@@ -34,6 +34,31 @@ def _runtime_reference(context, attribute, target, reachable):
     return _runtime_references(context, attribute, [target], reachable)[0]
 
 
+def _scoped_runtime_references(context, attribute, scope, targets):
+    # Live object comparisons are slow, so each scope keeps its own small list
+    # and checks the same position first.
+    scopes = getattr(context, attribute, None)
+    if not isinstance(scopes, dict):
+        scopes = {}
+    previous = scopes.pop(scope, [])
+    references = []
+    for index, target in enumerate(targets):
+        reference = None
+        if index < len(previous) and _same_lom_object(previous[index][0], target):
+            reference = previous[index][1]
+        else:
+            for candidate, candidate_reference in previous:
+                if _same_lom_object(candidate, target):
+                    reference = candidate_reference
+                    break
+        references.append(reference or str(uuid.uuid4()))
+    scopes[scope] = list(zip(targets, references))
+    while len(scopes) > 512:
+        scopes.pop(next(iter(scopes)))
+    setattr(context, attribute, scopes)
+    return references
+
+
 def _runtime_references(context, attribute, targets, reachable):
     entries = [
         (candidate, reference)
@@ -352,8 +377,8 @@ def _instrument_tree(context, track, track_index, devices):
             _device_reference(context, device) if depth == 0 else
             _runtime_reference(context, "_instrument_tree_device_references", device, None)
         )
-        parameter_references = _runtime_references(
-            context, "_instrument_tree_parameter_references", parameters, None
+        parameter_references = _scoped_runtime_references(
+            context, "_instrument_tree_parameter_references", reference, parameters
         )
         chains = []
         if bool(getattr(device, "can_have_chains", False)):

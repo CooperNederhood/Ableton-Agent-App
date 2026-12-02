@@ -703,8 +703,16 @@ export class DefaultLiveEventRuntime
     this.#subscriptionRetryAttempts.delete(eventId);
   }
 
-  async #findTrack(definition: LiveEventDefinition) {
+  async #findTrack(
+    definition: LiveEventDefinition,
+    resolvedReference?: string,
+  ) {
     const snapshot = await this.#bridge.inspectSession();
+    // Once resolved, follow the track itself so a rename in Live keeps it.
+    const known = snapshot.tracks.find(
+      ({ reference }) => reference === resolvedReference,
+    );
+    if (known !== undefined) return known;
     const track = snapshot.tracks.filter(
       ({ name }) => name === definition.target.track.name,
     )[definition.target.track.occurrence];
@@ -716,7 +724,12 @@ export class DefaultLiveEventRuntime
 
   async #resolveMonitorTarget(state: MutableState): Promise<void> {
     const { definition } = state;
-    const track = await this.#findTrack(definition);
+    const track = await this.#findTrack(
+      definition,
+      state.resolution.status === "resolved"
+        ? state.resolution.trackReference
+        : undefined,
+    );
     this.#clearSubscriptionRetry(definition.id);
     if (
       state.resolution.status === "resolved" &&

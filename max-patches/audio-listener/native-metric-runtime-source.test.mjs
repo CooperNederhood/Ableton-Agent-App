@@ -16,9 +16,9 @@ const hash = (value) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const legacyHashes = [
   "d102081c366e48f040661f4d08d0ae8c597f8549ee0493a341c3f0fd2fe4473e",
-  "c97ded54e5a62f7a63586ed35c6ebff712a0f9ca11b9139c7126c27f1828ec70",
-  "c97ded54e5a62f7a63586ed35c6ebff712a0f9ca11b9139c7126c27f1828ec70",
-  "c468d0246fa296e4d4badca3b6e79fcfe2f9e77213d4c63ce2f4754c463a1174",
+  "190f0dfc18e0e5932792ed10f3b08b8450c97d65b568ec2a719c227f0e28ca1f",
+  "190f0dfc18e0e5932792ed10f3b08b8450c97d65b568ec2a719c227f0e28ca1f",
+  "35beca637f792fcac44a69ef13dcb0724bbdaf18792a32c25a08d33c998cd2ba",
 ];
 const boxes = (doc) =>
   new Map(doc.patcher.boxes.map(({ box }) => [box.id, box]));

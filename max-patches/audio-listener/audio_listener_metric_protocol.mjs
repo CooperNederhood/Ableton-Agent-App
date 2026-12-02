@@ -50,6 +50,8 @@ export {
   assertNativeContinuousMetricArmProof,
   assertNativeContinuousMetricSourceCoverage,
   nativeContinuousMetricLaunchCoordinates,
+  nativeMetricLiveChoosesStart,
+  nativeMetricObservedPlayback,
   createContinuousMetricListeningGeometry,
   metricContinuousListeningGeometryInputSchema,
   metricContinuousListeningGeometrySchema,

@@ -27,12 +27,14 @@ import {
   METRIC_CONTINUOUS_LISTENING_CAPABILITY,
 } from "./metric-continuous-geometry.js";
 import {
+  MAX_NATIVE_METRIC_LAUNCH_WAIT_MS,
   nativeMetricCompactTimingSchema,
   nativeMetricLaunchProofSchema,
   nativeMetricOwnershipSchema,
   nativeMetricSpectrumCleanupSchema,
   nativeMetricSpectrumPhaseSchema,
   nativeMetricFirstSpectrumEndpoint,
+  nativeMetricObservedPlayback,
 } from "./native-metric-listening-schemas.js";
 import {
   assertNativeCheckedTransportSourceCoverage,
@@ -891,6 +893,17 @@ export function metricRecordStreamCapturedTrailingSupport(
   ).trailingSupport;
 }
 
+/** End sample of the contiguous slots a metric has accounted for, records and gaps alike. */
+export function metricRecordStreamAccountedEndSample(
+  descriptor: MetricRecordStreamDescriptor,
+  metric: MetricRecordStreamMetric,
+  nextIndex: number,
+): number {
+  return nextIndex === 0
+    ? descriptor.geometry.startSample
+    : slotSupport(descriptor, metric, nextIndex - 1).endSample;
+}
+
 function slotSupport(
   descriptor: MetricRecordStreamDescriptor,
   metric: MetricRecordStreamMetric,
@@ -1156,25 +1169,55 @@ export async function verifyMetricRecordStreamManifest(
   }
   const proof = manifest.nativeProof;
   const epoch = descriptor.ownership.nativeEpoch;
-  const configuration = [
-    epoch,
-    g.totalSamples,
-    Math.round(g.sampleRate / 10),
-    g.tempoBpm,
-    g.startBeat - Math.floor(g.startBeat),
-    g.vectorSize,
-    1,
-    g.startBeat,
-    g.endBeat,
-    g.rows.length,
-    epoch,
-    epoch,
-  ];
   const launch = proof.launch;
   const timing = launch.timing;
   const before = proof.before;
+  // The DSP was configured with the planned beats; a live-chosen start must
+  // be exactly where those plans and the launch clock put it.
+  const liveChosen =
+    descriptor.source.view === "arrangement" &&
+    descriptor.source.launch === "live-chosen";
+  const planned = liveChosen
+    ? createContinuousMetricListeningGeometry({
+        captureMode: g.captureMode,
+        sampleRate: g.sampleRate,
+        vectorSize: g.vectorSize,
+        tempoBpm: g.tempoBpm,
+        startBeat: proof.configuration[7],
+        endBeat: proof.configuration[8],
+        startSample: g.startSample,
+      })
+    : g;
+  const observed = nativeMetricObservedPlayback(
+    {
+      geometry: planned,
+      sourceContext: {
+        ...descriptor.source,
+        transport: { startBeat: planned.startBeat, endBeat: planned.endBeat },
+      },
+    },
+    { before },
+    launch,
+  );
+  const configuration = [
+    epoch,
+    planned.totalSamples,
+    Math.round(g.sampleRate / 10),
+    g.tempoBpm,
+    planned.startBeat - Math.floor(planned.startBeat),
+    g.vectorSize,
+    1,
+    planned.startBeat,
+    planned.endBeat,
+    planned.rows.length,
+    epoch,
+    epoch,
+  ];
   const hostOffsetSamples = before.frames[0]![2] - before.frames[0]![4];
   if (
+    planned.totalSamples !== g.totalSamples ||
+    observed.startBeat !== g.startBeat ||
+    observed.endBeat !== g.endBeat ||
     proof.configuration.some((cell, index) => cell !== configuration[index]) ||
     before.dsp[1] !== g.sampleRate ||
     before.dsp[2] !== g.vectorSize ||
@@ -1182,7 +1225,7 @@ export async function verifyMetricRecordStreamManifest(
     timing[5] - before.frames.at(-1)![4] > g.sampleRate ||
     timing[4] > g.vectorSize ||
     timing[1] < timing[4] ||
-    timing[1] > 10 * g.sampleRate ||
+    timing[1] > (MAX_NATIVE_METRIC_LAUNCH_WAIT_MS / 1000) * g.sampleRate ||
     timing[5] + timing[1] - timing[4] !== g.startSample ||
     g.endSample + g.vectorSize >= 2 ** 44 ||
     launch.clock[4] < g.startSample ||
@@ -1240,7 +1283,8 @@ export function metricRecordStreamAlignment(
       hostOffsetSamples,
     },
     additionalClocks: [launch.clock],
-    ...(descriptor.source.view === "session"
+    ...(descriptor.source.view === "session" ||
+    descriptor.source.launch === "live-chosen"
       ? { stoppedBeat: before.frames[0]![1] }
       : {}),
     errorPrefix: "native_metric",

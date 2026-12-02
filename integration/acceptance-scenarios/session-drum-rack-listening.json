@@ -40,8 +40,7 @@
           "name": "capture",
           "parameters": {
             "sourceId": "a",
-            "sampleRate": 48000,
-            "expectedFrames": 90000,
+            "expectedSeconds": 1.875,
             "metricFamilies": "level,spectral-centroid,attacks"
           }
         },

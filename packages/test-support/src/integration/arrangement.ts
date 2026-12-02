@@ -264,7 +264,9 @@ export function projectArrangementObservationCapture(
     },
   };
 }
-export type ArrangementMetricRecordExpectation = number | "verified-fft-phase";
+export type ArrangementMetricRecordExpectation =
+  number | "verified-fft-phase" | "fft-hop";
+export const supportedHostSampleRates: readonly number[] = [44_100, 48_000];
 function integer(value: number, min: number, max: number): void {
   requireCondition(
     Number.isSafeInteger(value) && value >= min && value <= max,
@@ -678,6 +680,8 @@ export function verifyArrangementCapture(
         0,
         Math.floor((capture.endSample - first) / 2048) + 1,
       );
+    } else if (declared === "fft-hop") {
+      expectedRecords = Math.floor(frames / 2048);
     } else {
       integer(declared, 1, Number.MAX_SAFE_INTEGER);
       expectedRecords = declared;
@@ -713,7 +717,6 @@ export function verifyArrangementCapture(
 export function verifyArrangementListening(
   input: AssertionInput,
   sourceId: string,
-  hostSampleRate: number,
   metricRecords: Readonly<Record<string, ArrangementMetricRecordExpectation>>,
   playbackAfterCapture: "playing" | "stopped",
 ): void {
@@ -756,6 +759,11 @@ export function verifyArrangementListening(
       typeof owner.facts.sdkTurnId === "string" &&
       typeof owner.facts["arrangement.captureCausationId"] === "string",
     "Missing attributable Arrangement turn",
+  );
+  const hostSampleRate = captures[0]!.sampleRate;
+  requireCondition(
+    supportedHostSampleRates.includes(hostSampleRate),
+    "Arrangement capture host sample rate is unsupported",
   );
   verifyArrangementCapture(captures[0]!, baseline, {
     operationId: owner.operationId,

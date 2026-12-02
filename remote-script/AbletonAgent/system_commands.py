@@ -1955,7 +1955,11 @@ def launch_session_clip(context, params):
             "Cannot safely replace a pending Session clip launch",
         )
     before = _session_clip_launch_state(context, track, target)
-    if before["targetIsPlaying"] or before["targetIsTriggered"]:
+    # After Stop, Live keeps the clip marked as playing; launching must still
+    # fire it to restart the transport.
+    if (
+        before["targetIsPlaying"] and bool(context.song.is_playing)
+    ) or before["targetIsTriggered"]:
         return {
             "clip": _session_view_clip_summary(
                 context,

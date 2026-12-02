@@ -29,7 +29,7 @@ const predicate = ["L", "R"]
 function historical(text) {
   return reverseOffFractionLaunch(text)
     .replace(
-      "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 : in1;\n",
+      "periodicPhase = in1 >= 1 && in1 - 1 <= 0.000000001 ? 0 :\n in1 >= 1 && (in1 - 1) * samplerate * 60 < captureVector * tempoBpm ? in1 - 1 : in1;\n",
       "",
     )
     .replace(

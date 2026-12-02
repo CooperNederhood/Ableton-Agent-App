@@ -11,6 +11,8 @@ import type {
   DesktopAgentModel,
   DesktopApi,
   DesktopAppEvent,
+  DesktopLiveEventState,
+  DesktopLiveSetSnapshot,
 } from "../contracts";
 import {
   App,
@@ -31,6 +33,7 @@ import {
   Workspace,
   type WorkspaceSidebarWidths,
 } from "./App";
+import { ArmAllButton, monitorPatternEvent, WiringView } from "./WiringView";
 import { listeningFailureFixture } from "./test-fixtures/listening-failure.js";
 import {
   pendingListeningFixture,
@@ -134,6 +137,7 @@ function rendererState(active = true): DesktopState {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
+        armedMonitorTracks: [],
       },
     ],
     agentCatalog: {
@@ -580,6 +584,173 @@ describe("desktop component interactions", () => {
       }
     },
   );
+
+  it("lets a monitor reuse its track's pattern event instead of duplicating it", () => {
+    const pattern = (
+      id: string,
+      name: string,
+      resolution: DesktopLiveEventState["resolution"],
+    ) =>
+      ({
+        definition: {
+          id,
+          kind: "track.pattern_changed",
+          target: { track: { name, occurrence: 0 } },
+        },
+        resolution,
+      }) as unknown as DesktopLiveEventState;
+    const snapshot = {
+      tracks: [{ id: "track-1", name: "1 808 Core Kit" }],
+    } as unknown as DesktopLiveSetSnapshot;
+    const unresolved = { status: "unresolved", reason: "missing" } as const;
+    const stale = pattern("stale", "1-MIDI", unresolved);
+    const aimed = pattern("aimed", "1 808 Core Kit", unresolved);
+    const resolved = pattern("resolved", "1-MIDI", {
+      status: "resolved",
+      trackReference: "track-1",
+    } as DesktopLiveEventState["resolution"]);
+
+    expect(
+      monitorPatternEvent([stale, aimed, resolved], "track-1", snapshot)
+        ?.definition.id,
+    ).toBe("resolved");
+    expect(
+      monitorPatternEvent([stale, aimed], "track-1", snapshot)?.definition.id,
+    ).toBe("aimed");
+    expect(monitorPatternEvent([stale], "track-1", snapshot)).toBeUndefined();
+  });
+
+  it("creates one pattern event when a monitor is dropped again mid-connect", async () => {
+    let finishSnapshot!: (snapshot: DesktopLiveSetSnapshot) => void;
+    const requestSnapshot = vi.fn(
+      () =>
+        new Promise<DesktopLiveSetSnapshot>((resolve) => {
+          finishSnapshot = resolve;
+        }),
+    );
+    const create = vi.fn().mockResolvedValue({ id: "event-1" });
+    const assignListener = vi.fn().mockResolvedValue(undefined);
+    const previous = window.desktop;
+    window.desktop = {
+      ...desktopApi(),
+      ableton: { requestSnapshot },
+      events: { create, assignListener },
+      monitors: { refresh: vi.fn().mockResolvedValue(undefined) },
+    } as unknown as DesktopApi;
+    const state = rendererState();
+    state.events = {
+      events: [],
+      monitors: {
+        available: true,
+        status: "on",
+        listeners: [
+          {
+            listenerId: "listener-1",
+            trackReference: "track-1",
+            displayName: "Drums",
+            ready: true,
+            connected: true,
+            armed: false,
+            pending: false,
+            state: null,
+            periodBars: null,
+            lastBar: null,
+          },
+        ],
+      },
+    } as unknown as DesktopState["events"];
+    try {
+      await act(async () =>
+        root.render(
+          <WiringView
+            state={state}
+            dispatch={vi.fn()}
+            onModeChange={vi.fn()}
+            agentColor={() => "#ffa529"}
+            renderEventDetails={() => null}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+      const port = container.querySelector<HTMLElement>(
+        '[aria-label="Connect Drums to an agent"]',
+      )!;
+      const agent = container.querySelector<HTMLElement>(
+        `[data-agent-id="${agentId}"]`,
+      )!;
+      const drop = async () => {
+        await act(async () => {
+          port.dispatchEvent(
+            new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }),
+          );
+          port.dispatchEvent(
+            new MouseEvent("pointermove", { bubbles: true, clientX: 50 }),
+          );
+        });
+        await act(async () =>
+          agent.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+        );
+      };
+      await drop();
+      await drop();
+      await act(async () =>
+        finishSnapshot({
+          tracks: [{ id: "track-1", name: "Drums" }],
+        } as unknown as DesktopLiveSetSnapshot),
+      );
+
+      expect(requestSnapshot).toHaveBeenCalledOnce();
+      expect(create).toHaveBeenCalledOnce();
+      expect(assignListener).toHaveBeenCalledExactlyOnceWith(
+        agentId,
+        "event-1",
+        { enabled: true, responseMode: "next-prompt" },
+      );
+    } finally {
+      window.desktop = previous;
+    }
+  });
+
+  it("shows Arming… and blocks a second click while monitors arm", async () => {
+    let finish!: () => void;
+    const arm = vi.fn(
+      () =>
+        new Promise<never>((resolve) => {
+          finish = () => resolve(undefined as never);
+        }),
+    );
+    const previous = window.desktop;
+    window.desktop = {
+      ...desktopApi(),
+      monitors: { ...desktopApi().monitors, arm },
+    };
+    const monitor = {
+      listenerId: "listener-1",
+      trackReference: "track-1",
+      displayName: "Drums",
+      ready: true,
+      connected: true,
+      armed: false,
+      pending: false,
+      state: null,
+      periodBars: null,
+      lastBar: null,
+    };
+    try {
+      await act(async () =>
+        root.render(<ArmAllButton monitors={[monitor]} onError={vi.fn()} />),
+      );
+      await clickAria(container, "Arm all monitors, 0 of 1 armed");
+      const control = container.querySelector("button")!;
+      expect(control.textContent).toContain("Arming…");
+      expect(control.disabled).toBe(true);
+      await act(async () => finish());
+      expect(control.textContent).toContain("Arm all");
+      expect(arm).toHaveBeenCalledOnce();
+    } finally {
+      window.desktop = previous;
+    }
+  });
 
   describe.each<ListeningStartAction>([
     "play-session-and-listen",
@@ -2309,7 +2480,7 @@ describe("desktop component interactions", () => {
 
     const rungs = [
       ...container.querySelectorAll<HTMLButtonElement>(
-        '[aria-label="Publish to"] [role="radio"]',
+        '.artifact-scope-bar [role="radio"]',
       ),
     ];
     const rung = (label: string): HTMLButtonElement => {

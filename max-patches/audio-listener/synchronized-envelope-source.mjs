@@ -8,6 +8,7 @@ import {
   hostTimingCode,
   descriptiveFiniteWords,
   descriptiveFinitePredicate,
+  METRIC_ARMED_WAIT_SECONDS,
 } from "./host-timing-source.mjs";
 
 const reset = [...ENVELOPE_STATE.matchAll(/History (\w+)\((\d+)\);/g)]
@@ -235,6 +236,7 @@ export function musicalEnvelopeCode({ compactReadback = false } = {}) {
   const code = hostTimingCode({
     nativeVersion: 2,
     musicalLevels: true,
+    armedWaitSeconds: METRIC_ARMED_WAIT_SECONDS,
     extraState: `History musicalEnvelopeEpoch(0); History levelNextBoundary(0);
 ${families
   .flatMap((family) => histories.map((name) => `History ${family}${name}(0);`))

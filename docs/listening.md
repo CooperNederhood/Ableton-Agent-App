@@ -258,7 +258,11 @@ runs the loop:
    `monitoringPassBars`). When every armed monitor has a `maxBars` budget,
    the pass ends after the largest one, so it finishes on its own instead of
    being cancelled mid-capture. While Live is playing, it waits and retries. Arming or disarming
-   a track while a pass is armed but not yet playing re-plans it.
+   a track while a pass is armed but not yet playing re-plans it. An armed
+   pass waits for play for up to `MAX_NATIVE_METRIC_LAUNCH_WAIT_MS` (10
+   minutes; capture listening keeps its 10-second default via
+   `launchWaitMs`). Shortly before that the controller cancels and re-arms,
+   so the device never times out and disconnects while the user is idle.
 2. Arm the listeners with a streaming sink
    (`packages/runtime/src/monitoring-stream.ts`), which seals each complete bar
    into a mel-band vector per track.
@@ -271,13 +275,17 @@ runs the loop:
    its place in the loop. This lets slow drift in how bars line up with the
    analysis frames go unflagged, while a sudden change still stands out.
 4. If playback stops or jumps, the pass ends, the observers emit `uncertain`,
-   and monitoring re-arms from the new stopped position. A pass that fills
+   and monitoring re-arms from the new stopped position. The device reports a
+   stop mid-pass as `metric_source_transport_stopped` and still confirms its
+   cleanup, so it stays connected and ready for the next pass. A pass that fills
    its planned bars while Live keeps playing emits `uncertain` with reason
    `pass-limit` and re-arms after the next stop.
 
 `createMonitoringController` returns a `MonitoringRegistry`: the tool port plus
 `snapshot()` and `subscribe()`, which the Desktop app uses to show status and
-to route episodes to wired agents. The match threshold
+to route episodes to wired agents. A listening device that drops out of Live
+stays listed as disconnected ("reload the device in Live") instead of
+silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
 
@@ -297,6 +305,12 @@ every result untrustworthy or leaves Live in an unknown state:
 | Malformed or overflowing values in one family                         | Mel reading the wrong source, or a mel DSP generation change |
 | A rejected or undelivered progress event (recorded as a gap)          | Cleanup that cannot be confirmed, or the deadline            |
 |                                                                       | Failed control or terminal result delivery                   |
+
+Stopping Live mid-capture ends the whole listen as
+`metric_source_transport_stopped`. This is a normal end, not a fault: the shared
+DSP and the mel device both report the stop (DSP code 3), and cleanup is
+confirmed as usual, so the device stays connected. Capture listening reports
+it to the agent as a failed listen; monitoring re-arms.
 
 A failed family is stopped, its cleanup is still confirmed, and the stream
 records a gap with the reason. If no requested metric remains, the listen stops

@@ -8,6 +8,7 @@ export const ANALYZER_PRODUCER_ABI = 3;
 export const ANALYZER_WINDOW_SAMPLES = 2048;
 export const MAX_ANALYZER_SECONDS = 30;
 export const MAX_ANALYZER_FRAMES = 703; // floor(48000 * 30 / 2048)
+export const MAX_ANALYZER_STREAM_FRAMES = 14_062; // floor(48000 * 600 / 2048)
 export const MAX_ANALYZER_SOURCE_SAMPLE = 2 ** 44 - 1;
 export const MAX_ANALYZER_INPUT_AMPLITUDE = 64;
 export const MAX_ANALYZER_MAGNITUDE = 64 * 2048;
@@ -49,7 +50,8 @@ export const analyzerNativeSourceIdentitySchema = z
     producerAbi: z.literal(3),
     expectedEpoch: z.number().int().min(1).max(MAX_ANALYZER_SOURCE_SAMPLE),
     expectedGeneration: z.number().int().min(1).max(MAX_ANALYZER_SOURCE_SAMPLE),
-    completedFrames: z.number().int().min(0).max(MAX_ANALYZER_FRAMES),
+    // Streamed captures reach this evidence after up to 600 seconds.
+    completedFrames: z.number().int().min(0).max(MAX_ANALYZER_STREAM_FRAMES),
     sourceAbi: z.number().finite().nullable(),
     sourceEpoch: z.number().finite().nullable(),
     sourceRejected: z.number().finite().nullable(),

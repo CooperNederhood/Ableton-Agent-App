@@ -441,8 +441,9 @@ function createMetricController(options) {
   function updateWitnesses(p, row) {
     const q = (p.config.geometry.sampleRate * 60) / p.config.geometry.tempoBpm;
     const offset = (r) => r[2] - r[4];
-    const origin = (r) =>
-      r[2] - Math.round((r[1] - p.config.geometry.startBeat) * q);
+    // Unrounded so the chosen row stays the extreme for any start beat,
+    // including a live-chosen start measured only at launch.
+    const origin = (r) => r[2] - (r[1] - p.config.geometry.startBeat) * q;
     const phase = (r) => {
       const difference = Math.abs(
         Math.round(r[5] * q) - Math.round((r[1] % 1) * q),
@@ -494,7 +495,9 @@ function createMetricController(options) {
       codec.nativeMetricLaunchProofSchema.shape.clock.parse(values),
     );
     const previous = p.lastClock;
+    p.clockRows = (p.clockRows || 0) + 1;
     if (previous && row[4] === previous[4]) {
+      p.heldClocks = (p.heldClocks || 0) + 1;
       if (!equal(row, previous)) {
         p.failedClockReadback = row;
         p.inputFailureDetail ??= JSON.stringify({
@@ -513,19 +516,18 @@ function createMetricController(options) {
         (row[4] > previous[4] &&
           (row[1] >= previous[1] ||
             (p.armProof &&
-              p.config.mode === "session" &&
-              p.config.geometry.startBeat === 0 &&
+              codec.nativeMetricLiveChoosesStart(p.config) &&
               previous[0] === 0 &&
               row[0] === 1))),
       "metric_source_clock_regressed",
     );
     if (!p.armProof && row[0] !== 0)
       throw new Error("metric_transport_not_stopped");
-    // Session listening does not depend on where the stopped transport sits.
+    // Live-chosen starts do not depend on where the stopped transport sits.
     const expectedBeat = p.config.geometry.startBeat;
     if (
       !p.armProof &&
-      p.config.mode === "arrangement" &&
+      !codec.nativeMetricLiveChoosesStart(p.config) &&
       row[1] !== expectedBeat
     ) {
       p.failedClockReadback = row;
@@ -1278,7 +1280,8 @@ function createMetricController(options) {
         admission.nativeEpoch > epochHighWater &&
         Number.isFinite(admission.deadlineMs) &&
         admission.deadlineMs > started &&
-        admission.deadlineMs <= started + 720000,
+        admission.deadlineMs <=
+          started + 720000 + (command.config.launchWaitMs ?? 0),
       "metric_admission_required",
     );
     const ownership = {
@@ -1443,7 +1446,11 @@ function createMetricController(options) {
     return true;
   }
   function startCollector(p) {
-    const g = p.config.geometry;
+    const g = {
+      ...p.config.geometry,
+      startBeat: p.observed.startBeat,
+      endBeat: p.observed.endBeat,
+    };
     p.collectorOwner = copy({
       generation: p.control.generation,
       nativeEpoch: p.epoch,
@@ -1508,7 +1515,7 @@ function createMetricController(options) {
       schema: "metric-record-stream/v1",
       capability: codec.METRIC_CONTINUOUS_LISTENING_CAPABILITY,
       ownership: p.ownership,
-      source: p.config.sourceContext,
+      source: p.observed.source,
       geometry: codec.createContinuousMetricListeningGeometry({
         captureMode: "finite-metric-stream",
         sampleRate: g.sampleRate,
@@ -1660,6 +1667,20 @@ function createMetricController(options) {
     if (time() >= p.cleanupDeadline || p.evidence?.cleanup === "failed") {
       p.failure ||= "metric_cleanup_unconfirmed";
       p.cleanupFailed = true;
+      // What cleanup was still waiting for when it gave up.
+      p.cleanupBlockers = {
+        io: p.evidence?.cleanup || "not-reported",
+        ioReason: p.evidence?.reason || null,
+        ioStarted: !!p.ioStarted,
+        started: !!p.cleanupStarted,
+        mel: melClean,
+        spectrum: spectrumClean,
+        diagnostics: diagnosticsClean,
+        timingCounter:
+          p.samples.cleanup.timing.at(-1)?.nativeSourceCounter ?? null,
+        configurationCounter:
+          p.samples.cleanup.configuration.at(-1)?.nativeSourceCounter ?? null,
+      };
       return true;
     }
     if (!p.ioStarted) return false;
@@ -1669,14 +1690,6 @@ function createMetricController(options) {
     if (!melClean) return false;
     if (!p.cleanupStarted) {
       p.cleanupStarted = time();
-      p.cleanupCounter = Math.max(
-        p.lastClock?.[4] || 0,
-        ...GROUPS.flatMap((g) =>
-          ["timing", "configuration"].flatMap((k) =>
-            p.samples[g][k].map((r) => r.nativeSourceCounter),
-          ),
-        ),
-      );
       emit(p, "cleanup", "queued");
       emit(p, "cleanup", "started");
       io(p, "stop");
@@ -1684,15 +1697,15 @@ function createMetricController(options) {
     }
     const c = p.samples.cleanup.configuration.at(-1);
     const t = p.samples.cleanup.timing.at(-1);
+    // The IO completes cleanup only on readbacks after its own stop. It may
+    // have stopped itself (transport stopped) before this cleanup started.
     if (
       p.evidence?.cleanup === "completed" &&
       spectrumClean &&
       melClean &&
       diagnosticsClean &&
       c &&
-      t &&
-      c.nativeSourceCounter > p.cleanupCounter &&
-      t.nativeSourceCounter > p.cleanupCounter
+      t
     ) {
       codec.nativeMetricIdleConfigurationReadbackSchema.parse(c.raw);
       codec.nativeMetricIdleTimingSchema.parse(t.raw);
@@ -1765,6 +1778,15 @@ function createMetricController(options) {
                 field: "capture.cleanup",
                 actual: { state: "observed", value: "failed" },
               },
+              ...Object.entries(p.cleanupBlockers || {}).map(
+                ([field, value]) => ({
+                  field: `capture.cleanup.${field}`,
+                  actual:
+                    value === null
+                      ? { state: "unavailable", reason: "not-reported" }
+                      : { state: "observed", value },
+                }),
+              ),
             ]
           : undefined,
       );
@@ -2076,7 +2098,10 @@ function createMetricController(options) {
       emit(p, "launch", "queued");
       emit(p, "launch", "started");
     } else if (p.state === "armed") {
-      requireValue(now - p.armStarted < 10000, "metric_launch_timeout");
+      requireValue(
+        now - p.armStarted < (p.config.launchWaitMs ?? 10000),
+        "metric_launch_timeout",
+      );
       const timing = p.samples.currentEpoch.timing.at(-1)?.raw;
       if (!timing || timing[1] < 0 || p.lastClock[0] !== 1) return;
       if (p.lastClock[4] < timing[6]) {
@@ -2118,6 +2143,11 @@ function createMetricController(options) {
         clock: p.lastClock,
         elapsedMs: now - p.armStarted,
       });
+      p.observed = codec.nativeMetricObservedPlayback(
+        p.config,
+        p.armProof,
+        p.launch,
+      );
       emit(
         p,
         "launch",
@@ -2146,6 +2176,7 @@ function createMetricController(options) {
           sampleRate: p.config.geometry.sampleRate,
           vectorSize: p.config.geometry.vectorSize,
           startBeat: p.config.geometry.startBeat,
+          observedStartBeat: p.observed.startBeat,
           tempoBpm: p.config.geometry.tempoBpm,
           timingMode: p.config.timingPolicy.mode,
         }).map(([field, value]) => ({
@@ -2340,8 +2371,10 @@ function createMetricController(options) {
         pass.clocks.at(-1) ||
         pass.lastClock ||
         null,
+      clockRows: pass.clockRows || 0,
+      heldClocks: pass.heldClocks || 0,
+      bracketClocks: pass.clocks.length,
       clockFirstPhase: pass.clocks[0]?.[5] ?? null,
-      clockFirstReadback: pass.clocks[0] || null,
       launchTiming: pass.launch?.timing || null,
       launchClock: pass.launch?.clock || null,
       armCounter: pass.armProof?.receipt.timing[5] ?? null,

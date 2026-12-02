@@ -77,6 +77,8 @@ export interface MonitoringStreamSinkOptions {
     listenerId: string,
   ) => MonitoringObserver<ListeningFeature> | undefined;
   readonly onBar: (report: MonitoringBarReport) => void;
+  /** Where Live actually started playback, which may differ from the plan. */
+  readonly onBegin?: (startBeat: number) => void;
 }
 
 interface ListenerStream {
@@ -179,6 +181,7 @@ export function createMonitoringStreamSink(
         chunks: [],
         frontier: Number.NEGATIVE_INFINITY,
       });
+      options.onBegin?.(geometry.startBeat);
     },
     async append(chunk: MetricRecordChunk) {
       if (chunk.metric !== "mel-bands") return;

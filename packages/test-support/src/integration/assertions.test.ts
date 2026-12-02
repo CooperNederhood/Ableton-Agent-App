@@ -584,8 +584,7 @@ describe("complete capture inventory", () => {
       const registry = createDefaultAssertions();
       const parameters = {
         metricFamilies: "level,spectral-centroid,attacks",
-        sampleRate: 48_000,
-        expectedFrames: 90_000,
+        expectedSeconds: 1.875,
         sourceId: "1",
       };
       expect(
@@ -627,6 +626,34 @@ describe("complete capture inventory", () => {
             },
           ).passed,
         ).toBe(false);
+    });
+    it("derives expected frames from the host rate Live reported", () => {
+      const input = scenario([0, 1]);
+      const parameters = {
+        metricFamilies: "level,spectral-centroid,attacks",
+        expectedSeconds: 1.875,
+        sourceId: "1",
+      };
+      const at = (sampleRate: number, frames: number) =>
+        createDefaultAssertions().evaluate(
+          { name: "capture", parameters },
+          {
+            ...input,
+            turn: {
+              ...input.turn!,
+              captures: [
+                {
+                  ...input.turn!.captures[0]!,
+                  sampleRate,
+                  endSample: input.turn!.captures[0]!.startSample + frames,
+                },
+              ],
+            },
+          },
+        ).passed;
+      expect(at(44_100, 82_688)).toBe(true);
+      expect(at(44_100, 90_000)).toBe(false);
+      expect(at(96_000, 180_000)).toBe(false);
     });
   });
 

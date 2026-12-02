@@ -3,8 +3,8 @@
 export const NATIVE_MEL_DEPENDENCY_PINS = [
   [
     "listener-mel-build.json",
-    4616,
-    "b2a56ffe8ae0fc7b334bc8b5fb2ce72fdc878f56269c3eaac79ba0efcdee8cfa"
+    4618,
+    "ffc297d7763291218c7dc94af4574600e4097e0a32c481fe66417cb0dc23e904"
   ],
   [
     "listener.mel~.mxo/Contents/Info.plist",
@@ -13,8 +13,8 @@ export const NATIVE_MEL_DEPENDENCY_PINS = [
   ],
   [
     "listener.mel~.mxo/Contents/MacOS/listener.mel~",
-    344384,
-    "fa84889253daae1f94bef92c4318d87a4764f8e89f491b6a69bc25988dab53f1"
+    345872,
+    "414d53191707f4a3c74fccb228fc0b9185ce08adf151621be60e5fa0de2cf377"
   ],
   [
     "listener.mel~.mxo/Contents/Resources/licenses/Eigen-MPL2.txt",
@@ -67,8 +67,8 @@ export const NATIVE_MEL_SOURCE_INPUTS = [
   },
   {
     "path": "max-patches/audio-listener/native-mel-adapter/mel_engine.hpp",
-    "bytes": 16654,
-    "sha256": "157b68bab5760c7257ee33fd9315e090fa5a06c8dd847b94e2d920302649726c"
+    "bytes": 16813,
+    "sha256": "ba570e40c2bcd8642c4b4aecf81d3cf999710c3c8bbaf38fd2ab8a89819fe15f"
   },
   {
     "path": "max-patches/audio-listener/native-mel-adapter/diagnostic_analyzers.hpp",
@@ -97,8 +97,8 @@ export const NATIVE_MEL_SOURCE_INPUTS = [
   },
   {
     "path": "max-patches/audio-listener/native-mel-adapter/tests/engine_test.cpp",
-    "bytes": 18864,
-    "sha256": "6d9a8e05cf25fbdba54d8b109459b7604c0f3280afa95c97b94575c42cd6ed87"
+    "bytes": 19226,
+    "sha256": "26a12767aa5e06cf51d0e1697c8ec97fee7e08a0c50db455af1fbc7429e0ee73"
   },
   {
     "path": "max-patches/audio-listener/native-mel-adapter/tests/stream_driver.cpp",

@@ -280,20 +280,16 @@ function createMetricRuntime({
                   : { state: "unavailable", reason: "invalid" },
             });
           });
+          for (const field of ["clockRows", "heldClocks", "bracketClocks"])
+            facts.push({
+              field: `capture.${field}`,
+              actual: { state: "observed", value: snapshot[field] },
+            });
           if (typeof snapshot.clockFirstPhase === "number")
             facts.push({
               field: "capture.clockFirstPhase",
               actual: { state: "observed", value: snapshot.clockFirstPhase },
             });
-          if (Array.isArray(snapshot.clockFirstReadback))
-            for (const index of [3, 10, 2, 9, 4, 6])
-              facts.push({
-                field: `capture.clockFirst.${index}`,
-                actual: {
-                  state: "observed",
-                  value: snapshot.clockFirstReadback[index],
-                },
-              });
         }
         const accepted = client.sendListenerDiagnostic(event.control, {
           ...event.nativeLifecycle,
@@ -466,7 +462,8 @@ function createMetricRuntime({
               (control.config.geometry.totalSamples /
                 control.config.geometry.sampleRate) *
                 1000 +
-              20000,
+              20000 +
+              (control.config.launchWaitMs ?? 0),
             maxObservationBytes: protocol.MAX_METRIC_OBSERVATION_BYTES,
           });
           nativeEpoch = epoch;

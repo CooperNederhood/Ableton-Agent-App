@@ -34,7 +34,9 @@ import {
 import { verifyStorageShape } from "./storage-shape.js";
 import {
   validateMonitoringEpisodes,
+  validateMonitoringResumes,
   verifyMonitoringEpisodes,
+  verifyMonitoringResumes,
 } from "./monitoring-episodes.js";
 
 export class AssertionRegistry {
@@ -312,14 +314,15 @@ export function createDefaultAssertions(): AssertionRegistry {
                   ArrangementMetricRecordExpectation,
                 ] => [
                   key.slice("records.".length),
-                  value === "verified-fft-phase" ? value : Number(value),
+                  value === "verified-fft-phase" || value === "fft-hop"
+                    ? value
+                    : Number(value),
                 ],
               ),
           );
           verifyArrangementListening(
             input,
             String(parameters.sourceId),
-            Number(parameters.hostSampleRate),
             metricRecords,
             parameters.playbackAfterCapture === "playing"
               ? "playing"
@@ -342,12 +345,6 @@ export function createDefaultAssertions(): AssertionRegistry {
       },
       (parameters) => {
         identifier(parameters.sourceId);
-        requireCondition(
-          Number.isSafeInteger(parameters.hostSampleRate) &&
-            Number(parameters.hostSampleRate) >= 8_000 &&
-            Number(parameters.hostSampleRate) <= 768_000,
-          "Invalid expected host sample rate",
-        );
         const keys = Object.keys(parameters).filter((key) =>
           key.startsWith("records."),
         );
@@ -357,7 +354,6 @@ export function createDefaultAssertions(): AssertionRegistry {
         );
         rejectUnknownFields(parameters, [
           "sourceId",
-          "hostSampleRate",
           "playbackAfterCapture",
           ...keys,
         ]);
@@ -366,6 +362,7 @@ export function createDefaultAssertions(): AssertionRegistry {
           requireCondition(
             (key === "records.spectral-centroid" &&
               parameters[key] === "verified-fft-phase") ||
+              parameters[key] === "fft-hop" ||
               (Number.isSafeInteger(parameters[key]) &&
                 Number(parameters[key]) > 0),
             "Invalid expected metric count",
@@ -508,6 +505,28 @@ export function createDefaultAssertions(): AssertionRegistry {
       validateMonitoringEpisodes,
     )
     .register(
+      "monitoring-resumes",
+      (input) => {
+        try {
+          return result(
+            true,
+            "ok",
+            verifyMonitoringResumes(input).slice(0, 8192),
+          );
+        } catch (error) {
+          return result(
+            false,
+            "monitoring-resumes",
+            (error instanceof Error
+              ? error.message
+              : "Invalid monitoring evidence"
+            ).slice(0, 8192),
+          );
+        }
+      },
+      validateMonitoringResumes,
+    )
+    .register(
       "agent-listening-result",
       (input, parameters) => {
         try {
@@ -621,9 +640,11 @@ export function createDefaultAssertions(): AssertionRegistry {
           capture.missingRecords === 0 &&
           capture.cleanupComplete &&
           capture.failure === null &&
-          capture.sampleRate === parameters.sampleRate &&
+          (capture.sampleRate === 44100 || capture.sampleRate === 48000) &&
           capture.endSample - capture.startSample ===
-            parameters.expectedFrames &&
+            Math.round(
+              Number(parameters.expectedSeconds) * capture.sampleRate,
+            ) &&
           families.every((family) => capture.metricFamilies.includes(family));
         return result(
           complete,
@@ -634,19 +655,17 @@ export function createDefaultAssertions(): AssertionRegistry {
       (parameters) => {
         rejectUnknownFields(parameters, [
           "metricFamilies",
-          "sampleRate",
-          "expectedFrames",
+          "expectedSeconds",
           "sourceId",
         ]);
         requiredStrings(parameters, ["metricFamilies", "sourceId"]);
         identifier(parameters.sourceId);
-        for (const key of ["sampleRate", "expectedFrames"])
-          requireCondition(
-            typeof parameters[key] === "number" &&
-              Number.isSafeInteger(parameters[key]) &&
-              Number(parameters[key]) > 0,
-            `Invalid ${key}`,
-          );
+        requireCondition(
+          typeof parameters.expectedSeconds === "number" &&
+            Number.isFinite(parameters.expectedSeconds) &&
+            parameters.expectedSeconds > 0,
+          "Invalid expectedSeconds",
+        );
         String(parameters.metricFamilies).split(",").forEach(identifier);
       },
     )

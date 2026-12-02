@@ -258,11 +258,14 @@ public:
           ready = true;
         }
       }
-      if (s.epoch[i] != accepted || s.sealed[i] != accepted || s.origin[i] == -1) {
+      if (s.epoch[i] != accepted || s.sealed[i] != accepted) {
         if (++waited > static_cast<std::uint64_t>(sampleRate * 10))
           finish(Reason::handshakeTimeout);
         continue;
       }
+      // A sealed epoch without an origin is armed and waiting for playback;
+      // the controller owns that wait and ends it with stop().
+      if (s.origin[i] == -1) continue;
       if (!begun) {
         if (!integer(s.origin[i]) || !integer(s.total[i]) || s.total[i] == 0 ||
             !integer(s.vector[i]) || s.vector[i] < 1 || s.vector[i] > 1024) {

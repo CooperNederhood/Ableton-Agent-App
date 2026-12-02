@@ -10,7 +10,6 @@ function setupCase() {
     name: "arrangement-listening",
     parameters: {
       sourceId: definition.id,
-      hostSampleRate: 48_000,
       playbackAfterCapture: "playing",
       "records.level": 1,
     },
@@ -101,8 +100,7 @@ describe("explicit first-step Back to Arrangement contract", () => {
           parameters: {
             sourceId: "session",
             metricFamilies: "level",
-            sampleRate: 48000,
-            expectedFrames: 90000,
+            expectedSeconds: 1.875,
           },
         },
       ],

@@ -171,6 +171,7 @@ class FakeBridge implements LiveEventBridge {
   subscribeAttempts = 0;
   subscribeFailures: Error[] = [];
   includeTargetTrack = true;
+  trackName = "Keys";
 
   async inspectSession() {
     this.inspectSessionCalls += 1;
@@ -186,7 +187,7 @@ class FakeBridge implements LiveEventBridge {
             {
               index: 0,
               reference: trackReference,
-              name: "Keys",
+              name: this.trackName,
               kind: "midi" as const,
               color: null,
               isMuted: false,
@@ -479,6 +480,40 @@ describe("DefaultLiveEventRuntime", () => {
         ({ occurrence: item }) => item.sequence,
       ),
     ).toEqual([1]);
+    await runtime.stop();
+  });
+
+  it("keeps a resolved pattern event on its track after Live renames it", async () => {
+    const bridge = new FakeBridge();
+    const runtime = new DefaultLiveEventRuntime({ bridge });
+    runtime.setConfiguration(
+      [
+        {
+          ...definition(),
+          kind: "track.pattern_changed",
+          classification: "discrete",
+          target: { track: { name: "Keys", occurrence: 0 } },
+          initialState: undefined,
+        },
+      ],
+      [],
+    );
+    await runtime.start();
+    await vi.waitFor(() =>
+      expect(runtime.getState(eventOne)?.resolution.status).toBe("resolved"),
+    );
+
+    bridge.trackName = "808 Core Kit";
+    const calls = bridge.inspectSessionCalls;
+    bridge.emitReconnect();
+    await vi.waitFor(() =>
+      expect(bridge.inspectSessionCalls).toBeGreaterThan(calls),
+    );
+
+    expect(runtime.getState(eventOne)?.resolution).toMatchObject({
+      status: "resolved",
+      trackReference,
+    });
     await runtime.stop();
   });
 

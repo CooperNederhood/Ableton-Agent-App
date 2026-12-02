@@ -302,6 +302,9 @@ export const metricObservationSourceSchema = z.discriminatedUnion("view", [
       expectedReference: z.string().uuid(),
     }),
     transport: z.strictObject({ startBeat: beat, endBeat: beat }),
+    // Monitoring waits for the user to press Play, so Live picks the start
+    // beat (for example its start marker) and transport is only the plan.
+    launch: z.literal("live-chosen").optional(),
   }),
   z.strictObject({
     view: z.literal("session"),

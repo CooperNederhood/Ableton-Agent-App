@@ -53,6 +53,10 @@ async function controllerHarness({
   session = false,
   // Song beats Live reports: Session geometry stays clip-local regardless.
   sessionLaunchBeat = 0,
+  // Arrangement beat where Live starts playing, and whether the plan lets
+  // Live choose it (monitoring) instead of requiring the planned start.
+  arrangementLaunchBeat,
+  liveChosen = false,
   observedStoppedBeat,
   melEnabled = false,
   analyzerEnabled = false,
@@ -74,19 +78,26 @@ async function controllerHarness({
   initialMelDrains = 0,
   delayedLevelBank = false,
   clockHoldHostAdvance = false,
+  // Samples to hold IO evidence after a stop, as Live may deliver it late.
+  lateStopEvidenceSamples = 0,
   timingPolicy = { mode: "descriptive", maxClockDisagreementSamples: 64 },
   totalSamples = 9000,
   deadlineMs = 10000,
+  launchWaitMs,
   streamSend,
 } = {}) {
   const codec = await loadCodec();
   const sampleRate = 48000,
     vectorSize = 64,
     tempoBpm = 128;
-  const startBeat = session ? 0 : 5.13;
-  const launchBeat = session ? sessionLaunchBeat : startBeat;
+  // A live-chosen plan sits on the 16th grid near a stopped playhead it ignores.
+  const startBeat = session ? 0 : liveChosen ? 10 : 5.13;
+  const launchBeat = session
+    ? sessionLaunchBeat
+    : (arrangementLaunchBeat ?? startBeat);
   const stoppedBeat =
-    observedStoppedBeat ?? (session ? 2.059377861721612 : startBeat);
+    observedStoppedBeat ??
+    (session ? 2.059377861721612 : liveChosen ? 10.17 : startBeat);
   const endBeat = startBeat + (totalSamples * tempoBpm) / (sampleRate * 60);
   const geometry = codec.createContinuousMetricListeningGeometry({
     captureMode: "finite-metric-stream",
@@ -115,6 +126,7 @@ async function controllerHarness({
       coordinates: "capture-local",
     },
     requestedMetrics,
+    ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
     ...(requestedMetrics.includes("attacks")
       ? { attacks: { thresholdDb: 6, minSpacingSamples: 4800 } }
       : {}),
@@ -122,6 +134,7 @@ async function controllerHarness({
       view: "arrangement",
       target: { kind: "regular", index: 0, expectedReference: GENERATION },
       transport: { startBeat, endBeat },
+      ...(liveChosen ? { launch: "live-chosen" } : {}),
     },
   };
   if (session) {
@@ -211,7 +224,11 @@ async function controllerHarness({
     now = 0,
     output,
     sourceClock,
-    playingOrigin = null;
+    playingOrigin = null,
+    heldBeat = null,
+    stoppedAt = null,
+    stopAtHeldVector = false;
+  const heldEvidence = [];
   let polling = false,
     stoppedRequested = false,
     controller;
@@ -288,7 +305,13 @@ async function controllerHarness({
     now: () => now,
     emit(index, packet) {
       if (index === 0) {
-        controller.receiveNative("metric_envelope", packet);
+        if (
+          lateStopEvidenceSamples &&
+          stoppedAt !== null &&
+          packet[0] === "native_metric_evidence"
+        )
+          heldEvidence.push([...packet]);
+        else controller.receiveNative("metric_envelope", packet);
       } else if (index === 1) {
         if (packet[0] === "poll") polling = packet[1] === 1;
         else model.configure({ [packet[0]]: packet[1] });
@@ -581,12 +604,15 @@ async function controllerHarness({
   clockIO.packet("tempo", [tempoBpm], 1);
   function step() {
     counter++;
+    if (heldEvidence.length && counter >= stoppedAt + lateStopEvidenceSamples)
+      for (const packet of heldEvidence.splice(0))
+        controller.receiveNative("metric_envelope", packet);
     now = (counter * 1000) / sampleRate;
     const playing = playingOrigin !== null;
     const beat = playing
       ? launchBeat + ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60)
-      : stoppedBeat;
-    const phase = playing ? beat % 1 : 0.618;
+      : (heldBeat ?? stoppedBeat);
+    const phase = playing ? beat % 1 : heldBeat === null ? 0.618 : beat % 1;
     sourceClock = clockModel.step();
     assert.equal(sourceClock[1], counter);
     const inCapture = playing && counter - playingOrigin < totalSamples;
@@ -624,6 +650,7 @@ async function controllerHarness({
       if (
         melOrigin !== null &&
         !melStopRequested &&
+        stoppedAt === null &&
         melFrames < Math.floor(totalSamples / 2048) &&
         counter + 1 >= melOrigin + (melFrames + 1) * 2048
       ) {
@@ -696,6 +723,32 @@ async function controllerHarness({
             7,
             counter,
           ],
+          [
+            "mel_stopped",
+            ...melHeader(
+              melFrames,
+              melOrigin + melFrames * 2048,
+              melOrigin + totalSamples,
+              Math.floor(totalSamples / 2048) - melFrames,
+              totalSamples % 2048,
+              4,
+            ),
+          ],
+        );
+      }
+      // Native mel ends on the shared DSP's stop rejection with a
+      // source-identity terminal whose drain cannot confirm a clock.
+      if (
+        stoppedAt !== null &&
+        melOrigin !== null &&
+        !melStopped &&
+        counter - stoppedAt >= vectorSize
+      ) {
+        melStopped = true;
+        melTerminalClock = 0;
+        melTerminalClockValid = false;
+        melQueue.push(
+          ["mel_source_identity", 3, 7, 1, melFrames, 3, 7, 3, 7, counter],
           [
             "mel_stopped",
             ...melHeader(
@@ -786,6 +839,25 @@ async function controllerHarness({
         sourceClock[7],
       ]);
       clockIO.anchorPost(tuple);
+      if (stopAtHeldVector && playing) {
+        // Live reports Stop one vector on, before the native counter advances.
+        const stopped = [
+          0,
+          beat + (vectorSize * tempoBpm) / (sampleRate * 60),
+          counter + 800000 + vectorSize,
+          31,
+        ];
+        clockIO.anchorPre(stopped);
+        clockIO.anchorClock([
+          sourceClock[1],
+          phase,
+          sourceClock[1],
+          sourceClock[7],
+        ]);
+        clockIO.anchorPost(stopped);
+        stopAtHeldVector = false;
+        stopTransport(beat);
+      }
       if (clockHoldHostAdvance) {
         const advanced = [...tuple];
         advanced[2] += vectorSize;
@@ -816,6 +888,11 @@ async function controllerHarness({
         sdkStatuses: sdkStatuses.slice(-8),
       }),
     );
+  }
+  function stopTransport(beat) {
+    heldBeat = beat;
+    playingOrigin = null;
+    stoppedAt = counter;
   }
   function launch({ clockBeforeOnset = false } = {}) {
     until(() => replies.some((r) => r.payload.status === "ready"));
@@ -866,6 +943,14 @@ async function controllerHarness({
     launch,
     startPlayback() {
       playingOrigin = counter + 1;
+    },
+    stopPlayback({ atHeldVector = false } = {}) {
+      if (atHeldVector) stopAtHeldVector = true;
+      else
+        stopTransport(
+          launchBeat +
+            ((counter - playingOrigin) * tempoBpm) / (sampleRate * 60),
+        );
     },
     pauseClock(samples) {
       clockPausedUntil = counter + samples;
@@ -2202,6 +2287,75 @@ test("launch waits for a native clock at or beyond the observed DSP origin", asy
   assert.equal(stream.metric("level").status, "complete");
 });
 
+test("an armed monitoring pass waits past 10 seconds for play", async () => {
+  const h = await controllerHarness({ deadlineMs: 60000, launchWaitMs: 30000 });
+  await h.until(() => h.replies.some((r) => r.payload.status === "ready"));
+  h.controller.arm(h.arm);
+  await h.until(() => h.replies.some((r) => r.payload.status === "armed"));
+  const armedAt = h.now;
+  await h.until(() => h.now - armedAt > 12000, 48000 * 13);
+  assert.equal(h.controller.snapshot().reason, null);
+  assert.equal(h.controller.snapshot().state, "armed");
+  h.startPlayback();
+  await h.until(() => h.controller.snapshot().state === "completed");
+  const launch = h.results.find(({ payload }) => payload.nativeLaunch);
+  assert.ok(launch.payload.nativeLaunch.elapsedMs > 10000);
+  const stream = await verifiedStream(h);
+  assert.equal(stream.metric("level").status, "complete");
+});
+
+for (const [melEnabled, lateStopEvidenceSamples] of [
+  [false, 0],
+  [true, 0],
+  // Live run: mel delayed cleanup past the IO's own stop readbacks, and the
+  // IO's completed evidence arrived after cleanup started.
+  [true, 4800],
+])
+  for (const atHeldVector of [false, true])
+    test(`stopping playback mid-capture ends the pass cleanly (mel=${melEnabled}, late evidence=${lateStopEvidenceSamples}, held vector=${atHeldVector})`, async () => {
+      const h = await controllerHarness({
+        lateStopEvidenceSamples,
+        melEnabled,
+        analyzerEnabled: melEnabled,
+        totalSamples: 48000,
+        deadlineMs: 20000,
+        requestedMetrics: melEnabled
+          ? ["level", "mel-bands", "pitch", "spectral-shape"]
+          : ["level", "attacks"],
+      });
+      h.launch();
+      await h.until(() => h.counter > 12000);
+      h.stopPlayback({ atHeldVector });
+      await h.until(() => h.controller.snapshot().state === "failed", 300000);
+      const snapshot = h.controller.snapshot();
+      assert.deepEqual(
+        [snapshot.reason, snapshot.cleanup],
+        ["metric_source_transport_stopped", "completed"],
+      );
+    });
+
+// Live run: a stop after 3207 mel frames sent source-identity evidence past
+// the old 30-second frame bound; cleanup never confirmed and the device
+// disconnected.
+test("stopping playback after more than 30 seconds of mel frames ends the pass cleanly", async () => {
+  const h = await controllerHarness({
+    melEnabled: true,
+    analyzerEnabled: true,
+    totalSamples: 48000 * 60,
+    deadlineMs: 90000,
+    requestedMetrics: ["level", "mel-bands", "pitch", "spectral-shape"],
+  });
+  h.launch();
+  await h.until(() => h.counter > 48000 * 32, 48000 * 40);
+  h.stopPlayback();
+  await h.until(() => h.controller.snapshot().state === "failed", 300000);
+  const snapshot = h.controller.snapshot();
+  assert.deepEqual(
+    [snapshot.reason, snapshot.cleanup],
+    ["metric_source_transport_stopped", "completed"],
+  );
+});
+
 for (const interruption of ["cancel", "observer-failure", "timeout"]) {
   test(`pending launch clock preserves bounded ${interruption} and cleanup`, async () => {
     const h = await controllerHarness({
@@ -2272,7 +2426,7 @@ for (const delayed of [false, true]) {
     assert.equal(diagnostic.phase, "launch");
     assert.equal(diagnostic.nativeLifecycle.generation, GENERATION);
     assert.ok(Object.isFrozen(diagnostic.nativeLifecycle.facts));
-    assert.equal(diagnostic.nativeLifecycle.facts.length, 19);
+    assert.equal(diagnostic.nativeLifecycle.facts.length, 20);
     const facts = Object.fromEntries(
       diagnostic.nativeLifecycle.facts.map((fact) => [
         fact.field,
@@ -3375,6 +3529,57 @@ for (const [stoppedBeat, launchBeat] of [
     assert.equal(ready?.payload.nativeReady.before.frames[0][1], stoppedBeat);
     assert.ok(h.results.some(({ payload }) => payload.status === "completed"));
   });
+
+for (const launchBeat of [4, 8])
+  test(`Live-chosen Arrangement start at beat ${launchBeat} streams the beats Live actually played`, async () => {
+    let descriptor,
+      receiver,
+      verified = false,
+      h;
+    h = await controllerHarness({
+      arrangementLaunchBeat: launchBeat,
+      liveChosen: true,
+      streamSend: async (payload) => {
+        if (payload.metricStream) {
+          descriptor = h.codec.expandMetricRecordStreamAdmission(
+            payload.metricStream,
+          );
+          receiver = await h.codec.createMetricRecordStreamState(descriptor);
+        } else if (payload.metricChunk) {
+          receiver = await h.codec.acceptMetricRecordChunk(
+            descriptor,
+            receiver,
+            payload.metricChunk,
+          );
+        } else {
+          await h.codec.verifyMetricRecordStreamManifest(
+            descriptor,
+            receiver,
+            payload.metricManifest,
+          );
+          verified = true;
+        }
+        return true;
+      },
+    });
+    h.launch();
+    await h.until(() => h.controller.snapshot().state === "completed");
+    assert.equal(verified, true);
+    assert.equal(descriptor.geometry.startBeat, launchBeat);
+    assert.equal(descriptor.source.transport.startBeat, launchBeat);
+    assert.equal(
+      descriptor.geometry.totalSamples,
+      h.config.geometry.totalSamples,
+    );
+    assert.equal(descriptor.source.launch, "live-chosen");
+  });
+
+test("Planned Arrangement capture still rejects Live starting before the planned beat", async () => {
+  const h = await controllerHarness({ arrangementLaunchBeat: 4 });
+  h.launch();
+  await h.until(() => h.controller.snapshot().state === "failed");
+  assert.equal(h.controller.snapshot().reason, "metric_source_clock_regressed");
+});
 
 test("Arrangement clock mismatch retains expected and observed beats on the diagnostic wire", async () => {
   const expectedBeat = 5.13;

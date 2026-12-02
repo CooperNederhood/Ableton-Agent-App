@@ -758,6 +758,9 @@ var AudioListenerMetricIO = (function (measurements) {
         row[3] === 0
       )
         return false;
+      // DSP code 3: the phase held still mid-capture, so Live stopped playing.
+      if (row[0] === pass.epoch && row[2] === 3)
+        return fatal("metric_source_transport_stopped");
       if (row[0] !== pass.epoch || row[2] !== 0)
         return fatal("shared_dsp_rejected");
       if (

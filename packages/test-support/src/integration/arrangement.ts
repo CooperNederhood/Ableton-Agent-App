@@ -265,9 +265,7 @@ export function projectArrangementObservationCapture(
   };
 }
 export type ArrangementMetricRecordExpectation =
-  | number
-  | "verified-fft-phase"
-  | "fft-hop";
+  number | "verified-fft-phase" | "fft-hop";
 export const supportedHostSampleRates: readonly number[] = [44_100, 48_000];
 function integer(value: number, min: number, max: number): void {
   requireCondition(

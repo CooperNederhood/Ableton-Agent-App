@@ -642,7 +642,9 @@ export function createDefaultAssertions(): AssertionRegistry {
           capture.failure === null &&
           (capture.sampleRate === 44100 || capture.sampleRate === 48000) &&
           capture.endSample - capture.startSample ===
-            Math.round(Number(parameters.expectedSeconds) * capture.sampleRate) &&
+            Math.round(
+              Number(parameters.expectedSeconds) * capture.sampleRate,
+            ) &&
           families.every((family) => capture.metricFamilies.includes(family));
         return result(
           complete,

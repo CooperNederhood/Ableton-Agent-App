@@ -2,20 +2,14 @@
   "schemaVersion": 1,
   "id": "monitoring-stop-resume",
   "fixtureId": "monitoring-patterns",
-  "requiredCapabilities": [
-    "automation",
-    "session-midi"
-  ],
+  "requiredCapabilities": ["automation", "session-midi"],
   "permissions": [
     {
       "tool": "ableton_session_clips",
       "action": "launch",
       "risk": "medium",
       "maxUses": 2,
-      "stepIds": [
-        "stop",
-        "resume"
-      ],
+      "stepIds": ["stop", "resume"],
       "sourceId": "drums-long",
       "arguments": {
         "action": "launch",
@@ -31,9 +25,7 @@
       "action": "set-playing",
       "risk": "medium",
       "maxUses": 1,
-      "stepIds": [
-        "stop"
-      ],
+      "stepIds": ["stop"],
       "arguments": {
         "action": "set-playing",
         "isPlaying": false
@@ -44,9 +36,7 @@
       "action": "set-playing",
       "risk": "medium",
       "maxUses": 1,
-      "stepIds": [
-        "resume"
-      ],
+      "stepIds": ["resume"],
       "arguments": {
         "action": "set-playing",
         "isPlaying": true

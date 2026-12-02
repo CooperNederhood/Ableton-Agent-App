@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_ANALYZER_STREAM_FRAMES } from "./analyzer-profile.js";
 import {
   metricAudioObservationSchema,
   metricObservationMetricSchema,
@@ -29,9 +30,9 @@ const metricRecordLimits = {
   level: MAX_CONTINUOUS_METRIC_REPORT_ROWS,
   "spectral-centroid": MAX_CONTINUOUS_METRIC_SPECTRUM_RECORDS,
   attacks: MAX_CONTINUOUS_METRIC_ATTACK_RECORDS,
-  "mel-bands": Math.floor((48_000 * 600) / 2048),
-  pitch: Math.floor((48_000 * 600) / 2048),
-  "spectral-shape": Math.floor((48_000 * 600) / 2048),
+  "mel-bands": MAX_ANALYZER_STREAM_FRAMES,
+  pitch: MAX_ANALYZER_STREAM_FRAMES,
+  "spectral-shape": MAX_ANALYZER_STREAM_FRAMES,
 } as const;
 const summaryCount = z
   .number()

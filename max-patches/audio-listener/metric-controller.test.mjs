@@ -2334,6 +2334,28 @@ for (const [melEnabled, lateStopEvidenceSamples] of [
       );
     });
 
+// Live run: a stop after 3207 mel frames sent source-identity evidence past
+// the old 30-second frame bound; cleanup never confirmed and the device
+// disconnected.
+test("stopping playback after more than 30 seconds of mel frames ends the pass cleanly", async () => {
+  const h = await controllerHarness({
+    melEnabled: true,
+    analyzerEnabled: true,
+    totalSamples: 48000 * 60,
+    deadlineMs: 90000,
+    requestedMetrics: ["level", "mel-bands", "pitch", "spectral-shape"],
+  });
+  h.launch();
+  await h.until(() => h.counter > 48000 * 32, 48000 * 40);
+  h.stopPlayback();
+  await h.until(() => h.controller.snapshot().state === "failed", 300000);
+  const snapshot = h.controller.snapshot();
+  assert.deepEqual(
+    [snapshot.reason, snapshot.cleanup],
+    ["metric_source_transport_stopped", "completed"],
+  );
+});
+
 for (const interruption of ["cancel", "observer-failure", "timeout"]) {
   test(`pending launch clock preserves bounded ${interruption} and cleanup`, async () => {
     const h = await controllerHarness({

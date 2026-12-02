@@ -231,7 +231,7 @@ function createMelBandHandoff({
       values.length === 9 && !sourceIdentityEvidence && !terminal,
       "mel_invalid_source_identity_evidence",
     );
-    const parsed = codec.analyzerNativeSourceIdentitySchema.parse({
+    const result = codec.analyzerNativeSourceIdentitySchema.safeParse({
       schema: "analyzer-native-source-identity/v1",
       producerAbi: values[0],
       expectedEpoch: values[1],
@@ -250,6 +250,8 @@ function createMelBandHandoff({
         ]),
       ),
     });
+    requireValue(result.success, "mel_invalid_source_identity_evidence");
+    const parsed = result.data;
     requireValue(
       parsed.expectedEpoch === epoch &&
         parsed.completedFrames === receivedFrames &&

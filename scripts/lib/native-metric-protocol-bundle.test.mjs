@@ -124,7 +124,7 @@ describe("canonical native metric CommonJS protocol bundle", () => {
         budgetAdmitted: admission.admitted,
         analyzerBudgetAdmitted: analyzerAdmission.admitted,
         preservesFaultOperands: fault.sourceRejected === 14 && fault.sourceSealedEpoch === null,
-        rejectsUnboundedFault: !codec.analyzerNativeSourceIdentitySchema.safeParse({...fault,completedFrames:704}).success,
+        rejectsUnboundedFault: !codec.analyzerNativeSourceIdentitySchema.safeParse({...fault,completedFrames:14063}).success,
         sourceContextBound: JSON.stringify(config.sourceContext) === JSON.stringify(parsed.source),
         rejectsForeignSourceRange: !codec.nativeMetricListeningConfigSchema.safeParse({
           ...config, sourceContext: {

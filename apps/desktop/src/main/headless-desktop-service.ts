@@ -4103,12 +4103,6 @@ export class HeadlessDesktopService implements DesktopService {
     if (event.type === "agent.live_event_trigger_changed") {
       void this.#persistLiveEventTrigger(event.trigger);
     }
-    if (
-      event.type === "agent.working_update" &&
-      event.update.kind === "finished"
-    ) {
-      this.#clearAutomaticStreamMessageId(event);
-    }
   }
 
   #observeConnectedIdentity(status: ConnectionStatus): void {
@@ -4293,18 +4287,6 @@ export class HeadlessDesktopService implements DesktopService {
     const messageId = randomUUID();
     this.#automaticStreamMessageIds.set(key, messageId);
     return messageId;
-  }
-
-  #clearAutomaticStreamMessageId(
-    event: Extract<AppEvent, { type: "agent.working_update" }>,
-  ): void {
-    if (
-      event.agentInstanceId !== undefined &&
-      this.#managedTurns.has(event.agentInstanceId)
-    ) {
-      return;
-    }
-    this.#automaticStreamMessageIds.delete(this.#automaticStreamKey(event));
   }
 
   #automaticStreamKey(event: {

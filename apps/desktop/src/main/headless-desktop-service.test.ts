@@ -4194,7 +4194,7 @@ describe("desktop adapter over the shared application", () => {
     },
   );
 
-  it("keeps automatic response stream IDs stable and isolated by agent session", async () => {
+  it("keeps automatic response stream IDs stable through the final reply and isolated by agent session", async () => {
     const { service, events, sharedEvents } = await harness();
     await service.start();
     const first = {
@@ -4240,11 +4240,6 @@ describe("desktop adapter over the shared application", () => {
       ...first,
     });
     sharedEvents.publish({
-      type: "agent.message_complete",
-      content: "first complete",
-      ...first,
-    });
-    sharedEvents.publish({
       type: "agent.working_update",
       update: {
         kind: "finished",
@@ -4252,6 +4247,12 @@ describe("desktop adapter over the shared application", () => {
         outcome: "completed",
         occurredAt: "2026-08-08T00:00:01.000Z",
       },
+      ...first,
+    });
+    // Live-event turns publish the final reply after the turn has finished.
+    sharedEvents.publish({
+      type: "agent.message_complete",
+      content: "first complete",
       ...first,
     });
 
@@ -4271,6 +4272,15 @@ describe("desktop adapter over the shared application", () => {
     );
     expect(secondMessage?.messageId).not.toBe(firstMessages[0]?.messageId);
 
+    sharedEvents.publish({
+      type: "agent.working_update",
+      update: {
+        kind: "started",
+        activityId: "00000000-0000-4000-8000-000000000014",
+        occurredAt: "2026-08-08T00:00:02.000Z",
+      },
+      ...first,
+    });
     sharedEvents.publish({
       type: "agent.message_delta",
       content: "next first",

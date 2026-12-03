@@ -242,7 +242,7 @@ describe("owned listening tool host", () => {
     ).rejects.toMatchObject({
       code: "listener_not_found",
       message: expect.stringMatching(
-        /^No listener is available on track .+\. Add the Machine-Listening-Development device/,
+        /^No listener is available on track .+\. .*use add-listener/,
       ) as string,
     });
     expect(f.services.prepare).not.toHaveBeenCalled();

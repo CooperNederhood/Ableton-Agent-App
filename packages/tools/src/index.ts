@@ -54,6 +54,8 @@ import type {
   MixerRoutingOperationParams,
   MixerRoutingOperationResult,
   MoveDeviceParams,
+  DeleteDeviceParams,
+  DeleteDeviceResult,
   MoveDeviceResult,
   InspectDrumPadChainDevicesParams,
   InspectDrumPadChainDevicesResult,
@@ -325,6 +327,7 @@ export interface AbletonToolServices {
     params: FindDevicePositionParams,
   ): Promise<FindDevicePositionResult>;
   moveDevice(params: MoveDeviceParams): Promise<MoveDeviceResult>;
+  deleteDevice(params: DeleteDeviceParams): Promise<DeleteDeviceResult>;
   setChainProperties(
     params: SetChainPropertiesParams,
   ): Promise<SetChainPropertiesResult>;
@@ -1033,7 +1036,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const mixerRoutingTool = defineTool("ableton_mixer_routing", {
     description:
-      "Inspects or changes Live 11 track, return, and master mixer state; reads bounded meters; and discovers or assigns routing through exact recent snapshot tokens with feedback and external-MIDI warnings.",
+      "Inspects or changes Live 11 mixers, meters and track routing. For native Compressor Audio From (not track input), inspect-compressor-sidechain on its device location, then set-compressor-sidechain with a source option. Use that result’s refreshed channel token and snapshot for a requested tap; report actual readback and never guess between duplicate labels.",
     parameters: abletonMixerRoutingParamsSchema,
     handler: async (params) => {
       if (params.action === "set-track-mixer") {
@@ -1287,7 +1290,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const devicesTool = defineTool("ableton_devices", {
     description:
-      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level index, expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue.",
+      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level kind, index (omit for master), expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Report displayValue when available; do not infer units from normalizedValue. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue. Delete takes the same exact source location as move; deleting a rack removes its contents.",
     parameters: abletonDevicesParamsSchema,
     handler: async (params) => {
       switch (params.action) {
@@ -1359,6 +1362,10 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
           const { action: _action, ...input } = params;
           return services.findDevicePosition(input);
         }
+        case "delete": {
+          const { action: _action, ...input } = params;
+          return services.deleteDevice(input);
+        }
         case "move": {
           const { action: _action, ...input } = params;
           return services.moveDevice(input);
@@ -1383,7 +1390,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
     },
   });
   const browserTool = defineTool("ableton_browser", {
-    description: `Inspects, traverses, searches, and loads exact identity-bound Ableton Browser items through strict action variants. For load-item, first inspect the destination track and call roots, children, or search; then copy the selected result's reference, root, path, name, and uri into expectedItemReference, expectedItemRoot, expectedItemPath, expectedItemName, and expectedItemUri. Copy the inspected track's index, reference, and name into index, expectedReference, and expectedName. Never invent or omit identity fields. ${BROWSER_IDENTITY_GUIDANCE}`,
+    description: `Inspects, traverses, searches, and loads exact identity-bound Ableton Browser items through strict action variants. For load-item, first inspect the destination track and call roots, children, or search; then copy the selected result's reference, root, path, name, and uri into expectedItemReference, expectedItemRoot, expectedItemPath, expectedItemName, and expectedItemUri. Copy the inspected track's kind, reference, and name into kind, expectedReference, and expectedName. Include its index within regular or return tracks; omit index for master. Never invent identity fields. ${BROWSER_IDENTITY_GUIDANCE}`,
     parameters: abletonBrowserParamsSchema,
     handler: async (params) => {
       switch (params.action) {

@@ -652,6 +652,244 @@ async function loadManifest(id) {
   return manifest;
 }
 
+async function checkCompressorRouting(app, track, sourceName) {
+  const search = await app.searchBrowser({
+    query: "Compressor",
+    roots: ["audio_effects"],
+    maxNodes: 256,
+    maxResults: 32,
+    maxDepth: 6,
+    maxDurationMs: 250,
+  });
+  const matches = search.items.filter(
+    (item) =>
+      item.name === "Compressor" &&
+      item.isBuiltInDevice &&
+      item.isDevice &&
+      item.isLoadable,
+  );
+  if (matches.length !== 1)
+    throw new Error("Expected one native Compressor Browser item");
+  const [item] = matches;
+  for (let n = 0; n < 2; n++) {
+    await app.loadBrowserItem({
+      ...track,
+      expectedItemReference: item.reference,
+      expectedItemRoot: item.root,
+      expectedItemPath: item.path,
+      expectedItemUri: item.uri,
+      expectedItemName: item.name,
+    });
+  }
+  const chain = await app.inspectDevices({ ...track, offset: 0, limit: 128 });
+  const targets = chain.devices
+    .filter((device) => device.className === "Compressor2")
+    .map((device) => ({
+      kind: "track-device",
+      track,
+      device: {
+        index: device.index,
+        expectedName: device.name,
+        expectedReference: device.reference,
+      },
+    }));
+  if (targets.length !== 2) throw new Error("Expected two native Compressors");
+  const route = (params) => app.executeMixerRoutingOperation(params);
+  const inspect = (target) =>
+    route({ action: "inspect-compressor-sidechain", target });
+  const mixerInput = async () => {
+    const result = [];
+    for (const direction of ["input-type", "input-channel"]) {
+      const state = await route({
+        action: "routing-options",
+        target: track,
+        direction,
+      });
+      result.push(
+        state.options.find((item) => item.token === state.currentOptionToken)
+          ?.displayName ?? null,
+      );
+    }
+    return result;
+  };
+  const set = (state, chooser, name) => {
+    const options = state[chooser].options.filter(
+      (option) => option.displayName === name,
+    );
+    if (options.length !== 1)
+      throw new Error(`Missing or ambiguous ${chooser}: ${name}`);
+    return route({
+      action: "set-compressor-sidechain",
+      target: targets[0],
+      chooser,
+      snapshotId: state.snapshotId,
+      optionToken: options[0].token,
+      expectedDisplayName: name,
+    });
+  };
+  const beforeInput = await mixerInput();
+  const beforeOther = await inspect(targets[1]);
+  const routed = await set(await inspect(targets[0]), "source", sourceName);
+  await set(routed, "channel", "Post FX");
+  const after = await inspect(targets[0]);
+  const afterOther = await inspect(targets[1]);
+  const afterInput = await mixerInput();
+  return {
+    assertion: "compressor-sidechain",
+    passed:
+      after.source.current === sourceName &&
+      after.channel.current === "Post FX" &&
+      afterOther.source.current === beforeOther.source.current &&
+      afterOther.channel.current === beforeOther.channel.current &&
+      JSON.stringify(afterInput) === JSON.stringify(beforeInput),
+    evidence: { beforeInput, afterInput, beforeOther, afterOther, after },
+  };
+}
+
+async function checkDeviceLifecycle(ableton, regular) {
+  const { createListenerPlacement } =
+    await import("../packages/runtime/dist/listener-device.js");
+  const devices = async (target) =>
+    (await ableton.inspectDevices({ ...target, offset: 0, limit: 128 }))
+      .devices;
+  const refs = async (target) =>
+    (await devices(target)).map((d) => d.reference);
+  const remove = (track, d) =>
+    ableton.deleteDevice({
+      source: {
+        kind: "track-device",
+        track,
+        device: {
+          index: d.index,
+          expectedName: d.name,
+          expectedReference: d.reference,
+        },
+      },
+    });
+  const initial = await refs(regular);
+  const place = createListenerPlacement(ableton);
+  // Deliberately model delayed registration: Live's device chain must prevent a second insertion.
+  const pending = async () => ({
+    action: "inspect-listeners",
+    listeners: [],
+    truncated: false,
+  });
+  const added = await place(regular, pending);
+  const reused = await place(regular, pending);
+  const listener = (await devices(regular)).find(
+    (d) => d.reference === added.deviceReference,
+  );
+  if (
+    !listener ||
+    added.placement !== "added" ||
+    reused.placement !== "reused" ||
+    reused.deviceReference !== listener.reference
+  )
+    throw new Error(
+      "Listener insertion and reuse did not resolve the same device",
+    );
+  await remove(regular, listener);
+
+  const tracks = await ableton.executeTracksOperation({
+    action: "list",
+    trackKind: "all",
+    offset: 0,
+    limit: 64,
+  });
+  const search = await ableton.searchBrowser({
+    query: "EQ Eight",
+    roots: ["audio_effects"],
+    maxNodes: 256,
+    maxResults: 32,
+    maxDepth: 6,
+    maxDurationMs: 250,
+  });
+  const [eq] = search.items.filter(
+    (i) => i.name === "EQ Eight" && i.isBuiltInDevice && i.isLoadable,
+  );
+  if (!eq) throw new Error("EQ Eight not found in the factory Browser");
+  const readings = [];
+  for (const kind of ["return", "master"]) {
+    const bus = tracks.tracks.find((t) => t.kind === kind);
+    if (!bus) throw new Error(`Missing ${kind} in the test set`);
+    const track = {
+      kind,
+      ...(bus.index === null ? {} : { index: bus.index }),
+      expectedName: bus.name,
+      expectedReference: bus.reference,
+    };
+    const before = await refs(track);
+    const {
+      addedDevices: [d],
+      track: loadedTrack,
+    } = await ableton.loadBrowserItem({
+      ...track,
+      expectedItemReference: eq.reference,
+      expectedItemRoot: eq.root,
+      expectedItemPath: eq.path,
+      expectedItemUri: eq.uri,
+      expectedItemName: eq.name,
+    });
+    if (loadedTrack.reference !== track.expectedReference)
+      throw new Error(`Load changed ${kind} track identity`);
+    const loadedTarget = { ...track, expectedName: loadedTrack.name };
+    const target = {
+      ...loadedTarget,
+      deviceIndex: d.index,
+      expectedDeviceName: d.name,
+      expectedDeviceReference: d.reference,
+    };
+    const inspect = async () =>
+      (
+        await ableton.inspectDeviceParameters({
+          ...target,
+          offset: 0,
+          limit: 128,
+        })
+      ).parameters;
+    const page = await inspect();
+    const freq = page.find((p) => p.name === "1 Frequency A");
+    const gain = page.find((p) => p.name === "Output Gain");
+    if (
+      !freq ||
+      !gain ||
+      !/hz/i.test(freq.displayValue) ||
+      !/db/i.test(gain.displayValue)
+    )
+      throw new Error(
+        `Missing Live EQ frequency/gain units on ${kind}: ${freq?.displayValue}, ${gain?.displayValue}`,
+      );
+    await ableton.setDeviceParameter({
+      ...target,
+      parameterIndex: gain.index,
+      expectedParameterReference: gain.reference,
+      expectedParameterName: gain.name,
+      normalizedValue: 0.25,
+    });
+    const after = (await inspect()).find((p) => p.reference === gain.reference);
+    if (
+      !after ||
+      after.displayValue === gain.displayValue ||
+      !/db/i.test(after.displayValue)
+    )
+      throw new Error(`EQ gain did not change on ${kind}`);
+    readings.push({
+      kind,
+      frequency: freq.displayValue,
+      beforeGain: gain.displayValue,
+      afterGain: after.displayValue,
+    });
+    await remove(loadedTarget, d);
+    if (JSON.stringify(await refs(track)) !== JSON.stringify(before))
+      throw new Error(`Deletion did not restore the ${kind} chain`);
+  }
+  return {
+    assertion: "device-target-lifecycle",
+    passed: JSON.stringify(await refs(regular)) === JSON.stringify(initial),
+    evidence: { added, reused, readings },
+  };
+}
+
 async function runRoutingRuntimeScenario(manifest, environment) {
   const { createAgentRuntime, resolveAbletonSettingsFromEnvironment } =
     await import("../packages/runtime/dist/index.js");
@@ -669,7 +907,7 @@ async function runRoutingRuntimeScenario(manifest, environment) {
     await runtime.application.start({ startAgent: false });
     baseline = await runtime.application.inspectSession();
     const source = await runtime.application.createTrack({
-      kind: "midi",
+      kind: manifest.id === "compressor-sidechain" ? "audio" : "midi",
       name: sourceName,
     });
     const destination = await runtime.application.createTrack({
@@ -682,111 +920,119 @@ async function runRoutingRuntimeScenario(manifest, environment) {
       expectedReference: destination.track.reference,
       expectedName: destination.track.name,
     };
-    const beforeType = await runtime.application.executeMixerRoutingOperation({
-      action: "routing-options",
-      target,
-      direction: "input-type",
-    });
-    if (beforeType.action !== "routing-options") {
-      throw new Error("Expected input-type routing options");
-    }
-    const beforeCurrent = beforeType.options.find(
-      ({ token }) => token === beforeType.currentOptionToken,
-    );
-    const sourceOption = beforeType.options.find(
-      ({ displayName }) => displayName === sourceName,
-    );
-    if (beforeCurrent === undefined || sourceOption === undefined) {
-      throw new Error(
-        "Fresh audio input type did not resolve its current or source routing option",
+    if (manifest.id === "device-target-lifecycle") {
+      assertions.push(await checkDeviceLifecycle(runtime.ableton, target));
+    } else if (manifest.id === "compressor-sidechain") {
+      assertions.push(
+        await checkCompressorRouting(runtime.application, target, sourceName),
       );
-    }
-    const assignedType = await runtime.application.executeMixerRoutingOperation(
-      {
-        action: "set-routing",
+    } else {
+      const beforeType = await runtime.application.executeMixerRoutingOperation(
+        {
+          action: "routing-options",
+          target,
+          direction: "input-type",
+        },
+      );
+      if (beforeType.action !== "routing-options") {
+        throw new Error("Expected input-type routing options");
+      }
+      const beforeCurrent = beforeType.options.find(
+        ({ token }) => token === beforeType.currentOptionToken,
+      );
+      const sourceOption = beforeType.options.find(
+        ({ displayName }) => displayName === sourceName,
+      );
+      if (beforeCurrent === undefined || sourceOption === undefined) {
+        throw new Error(
+          "Fresh audio input type did not resolve its current or source routing option",
+        );
+      }
+      const assignedType =
+        await runtime.application.executeMixerRoutingOperation({
+          action: "set-routing",
+          target,
+          direction: "input-type",
+          snapshotId: beforeType.snapshotId,
+          optionToken: sourceOption.token,
+          expectedDisplayName: sourceOption.displayName,
+        });
+      const afterType = await runtime.application.executeMixerRoutingOperation({
+        action: "routing-options",
         target,
         direction: "input-type",
-        snapshotId: beforeType.snapshotId,
-        optionToken: sourceOption.token,
-        expectedDisplayName: sourceOption.displayName,
-      },
-    );
-    const afterType = await runtime.application.executeMixerRoutingOperation({
-      action: "routing-options",
-      target,
-      direction: "input-type",
-    });
-    if (afterType.action !== "routing-options") {
-      throw new Error("Expected refreshed input-type routing options");
-    }
-    const currentType = afterType.options.find(
-      ({ token }) => token === afterType.currentOptionToken,
-    );
-    const beforeChannel =
-      await runtime.application.executeMixerRoutingOperation({
-        action: "routing-options",
-        target,
-        direction: "input-channel",
       });
-    if (beforeChannel.action !== "routing-options") {
-      throw new Error("Expected input-channel routing options");
-    }
-    const beforeCurrentChannel = beforeChannel.options.find(
-      ({ token }) => token === beforeChannel.currentOptionToken,
-    );
-    const postFx = beforeChannel.options.find(
-      ({ displayName }) => displayName === "Post FX",
-    );
-    if (beforeCurrentChannel === undefined || postFx === undefined) {
-      throw new Error(
-        "Source-track input channels did not resolve the current channel and Post FX",
+      if (afterType.action !== "routing-options") {
+        throw new Error("Expected refreshed input-type routing options");
+      }
+      const currentType = afterType.options.find(
+        ({ token }) => token === afterType.currentOptionToken,
       );
-    }
-    const assignedChannel =
-      await runtime.application.executeMixerRoutingOperation({
-        action: "set-routing",
-        target,
-        direction: "input-channel",
-        snapshotId: beforeChannel.snapshotId,
-        optionToken: postFx.token,
-        expectedDisplayName: postFx.displayName,
+      const beforeChannel =
+        await runtime.application.executeMixerRoutingOperation({
+          action: "routing-options",
+          target,
+          direction: "input-channel",
+        });
+      if (beforeChannel.action !== "routing-options") {
+        throw new Error("Expected input-channel routing options");
+      }
+      const beforeCurrentChannel = beforeChannel.options.find(
+        ({ token }) => token === beforeChannel.currentOptionToken,
+      );
+      const postFx = beforeChannel.options.find(
+        ({ displayName }) => displayName === "Post FX",
+      );
+      if (beforeCurrentChannel === undefined || postFx === undefined) {
+        throw new Error(
+          "Source-track input channels did not resolve the current channel and Post FX",
+        );
+      }
+      const assignedChannel =
+        await runtime.application.executeMixerRoutingOperation({
+          action: "set-routing",
+          target,
+          direction: "input-channel",
+          snapshotId: beforeChannel.snapshotId,
+          optionToken: postFx.token,
+          expectedDisplayName: postFx.displayName,
+        });
+      const afterChannel =
+        await runtime.application.executeMixerRoutingOperation({
+          action: "routing-options",
+          target,
+          direction: "input-channel",
+        });
+      if (afterChannel.action !== "routing-options") {
+        throw new Error("Expected refreshed input-channel routing options");
+      }
+      const currentChannel = afterChannel.options.find(
+        ({ token }) => token === afterChannel.currentOptionToken,
+      );
+      observed = {
+        source,
+        destination,
+        beforeCurrent,
+        assignedType,
+        currentType,
+        beforeCurrentChannel,
+        assignedChannel,
+        currentChannel,
+      };
+      assertions.push({
+        assertion: "audio-input-routing",
+        passed:
+          source.verified === true &&
+          destination.verified === true &&
+          assignedType.action === "set-routing" &&
+          assignedType.verified === true &&
+          currentType?.displayName === sourceName &&
+          assignedChannel.action === "set-routing" &&
+          assignedChannel.verified === true &&
+          currentChannel?.displayName === "Post FX",
+        evidence: observed,
       });
-    const afterChannel = await runtime.application.executeMixerRoutingOperation(
-      {
-        action: "routing-options",
-        target,
-        direction: "input-channel",
-      },
-    );
-    if (afterChannel.action !== "routing-options") {
-      throw new Error("Expected refreshed input-channel routing options");
     }
-    const currentChannel = afterChannel.options.find(
-      ({ token }) => token === afterChannel.currentOptionToken,
-    );
-    observed = {
-      source,
-      destination,
-      beforeCurrent,
-      assignedType,
-      currentType,
-      beforeCurrentChannel,
-      assignedChannel,
-      currentChannel,
-    };
-    assertions.push({
-      assertion: "audio-input-routing",
-      passed:
-        source.verified === true &&
-        destination.verified === true &&
-        assignedType.action === "set-routing" &&
-        assignedType.verified === true &&
-        currentType?.displayName === sourceName &&
-        assignedChannel.action === "set-routing" &&
-        assignedChannel.verified === true &&
-        currentChannel?.displayName === "Post FX",
-      evidence: observed,
-    });
   } catch (error) {
     assertions.push({
       assertion: "scenario-execution",

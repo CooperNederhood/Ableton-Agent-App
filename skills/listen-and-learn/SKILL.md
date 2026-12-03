@@ -33,8 +33,9 @@ quiz is void, and start a new one on a fresh slot.
 
 1. Find the track the user named. It must be a MIDI track with an instrument
    and an Audio listener device (`ableton_listening` action
-   `inspect-listeners`). If there is no listener on it, stop and ask the user
-   to add one.
+   `inspect-listeners`). If there is no listener on it, use `add-listener`
+   with that track's inspected identity. If it is placed but not ready,
+   check discovery again; do not load a second copy.
 2. Note the instrument. For a Drum Rack, list its pads
    (`devices.inspect_drum_rack_pads`) so you can name each lane.
 3. Read any memory topic about listening to this instrument or kit and apply

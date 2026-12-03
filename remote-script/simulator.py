@@ -11,6 +11,7 @@ import socket
 import time
 import uuid
 from collections import deque
+from types import SimpleNamespace
 
 from AbletonAgent.protocol import FrameDecoder, encode_frame
 from AbletonAgent.errors import ProtocolFailure
@@ -28,6 +29,7 @@ from AbletonAgent.listening_playback import (
 from AbletonAgent.core_domain_commands import (
     ROUTING_SNAPSHOT_LIMIT,
     ROUTING_SNAPSHOT_SECONDS,
+    _operate_sidechain,
     validate_audio_inspect,
     validate_audio_mutate,
     validate_midi_inspect,
@@ -460,7 +462,11 @@ class SimulatorState(object):
                         loadable=True,
                         device=True,
                         source="audio_effect",
-                    )
+                    ),
+                    self.browser_item(
+                        "Compressor", "ableton://audio-effects/compressor",
+                        loadable=True, device=True, source="audio_effect",
+                    ),
                 ],
             ),
             "midi_effects": self.browser_item(
@@ -591,7 +597,7 @@ class SimulatorState(object):
     def browser_load_state(self, track):
         occupied = [
             index
-            for index, clip in enumerate(track["clips"])
+            for index, clip in enumerate(track.get("clips", ()))
             if clip is not None
         ]
         return {
@@ -641,7 +647,7 @@ class SimulatorState(object):
         return {
             "reference": reference,
             "name": name,
-            "className": name.replace(" ", ""),
+            "className": "Compressor2" if name == "Compressor" else name.replace(" ", ""),
             "classDisplayName": name,
             "parameters": [
                 {
@@ -726,7 +732,7 @@ class SimulatorState(object):
                 {
                     "index": index,
                     "devices": [
-                        self.device_summary(index, device_index, device)
+                        self.device_summary(track, device_index, device)
                         for device_index, device in enumerate(
                             track["devices"][:32]
                         )
@@ -777,8 +783,17 @@ class SimulatorState(object):
             if clip is not None
         ]
 
-    def device_summary(self, track_index, device_index, device):
-        track = self.tracks[track_index]
+    def device_track_identity(self, track):
+        if track is self.master_track:
+            kind, index = "master", None
+        elif track in self.return_tracks:
+            kind, index = "return", self.return_tracks.index(track)
+        else:
+            kind, index = "regular", self.tracks.index(track)
+        return {"kind": kind, "index": index, "reference": track["reference"], "name": track["name"]}
+
+    def device_summary(self, track, device_index, device):
+        identity = self.device_track_identity(track)
         enabled = None
         if (
             device["parameters"]
@@ -788,7 +803,8 @@ class SimulatorState(object):
         return {
             "reference": device["reference"],
             "trackReference": track["reference"],
-            "trackIndex": track_index,
+            "trackIndex": identity["index"],
+            "trackKind": identity["kind"],
             "index": device_index,
             "name": device["name"],
             "className": device["className"],
@@ -872,16 +888,7 @@ class SimulatorState(object):
         }
 
     def resolve_track_identity(self, identity):
-        index = identity.get("index")
-        if not isinstance(index, int) or index < 0 or index >= len(self.tracks):
-            return None
-        track = self.tracks[index]
-        if (
-            track["reference"] != identity.get("expectedReference")
-            or track["name"] != identity.get("expectedName")
-        ):
-            return None
-        return track
+        return _sim_resolve_track(self, identity)[0]
 
     def resolve_indexed_identity(self, values, identity):
         index = identity.get("index")
@@ -969,11 +976,7 @@ class SimulatorState(object):
     ):
         result = {
             "kind": kind,
-            "track": {
-                "index": self.tracks.index(track),
-                "reference": track["reference"],
-                "name": track["name"],
-            },
+            "track": self.device_track_identity(track),
             "device": {
                 "index": devices.index(device),
                 "reference": device["reference"],
@@ -1014,6 +1017,7 @@ class SimulatorState(object):
             "deviceReference": device["reference"],
             "index": index,
             "name": parameter["name"],
+            "displayValue": "{0:.6g}".format(parameter["value"]),
             "value": parameter["value"],
             "normalizedValue": min(1.0, max(0.0, normalized)),
             "min": parameter["min"],
@@ -1091,24 +1095,22 @@ def _sim_track_summary(track, kind, index):
 
 
 def _sim_resolve_track(state, target):
-    kind = target["kind"]
-    if kind == "regular":
-        tracks = state.tracks
-        index = target["index"]
+    kind = target.get("kind", "regular")
+    if kind in ("regular", "return"):
+        tracks = state.tracks if kind == "regular" else state.return_tracks
+        index = target.get("index")
+        if type(index) is not int or index < 0:
+            return None, "invalid_params"
         if index >= len(tracks):
             return None, "not_found"
         track = tracks[index]
-    elif kind == "return":
-        tracks = state.return_tracks
-        index = target["index"]
-        if index >= len(tracks):
-            return None, "not_found"
-        track = tracks[index]
-    else:
+    elif kind == "master" and "index" not in target:
         track = state.master_track
+    else:
+        return None, "invalid_params"
     if (
-        track["reference"] != target["expectedReference"]
-        or track["name"] != target["expectedName"]
+        track["reference"] != target.get("expectedReference")
+        or track["name"] != target.get("expectedName")
     ):
         return None, "stale_reference"
     return track, None
@@ -1597,8 +1599,57 @@ def _handle_sim_tracks(request, params, state):
     )
 
 
+class _SimCompressorRouting(object):
+    def __init__(self, state, host, device):
+        self.device = device
+        self.available_input_routing_types = [
+            SimpleNamespace(identifier="none", display_name="No Input")
+        ] + [
+            SimpleNamespace(identifier=track["reference"], display_name=track["name"])
+            for track in state.tracks if track is not host
+        ]
+
+    @property
+    def input_routing_type(self):
+        return next((option for option in self.available_input_routing_types
+                     if option.identifier == self.device.get("sidechainSource", "none")), None)
+
+    @input_routing_type.setter
+    def input_routing_type(self, option):
+        self.device["sidechainSource"] = option.identifier
+        self.device.pop("sidechainChannel", None)
+
+    @property
+    def available_input_routing_channels(self):
+        if self.device.get("sidechainSource", "none") == "none":
+            return []
+        return [SimpleNamespace(identifier=name, display_name=name)
+                for name in ("Pre FX", "Post FX", "Post Mixer")]
+
+    @property
+    def input_routing_channel(self):
+        return next((option for option in self.available_input_routing_channels
+                     if option.identifier == self.device.get("sidechainChannel", "Post Mixer")), None)
+
+    @input_routing_channel.setter
+    def input_routing_channel(self, option):
+        self.device["sidechainChannel"] = option.identifier
+
+
 def _handle_sim_mixer(request, params, state):
     action = params["action"]
+    if action in ("inspect-compressor-sidechain", "set-compressor-sidechain"):
+        resolved = state.resolve_device_location(params["target"])
+        if not resolved:
+            return failure(request, "stale_reference", "Compressor location changed")
+        device = resolved[-1]
+        if device["className"] != "Compressor2":
+            return failure(request, "unsupported_capability", "Target is not the native Compressor")
+        try:
+            result = _operate_sidechain(state, params, _SimCompressorRouting(state, resolved[0], device))
+            return response(request, result)
+        except ProtocolFailure as exc:
+            return failure(request, exc.code, exc.message, exc.details)
     target = params.get("target") or params.get("value", {}).get("target")
     track, error = _sim_resolve_track(state, target)
     if error:
@@ -2695,6 +2746,7 @@ def handle(request, token, state):
                     "devices.find_position": True,
                     "devices.inspect_chain_mixer": True,
                     "devices.move": True,
+                    "devices.delete": True,
                     "devices.set_chain_properties": True,
                     "devices.set_chain_mixer": True,
                     "devices.set_enabled": True,
@@ -2758,6 +2810,8 @@ def handle(request, token, state):
                     "mixer_routing.set_cue_volume": True,
                     "mixer_routing.routing_options": True,
                     "mixer_routing.set_routing": True,
+                    "mixer_routing.inspect_compressor_sidechain": True,
+                    "mixer_routing.set_compressor_sidechain": True,
                     "transport.get": True,
                     "transport.seek": True,
                     "transport.jump": True,
@@ -3279,23 +3333,9 @@ def handle(request, token, state):
                 "Only supported device or device-preset items may be loaded",
             )
         index = params.get("index")
-        if (
-            isinstance(index, bool)
-            or not isinstance(index, int)
-            or index < 0
-            or index >= len(state.tracks)
-        ):
-            return failure(request, "not_found", "Track index is out of range")
-        track = state.tracks[index]
-        if (
-            track["reference"] != params.get("expectedReference")
-            or track["name"] != params.get("expectedName")
-        ):
-            return failure(
-                request,
-                "stale_reference",
-                "Track identity changed before browser load",
-            )
+        track, error = _sim_resolve_track(state, params)
+        if error:
+            return failure(request, error, "Could not resolve browser target")
         if root in (
             "drums",
             "instruments",
@@ -3318,12 +3358,13 @@ def handle(request, token, state):
                     "reference": track["reference"],
                     "name": track["name"],
                     "kind": track["kind"],
+                    "trackKind": params.get("kind", "regular"),
                 },
                 "item": summary,
                 "before": before,
                 "after": after,
                 "addedDevices": [
-                    state.device_summary(index, len(track["devices"]) - 1, device)
+                    state.device_summary(track, len(track["devices"]) - 1, device)
                 ],
                 "addedDevicesTruncated": False,
                 "verified": True,
@@ -3830,6 +3871,16 @@ def handle(request, token, state):
                 "verified": True,
             },
         )
+    if command == "devices.delete":
+        source = params.get("source", {})
+        resolved = state.resolve_device_location(source)
+        if resolved is None:
+            return failure(request, "stale_reference", "Device location no longer matches")
+        devices, device = resolved[-2:]
+        deleted = state.device_location_summary(source["kind"], *resolved)
+        del devices[source["device"]["index"]]
+        return response(request, {"deleted": deleted, "removedRackContents": device["canHaveChains"],
+                                  "remainingDeviceReferences": [d["reference"] for d in devices], "verified": True})
     if command in ("devices.find_position", "devices.move"):
         source_target = params.get("source", {})
         destination_target = params.get("destination", {})
@@ -3885,11 +3936,7 @@ def handle(request, token, state):
         )
         destination_summary = {
             "kind": destination_target["kind"],
-            "track": {
-                "index": state.tracks.index(destination_track),
-                "reference": destination_track["reference"],
-                "name": destination_track["name"],
-            },
+            "track": state.device_track_identity(destination_track),
             "deviceIndex": requested_index,
         }
         if destination_rack is not None:
@@ -4081,24 +4128,9 @@ def handle(request, token, state):
         "devices.set_enabled",
         "devices.set_parameter",
     ):
-        index = params.get("index")
-        if (
-            isinstance(index, bool)
-            or not isinstance(index, int)
-            or index < 0
-            or index >= len(state.tracks)
-        ):
-            return failure(request, "not_found", "Track index is out of range")
-        track = state.tracks[index]
-        if (
-            track["reference"] != params.get("expectedReference")
-            or track["name"] != params.get("expectedName")
-        ):
-            return failure(
-                request,
-                "stale_reference",
-                "Track identity changed before device operation",
-            )
+        track, error = _sim_resolve_track(state, params)
+        if error:
+            return failure(request, error, "Could not resolve device track")
         if command == "devices.inspect":
             offset = params.get("offset", 0)
             limit = params.get("limit", 32)
@@ -4121,7 +4153,7 @@ def handle(request, token, state):
                 request,
                 {
                     "devices": [
-                        state.device_summary(index, device_index, device)
+                        state.device_summary(track, device_index, device)
                         for device_index, device in enumerate(
                             devices[offset : offset + limit], start=offset
                         )
@@ -4179,7 +4211,7 @@ def handle(request, token, state):
                     request,
                     {
                         "rack": state.device_summary(
-                            index, device_index, device
+                            track, device_index, device
                         ),
                         "chains": [
                             state.chain_summary(device, chain_index, chain)
@@ -4231,7 +4263,7 @@ def handle(request, token, state):
             return response(
                 request,
                 {
-                    "rack": state.device_summary(index, device_index, device),
+                    "rack": state.device_summary(track, device_index, device),
                     "chain": state.chain_summary(
                         device, chain_index, chain
                     ),
@@ -4281,7 +4313,7 @@ def handle(request, token, state):
                     request,
                     {
                         "rack": state.device_summary(
-                            index, device_index, device
+                            track, device_index, device
                         ),
                         "pads": [
                             state.pad_summary(device, pad_index, pad)
@@ -4337,7 +4369,7 @@ def handle(request, token, state):
                     request,
                     {
                         "rack": state.device_summary(
-                            index, device_index, device
+                            track, device_index, device
                         ),
                         "pad": state.pad_summary(device, pad_index, pad),
                         "chains": [
@@ -4396,7 +4428,7 @@ def handle(request, token, state):
             return response(
                 request,
                 {
-                    "rack": state.device_summary(index, device_index, device),
+                    "rack": state.device_summary(track, device_index, device),
                     "pad": state.pad_summary(device, pad_index, pad),
                     "chain": state.pad_chain_summary(
                         device, pad, pad_index, chain_index, chain
@@ -4435,7 +4467,7 @@ def handle(request, token, state):
             return response(
                 request,
                 {
-                    "device": state.device_summary(index, device_index, device),
+                    "device": state.device_summary(track, device_index, device),
                     "parameters": [
                         state.parameter_summary(
                             device, parameter_index, parameter
@@ -4472,7 +4504,7 @@ def handle(request, token, state):
             return response(
                 request,
                 {
-                    "device": state.device_summary(index, device_index, device),
+                    "device": state.device_summary(track, device_index, device),
                     "beforeEnabled": before,
                     "afterEnabled": enabled,
                     "verified": True,
@@ -4528,7 +4560,7 @@ def handle(request, token, state):
         return response(
             request,
             {
-                "device": state.device_summary(index, device_index, device),
+                "device": state.device_summary(track, device_index, device),
                 "before": before,
                 "after": state.parameter_summary(
                     device, parameter_index, parameter

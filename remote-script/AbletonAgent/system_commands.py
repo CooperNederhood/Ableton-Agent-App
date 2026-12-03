@@ -34,6 +34,18 @@ def _safe_lom_getattr(value, name, default=None):
         return default
 
 
+def _formatted_parameter_value(parameter, value):
+    formatter = _safe_lom_getattr(parameter, "str_for_value")
+    if callable(formatter):
+        try:
+            text = formatter(value)
+        except (RuntimeError, TypeError):
+            return None
+        if isinstance(text, str) and text:
+            return text[:256]
+    return None
+
+
 def _same_lom_object(left, right):
     if left is right:
         return True
@@ -116,26 +128,6 @@ def _track_reference(context, track):
     return reference
 
 
-def _session_device_references(context, current_devices):
-    return [
-        (candidate, reference)
-        for candidate, reference in getattr(context, "_device_references", [])
-        if any(
-            _same_lom_object(candidate, current)
-            for current in current_devices
-        )
-    ]
-
-
-def _session_device_reference(device, references):
-    for candidate, reference in references:
-        if _same_lom_object(candidate, device):
-            return reference
-    reference = str(uuid.uuid4())
-    references.append((device, reference))
-    return reference
-
-
 def _session_device_enabled(device):
     for parameter in _safe_lom_getattr(device, "parameters", ()) or ():
         name = _safe_lom_getattr(parameter, "name", "") or ""
@@ -155,11 +147,11 @@ def _session_device_enabled(device):
     return None
 
 
-def _session_device_summary(index, device, references):
+def _session_device_summary(index, device, reference):
     parameters = _safe_lom_getattr(device, "parameters", ()) or ()
     return {
         "index": index,
-        "reference": _session_device_reference(device, references),
+        "reference": reference,
         "name": _safe_lom_getattr(device, "name", "") or "",
         "className": _safe_lom_getattr(device, "class_name", "") or "",
         "classDisplayName": (
@@ -373,19 +365,19 @@ def get_live_set_identity(context, _params):
 
 
 def inspect_session(context, _params):
+    from .device_commands import _runtime_references
+
     song = context.song
     tracks = []
     clips = []
-    current_devices = [
-        device
-        for track in song.tracks
-        for device in _safe_lom_getattr(track, "devices", ()) or ()
-    ]
-    device_references = _session_device_references(context, current_devices)
     for index, track in enumerate(song.tracks):
         track_devices = list(
             _safe_lom_getattr(track, "devices", ()) or ()
         )
+        visible = track_devices[:SESSION_TRACK_DEVICE_LIMIT]
+        # This inventory excludes rack chains and return/master tracks. It
+        # must not invalidate their identities between inspection and edit.
+        references = _runtime_references(context, "_device_references", visible, None)
         tracks.append(
             {
                 "index": index,
@@ -399,12 +391,8 @@ def inspect_session(context, _params):
                 "volume": track.mixer_device.volume.value,
                 "pan": track.mixer_device.panning.value,
                 "devices": [
-                    _session_device_summary(
-                        device_index, device, device_references
-                    )
-                    for device_index, device in enumerate(
-                        track_devices[:SESSION_TRACK_DEVICE_LIMIT]
-                    )
+                    _session_device_summary(device_index, device, reference)
+                    for device_index, (device, reference) in enumerate(zip(visible, references))
                 ],
                 "devicesTruncated": (
                     len(track_devices) > SESSION_TRACK_DEVICE_LIMIT
@@ -418,7 +406,6 @@ def inspect_session(context, _params):
                         context, track, index, scene_index, slot.clip
                     )
                 )
-    context._device_references = device_references
     return {
         "tempo": song.tempo,
         "timeSignature": {

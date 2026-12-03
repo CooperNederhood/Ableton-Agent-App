@@ -1,0 +1,9 @@
+{
+  "formatVersion": 1,
+  "id": "device-target-lifecycle",
+  "group": "audio-effects",
+  "execution": "routing-runtime",
+  "artifactPrefix": "AA_SMOKE_DEV_",
+  "timeoutMs": 60000,
+  "assertions": [{ "type": "device-target-lifecycle" }]
+}

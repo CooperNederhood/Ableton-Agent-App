@@ -1471,6 +1471,7 @@ describe("optional listening tool contracts", () => {
       editScope: "session",
       duration: "long",
     });
+
     expect(
       resolveAbletonOperation("ableton_context", {
         action: "prune",
@@ -1493,6 +1494,26 @@ describe("optional listening tool contracts", () => {
         { toolName: "ableton_listening", args: sessionInput },
       ),
     ).toMatchObject({ kind: "deny", code: "session_scope_required" });
+  });
+
+  it("scopes listener placement to the inspected regular track", () => {
+    const params = { action: "add-listener", track: sessionInput.target.track };
+    const descriptor = resolveAbletonOperation(
+      "ableton_listening",
+      params,
+    )?.descriptor;
+    expect(descriptor).toMatchObject({
+      risk: "reversible",
+      mutationTarget: "track",
+      editScope: "affected-tracks",
+    });
+    expect(descriptor?.affectedTrackReferences(params)).toEqual([reference]);
+    expect(
+      listeningOperationParamsSchema.safeParse({
+        ...params,
+        track: { ...params.track, kind: "return" },
+      }).success,
+    ).toBe(false);
   });
 
   it("uses the service only through bounded typed results and rejects action mismatch", async () => {

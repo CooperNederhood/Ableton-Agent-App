@@ -41,7 +41,12 @@
     },
     {
       "id": "audio-effects",
-      "scenarios": ["auto-filter-audio", "echo-parameter-inspection"]
+      "scenarios": [
+        "auto-filter-audio",
+        "echo-parameter-inspection",
+        "compressor-sidechain",
+        "device-target-lifecycle"
+      ]
     },
     {
       "id": "listening-fixtures",

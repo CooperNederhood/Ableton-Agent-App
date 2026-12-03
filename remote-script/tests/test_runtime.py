@@ -47,6 +47,9 @@ def drain_scheduled(scheduled, context):
 
 
 class FakeTrack(object):
+    def delete_device(self, index):
+        del self.devices[index]
+
     def __init__(self, name, midi=True, group=False):
         self.name = name
         self.has_midi_input = midi
@@ -152,6 +155,9 @@ class FakeParameter(object):
 
 
 class FakeChain(object):
+    def delete_device(self, index):
+        del self.devices[index]
+
     def __init__(self, name, devices=None):
         self.fail_next_color_index_set_after_mutation = False
         self.name = name
@@ -531,8 +537,11 @@ class FakeSong(object):
         del self.tracks[index]
 
     def _device_parents(self):
-        parents = list(self.tracks)
-        for track in self.tracks:
+        tracks = self.tracks + list(getattr(self, "return_tracks", ()))
+        if hasattr(self, "master_track"):
+            tracks.append(self.master_track)
+        parents = list(tracks)
+        for track in tracks:
             for device in track.devices:
                 parents.extend(getattr(device, "chains", ()))
                 for pad in getattr(device, "drum_pads", ()):
@@ -1871,6 +1880,9 @@ class ExecutorTests(unittest.TestCase):
             expectedDeviceReference=device["reference"],
             expectedDeviceName=device["name"],
         )
+        context.song.tracks[0].devices[0].parameters[2].str_for_value = (
+            lambda value: ("Low", "Mid", "High")[int(value)]
+        )
         executor.submit(
             request(
                 "devices.inspect_parameters",
@@ -1884,6 +1896,8 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(len(parameter_page["parameters"]), 2)
         dry_wet = parameter_page["parameters"][0]
         mode = parameter_page["parameters"][1]
+        self.assertNotIn("displayValue", dry_wet)
+        self.assertEqual(mode["displayValue"], ("Low", "Mid", "High")[int(mode["value"])])
 
         executor.submit(
             request(
@@ -1900,6 +1914,7 @@ class ExecutorTests(unittest.TestCase):
         )
         scheduled.pop()()
         self.assertEqual(responses[-1]["result"]["after"]["value"], 1.0)
+        self.assertEqual(responses[-1]["result"]["after"]["displayValue"], "Mid")
         self.assertEqual(
             responses[-1]["result"]["after"]["normalizedValue"], 0.5
         )
@@ -4004,6 +4019,125 @@ class BrowserCommandTests(unittest.TestCase):
 
     def execute(self, command, params=None):
         return self.registry.get(command).execute(self.context, params or {})
+
+    def test_return_and_master_load_edit_move_delete_without_touching_selected_track(self):
+        song = self.context.song
+        selected = song.view.selected_track
+        original = list(selected.devices)
+        song.return_tracks = [FakeTrack("A Echo", midi=False)]
+        song.master_track = FakeTrack("Master", midi=False)
+        item = self.execute("browser.search", {"query": "echo", "roots": ["audio_effects"]})["items"][0]
+        for kind, track in (("return", song.return_tracks[0]), ("master", song.master_track)):
+            with self.subTest(kind=kind):
+                summary = self.execute("tracks.inspect", {"action": "list", "trackKind": kind})["tracks"][0]
+                target = {"kind": kind, "expectedReference": summary["reference"], "expectedName": summary["name"]}
+                if kind != "master":
+                    target["index"] = summary["index"]
+                load = {**target, **{"expectedItem" + key.title(): item[key] for key in ("reference", "root", "path", "name", "uri")}}
+                loaded = self.execute("browser.load_item", load)
+                self.assertEqual(loaded["track"]["trackKind"], kind)
+                self.assertIs(song.view.selected_track, selected)
+                chain = self.execute("devices.inspect", dict(target, offset=0, limit=8))["devices"]
+                added = chain[1]
+                self.assertEqual(added, loaded["addedDevices"][0])
+                self.assertEqual(added["trackReference"], summary["reference"])
+                self.assertEqual(added["trackIndex"], summary["index"])
+                self.assertEqual(added["trackKind"], kind)
+                self.execute("session.inspect")
+                device_target = dict(target, deviceIndex=1, expectedDeviceName=added["name"], expectedDeviceReference=added["reference"])
+                self.execute("devices.set_enabled", dict(device_target, enabled=False))
+                parameter = self.execute("devices.inspect_parameters", dict(device_target, offset=1, limit=1))["parameters"][0]
+                self.execute("devices.set_parameter", dict(device_target, parameterIndex=1,
+                             expectedParameterReference=parameter["reference"], expectedParameterName=parameter["name"], normalizedValue=0.75))
+                self.assertEqual(track.devices[1].parameters[0].value, 0)
+                self.assertEqual(track.devices[1].parameters[1].value, 0.75)
+                identity = {"index": 1, "expectedReference": added["reference"], "expectedName": added["name"]}
+                source = {"kind": "track-device", "track": target, "device": identity}
+                wrong = dict(source, track=dict(target, kind="regular", index=0))
+                with self.assertRaises(ProtocolFailure) as stale:
+                    self.execute("devices.delete", {"source": wrong})
+                self.assertEqual(stale.exception.code, "stale_reference")
+                moved = self.execute("devices.move", {"source": source, "destination": {"kind": "track", "track": target, "deviceIndex": 0}})
+                self.assertEqual(moved["after"]["track"]["kind"], kind)
+                with self.assertRaises(ProtocolFailure) as stale:
+                    self.execute("devices.delete", {"source": source})
+                self.assertEqual(stale.exception.code, "stale_reference")
+                source["device"] = dict(identity, index=0)
+                removed = self.execute("devices.delete", {"source": source})
+                self.assertEqual(removed["deleted"]["device"]["reference"], added["reference"])
+                self.assertEqual(removed["remainingDeviceReferences"], [chain[0]["reference"]])
+                self.assertFalse(removed["removedRackContents"])
+                self.assertEqual(selected.devices, original)
+
+    def test_deletion_rechecks_reordered_chain_and_preserves_same_named_neighbors(self):
+        song = self.context.song
+        track = song.tracks[0]
+        rack = track.devices[0]
+        chain = rack.chains[0]
+        chain.devices = [FakeDevice("Echo"), FakeDevice("Echo"), FakeDevice("Machine Listening"), FakeDevice("Instrument Rack")]
+        summary = self.execute("tracks.inspect", {"action": "list"})["tracks"][0]
+        target = {"index": 0, "expectedReference": summary["reference"], "expectedName": summary["name"]}
+        def identity(summary):
+            return {"index": summary["index"], "expectedReference": summary["reference"], "expectedName": summary["name"]}
+        rack_id = identity(self.execute("devices.inspect", dict(target, offset=0, limit=1))["devices"][0])
+        rack_target = dict(target, deviceIndex=0, expectedDeviceReference=rack_id["expectedReference"], expectedDeviceName=rack.name)
+        chain_id = identity(self.execute("devices.inspect_rack_chains", dict(rack_target, offset=0, limit=1))["chains"][0])
+        chain_target = dict(rack_target, chainIndex=0, expectedChainReference=chain_id["expectedReference"], expectedChainName=chain.name)
+        inventory = self.execute("devices.inspect_rack_chain_devices", dict(chain_target, offset=0, limit=4))["devices"]
+        source = {"kind": "rack-chain-device", "track": target, "rack": rack_id, "chain": chain_id, "device": identity(inventory[1])}
+        chain.devices[0], chain.devices[1] = chain.devices[1], chain.devices[0]
+        unchanged = list(chain.devices)
+        with self.assertRaises(ProtocolFailure) as stale:
+            self.execute("devices.delete", {"source": source})
+        self.assertEqual(stale.exception.code, "stale_reference")
+        self.assertEqual(chain.devices, unchanged)
+        source["device"]["index"] = 0
+        deleted = self.execute("devices.delete", {"source": source})
+        self.assertEqual(deleted["remainingDeviceReferences"], [inventory[i]["reference"] for i in (0, 2, 3)])
+        self.assertEqual(chain.devices, unchanged[1:])
+        source["device"] = dict(identity(inventory[2]), index=1)
+        listener = self.execute("devices.delete", {"source": source})
+        self.assertEqual(listener["remainingDeviceReferences"], [inventory[i]["reference"] for i in (0, 3)])
+        source["device"] = dict(identity(inventory[3]), index=1)
+        self.assertTrue(self.execute("devices.delete", {"source": source})["removedRackContents"])
+
+    def test_listener_requires_audio_output_and_preserves_selected_track(self):
+        track, selected = self.context.song.tracks[:2]
+        self.context.song.view.selected_track = selected
+        reference = str(uuid.uuid4())
+        self.context._track_references = [(track, reference)]
+        name = "Machine-Listening-Development"
+        preset = FakeBrowserItem(name + ".amxd", "file:///listener.amxd", loadable=True)
+        node = preset
+        for folder in (name, "Max Audio Effect", "Audio Effects", "Presets"):
+            node = FakeBrowserItem(folder, "query:" + folder, children=[node])
+        self.context.application.browser.user_library.children = [node]
+        item = self.execute("browser.search", {
+            "query": name + ".amxd", "roots": ["user_library"], "maxNodes": 16,
+            "maxResults": 1, "maxDepth": 6, "maxDurationMs": 100,
+        })["items"][0]
+        params = {
+            "index": 0, "expectedName": track.name, "expectedReference": reference,
+            "expectedItemReference": item["reference"], "expectedItemRoot": item["root"],
+            "expectedItemPath": item["path"], "expectedItemName": item["name"],
+            "expectedItemUri": item["uri"],
+        }
+        before = list(track.devices)
+        track.has_audio_output = False
+        with self.assertRaisesRegex(ProtocolFailure, "track with an instrument"):
+            self.execute("browser.load_item", params)
+        self.assertEqual(list(track.devices), before)
+        track.has_audio_output = True
+        nested_selection = FakeDevice("Selected rack child")
+        track.view = mock.Mock(selected_device=nested_selection)
+        self.context.song.view.select_device = mock.Mock()
+        result = self.execute("browser.load_item", params)
+        self.assertEqual(self.context.song.view.select_device.call_args_list, [
+            mock.call(before[-1]), mock.call(nested_selection),
+        ])
+        self.assertEqual(result["addedDevices"][0]["index"], len(before))
+        self.assertEqual(result["track"]["reference"], reference)
+        self.assertIs(self.context.song.view.selected_track, selected)
 
     def test_inspection_and_search_are_bounded_and_deterministic(self):
         roots = self.execute("browser.inspect_roots")

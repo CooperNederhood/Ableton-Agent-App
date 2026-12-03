@@ -12,14 +12,12 @@ try:
 except ImportError:  # pragma: no cover - Python 2 compatibility
     from urllib import unquote
 
-from .device_commands import _device_summary
+from .device_commands import _device_reference, _device_summary, _resolve_track, _validate_track_target
 from .errors import ProtocolFailure
 from .system_commands import (
-    _resolve_track,
     _same_lom_object,
     _track_kind,
     _track_reference,
-    _validate_track_target,
 )
 
 BROWSER_CHILD_LIMIT = 64
@@ -94,6 +92,8 @@ def _item_source(item):
 _EXTERNAL_PLUGIN_SOURCE_MARKERS = ("plugin", "vst", "audio_unit")
 _EXTERNAL_PLUGIN_URI_MARKERS = ("plugin", "vst", "audio_unit", "external")
 _DEVICE_PRESET_SUFFIXES = (".adv", ".adg", ".amxd")
+_LISTENER_PRESET = "Machine-Listening-Development"
+_LISTENER_FOLDER = ["Presets", "Audio Effects", "Max Audio Effect", _LISTENER_PRESET]
 
 
 def _item_is_trusted_internal_content(root, item):
@@ -639,24 +639,20 @@ def _load_item_params(params):
     return _validate_item_target(params, set(params.keys()))
 
 
-def _track_load_state(context, track, track_index):
+def _track_load_state(context, track, target):
     devices = list(getattr(track, "devices", ()))
     occupied = [
         index
-        for index, slot in enumerate(getattr(track, "clip_slots", ()))
+        for index, slot in enumerate(
+            getattr(track, "clip_slots", ()) if target.get("kind", "regular") == "regular" else ()
+        )
         if bool(getattr(slot, "has_clip", False))
     ]
     return {
         "deviceCount": len(devices),
         "deviceReferences": [
-            _device_summary(
-                context,
-                _track_reference(context, track),
-                track_index,
-                index,
-                device,
-            )["reference"]
-            for index, device in enumerate(devices[:BROWSER_STATE_ITEM_LIMIT])
+            _device_reference(context, device)
+            for device in devices[:BROWSER_STATE_ITEM_LIMIT]
         ],
         "deviceNames": [
             str(getattr(device, "name", "") or "")
@@ -675,7 +671,6 @@ def _state_details(before, after, outcome):
 
 def load_item(context, params):
     track = _resolve_track(context, params)
-    track_index = params["index"]
     browser, item, item_summary = _resolve_expected_item(context, params)
     root = params["expectedItemRoot"]
     if not item_summary["isLoadableDevice"]:
@@ -705,6 +700,17 @@ def load_item(context, params):
             "conflict",
             "Browser hotswap is active; refusing an ambiguous replacement",
         )
+    bundled_listener = (
+        root == "user_library"
+        and item_summary["name"] in (_LISTENER_PRESET, _LISTENER_PRESET + ".amxd")
+        and [part["name"] for part in item_summary["path"][:-1]] == _LISTENER_FOLDER
+    )
+    if bundled_listener and (
+        not getattr(track, "has_audio_output", False) or getattr(track, "is_foldable", False)
+    ):
+        raise ProtocolFailure(
+            "conflict", "Machine Listening needs a regular audio track or a MIDI track with an instrument"
+        )
     song_view = getattr(context.song, "view", None)
     if song_view is None or not hasattr(song_view, "selected_track"):
         raise ProtocolFailure(
@@ -712,8 +718,10 @@ def load_item(context, params):
             "Selected-track targeting is unavailable",
         )
     before_devices = list(getattr(track, "devices", ()))
-    before = _track_load_state(context, track, track_index)
+    before = _track_load_state(context, track, params)
     previous_selected_track = song_view.selected_track
+    track_view = getattr(track, "view", None)
+    previous_device = getattr(track_view, "selected_device", None) if bundled_listener else None
     load_error = None
     restore_error = None
     try:
@@ -722,18 +730,26 @@ def load_item(context, params):
             raise ProtocolFailure(
                 "conflict", "Ableton did not select the requested target track"
             )
+        if previous_device is not None and before_devices:
+            # A selected device inside a rack is not a top-level insertion point.
+            song_view.select_device(before_devices[-1])
         browser.load_item(item)
     except ProtocolFailure:
         raise
     except Exception as exc:
         load_error = exc
     finally:
+        if previous_device is not None:
+            try:
+                song_view.select_device(previous_device)
+            except Exception as exc:
+                restore_error = exc
         try:
             song_view.selected_track = previous_selected_track
         except Exception as exc:
             restore_error = exc
     after_devices = list(getattr(track, "devices", ()))
-    after = _track_load_state(context, track, track_index)
+    after = _track_load_state(context, track, params)
     added = [
         device
         for device in after_devices
@@ -743,7 +759,7 @@ def load_item(context, params):
     ]
     reconfigured_indices = [
         index
-        for index in range(min(len(before_devices), len(after_devices)))
+        for index in range(min(len(before["deviceNames"]), len(after["deviceNames"])))
         if _same_lom_object(before_devices[index], after_devices[index])
         and before["deviceNames"][index] != after["deviceNames"][index]
     ]
@@ -764,8 +780,7 @@ def load_item(context, params):
     reconfigured = [
         _device_summary(
             context,
-            track_reference,
-            track_index,
+            params,
             index,
             after_devices[index],
         )
@@ -773,7 +788,8 @@ def load_item(context, params):
     ]
     return {
         "track": {
-            "index": track_index,
+            "index": params.get("index"),
+            "trackKind": params.get("kind", "regular"),
             "reference": track_reference,
             "name": track.name,
             "kind": _track_kind(track),
@@ -784,8 +800,7 @@ def load_item(context, params):
         "addedDevices": [
             _device_summary(
                 context,
-                track_reference,
-                track_index,
+                params,
                 before_devices.index(device)
                 if device in before_devices
                 else after_devices.index(device),

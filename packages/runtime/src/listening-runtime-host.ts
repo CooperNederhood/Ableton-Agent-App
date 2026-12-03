@@ -19,7 +19,7 @@ import {
   type ListeningRequest,
 } from "@ableton-agent/application";
 import { withCorrelation } from "@ableton-agent/correlation";
-import { addListenerDevice } from "./listener-device.js";
+import { createListenerPlacement } from "./listener-device.js";
 import {
   sanitizePersistedText,
   sanitizeTelemetryAttributes,
@@ -2139,7 +2139,18 @@ export function createListeningRuntimeHost(
   const inspectListeners: InspectListeners = (context, tracks) =>
     listListeners(context, tracks, 8);
 
+  const placeListener = createListenerPlacement(dependencies.ableton);
+  const addListener = (
+    track: Parameters<typeof placeListener>[0],
+    context: ListeningExecutionContext,
+  ) =>
+    placeListener(
+      track,
+      (target) => inspectListeners(context, [target]),
+      context.signal,
+    );
   const host = createListeningHost({
+    addListener,
     services,
     monitoring,
     ...(dependencies.telemetry ? { telemetry: dependencies.telemetry } : {}),
@@ -2350,8 +2361,7 @@ export function createListeningRuntimeHost(
           })),
         };
       },
-      add: (trackReference) =>
-        addListenerDevice(dependencies.ableton, trackReference),
+      add: addListener,
     },
     resolveListeningOperation: (input, context) =>
       stage("source-resolution", context, async (progress) => {

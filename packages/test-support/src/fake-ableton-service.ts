@@ -389,6 +389,9 @@ export class FakeAbletonService implements AbletonService {
   public moveDevice(): Promise<Protocol.MoveDeviceResult> {
     return Promise.reject(new UnsupportedByFakeError("moveDevice"));
   }
+  public deleteDevice(): Promise<Protocol.DeleteDeviceResult> {
+    return Promise.reject(new UnsupportedByFakeError("deleteDevice"));
+  }
   public setChainProperties(): Promise<Protocol.SetChainPropertiesResult> {
     return Promise.reject(new UnsupportedByFakeError("setChainProperties"));
   }

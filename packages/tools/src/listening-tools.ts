@@ -341,6 +341,14 @@ export const listeningOperationParamsSchema = z.discriminatedUnion("action", [
     .describe(
       "Disarm the given monitors, or every monitor when listenerIds is omitted. Does not stop transport.",
     ),
+  z
+    .strictObject({
+      action: z.literal("add-listener"),
+      track: trackLocationSchema.options[0],
+    })
+    .describe(
+      "Add or reuse Machine Listening on this regular audio or instrument track. Does not arm, play or record. If placed but not ready, inspect listeners later; do not reload.",
+    ),
 ]);
 
 export const listeningJobSchema = z
@@ -394,6 +402,15 @@ export const listenerViewSchema = z
   .strict();
 
 export const listeningOperationResultSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("add-listener"),
+    track: trackLocationSchema.options[0],
+    deviceReference: id,
+    deviceIndex: z.number().int().nonnegative(),
+    placement: z.enum(["added", "reused"]),
+    ready: z.boolean(),
+    listenerId: id.nullable(),
+  }),
   z
     .object({
       action: z.literal("inspect-listeners"),

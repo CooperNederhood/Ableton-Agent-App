@@ -35,9 +35,18 @@ bundled FluCoMa externals (`fluid.pitch~`, `fluid.spectralshape~`) and a mel-ban
 analyzer (`listener.mel~`) under `max-patches/audio-listener/dependencies/`.
 Only processed measurements leave the device. Raw audio is never stored.
 
-The listener is placed on a track by the user, a template, or the Wiring
-tab's **Add listener**, which loads the installed device from Live's browser
-onto the chosen track.
+Wiring's **Add listener** and `ableton_listening` action `add-listener`
+share the same placement path. Pass `track: {kind: "regular", index,
+expectedReference, expectedName}` from track inspection. On an audio track
+or a MIDI track with an instrument, placement reuses a top-level listener in
+place or adds the bundled effect at the end. Multiple matching devices are
+ambiguous: no new device is added. Neither placement nor reuse starts a pass.
+
+The result reports `placement` (`added` or `reused`), `deviceReference`,
+`deviceIndex`, and `ready`. A placed device may not have registered yet:
+use `inspect-listeners` later and match both track and device references;
+do not reload it. Ready means the installed device is bound and available
+for an attempted measurement, not that a capture has already been validated.
 
 ## The pieces
 

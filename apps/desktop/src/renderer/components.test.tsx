@@ -1932,10 +1932,10 @@ describe("desktop components", () => {
     [undefined, "Search project files", undefined, "search", "Read"],
     ["ableton_midi_notes", "MIDI notes", "query", "clip", "Read"],
     [undefined, "Process request", undefined, "bolt", undefined],
-  ])(
+  ] as const)(
     "presents %s / %s as object and action",
     (tool, label, action, icon, tag) => {
-      expect(operationPresentation(tool, label!, action)).toEqual({
+      expect(operationPresentation(tool, label, action)).toEqual({
         icon,
         tag,
       });

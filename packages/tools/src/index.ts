@@ -1486,7 +1486,7 @@ const transportActionGuidance = {
     'Set record quantization with action: "set-record-quantization".',
   "set-link": 'Control Link when exposed with action: "set-link".',
   "create-cue-point":
-    'Create an Arrangement cue point with action: "create-cue-point".',
+    'Create an Arrangement cue point with action: "create-cue-point". Live 11 can keep its default name; report the returned cuePoint.name.',
   "delete-cue-point":
     'Delete an identity-bound Arrangement cue point with action: "delete-cue-point".',
   "rename-cue": 'Rename a cue point with action: "rename-cue".',

@@ -858,7 +858,10 @@ async function runCuePointRuntimeScenario(manifest, environment) {
       offset: 0,
       limit: 100,
     });
-    const created = await runtime.application.createCuePoint({ time: 32 });
+    const created = await runtime.application.createCuePoint({
+      time: 32,
+      name: `${manifest.artifactPrefix}Chorus`,
+    });
     const inspected = await runtime.application.inspectArrangementTransport({
       offset: 0,
       limit: 100,

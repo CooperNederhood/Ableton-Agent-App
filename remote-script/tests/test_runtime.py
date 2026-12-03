@@ -1303,7 +1303,7 @@ class ExecutorTests(unittest.TestCase):
             )
             self.assertEqual(context.song.current_song_time, 4.0)
 
-    def test_cue_point_naming_reports_unsupported_and_rolls_back(self):
+    def test_cue_point_creation_keeps_live_name_when_read_only(self):
         scheduled = []
         responses = []
         context = FakeContext()
@@ -1326,14 +1326,14 @@ class ExecutorTests(unittest.TestCase):
         )
         drain_scheduled(scheduled, context)
 
+        result = responses[0]["result"]
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["cuePoint"]["name"], "3")
+        self.assertEqual(result["cuePoint"]["time"], 32.0)
         self.assertEqual(
-            responses[0]["error"]["code"], "unsupported_capability"
+            [(cue.time, cue.name) for cue in context.song.cue_points],
+            [(0.0, "Intro"), (16.0, "Verse"), (32.0, "3")],
         )
-        self.assertEqual(responses[0]["error"]["details"]["stage"], "name")
-        self.assertEqual(
-            responses[0]["error"]["details"]["outcome"], "rolled_back"
-        )
-        self.assertEqual(len(context.song.cue_points), 2)
         self.assertEqual(context.song.current_song_time, 4.0)
 
     def test_cue_point_mutation_requires_stopped_transport(self):

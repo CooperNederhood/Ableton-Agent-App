@@ -2,6 +2,7 @@
 
 from __future__ import absolute_import, unicode_literals
 
+import logging
 import math
 import uuid
 
@@ -692,18 +693,6 @@ def create_cue_point(context, params):
 
         def rolled_back_failure(exc):
             operation_stage = state["stage"]
-            if (
-                operation_stage == "name"
-                and isinstance(exc, AttributeError)
-            ):
-                return ProtocolFailure(
-                    "unsupported_capability",
-                    "This Live version does not support cue-point naming",
-                    details={
-                        "stage": operation_stage,
-                        "outcome": "rolled_back",
-                    },
-                )
             if isinstance(exc, ProtocolFailure):
                 return ProtocolFailure(
                     exc.code,
@@ -810,10 +799,6 @@ def create_cue_point(context, params):
                     for previous in before
                 )
                 time_delta = abs(cue_point.time - params["time"])
-                name_matches = (
-                    "name" not in params
-                    or cue_point.name == params["name"].strip()
-                )
                 position_restored = (
                     abs(song.current_song_time - previous_time)
                     < LOM_TIME_TOLERANCE
@@ -823,7 +808,6 @@ def create_cue_point(context, params):
                     or not created_present
                     or not before_preserved
                     or time_delta >= LOM_TIME_TOLERANCE
-                    or not name_matches
                     or not position_restored
                 ):
                     raise ProtocolFailure(
@@ -838,7 +822,6 @@ def create_cue_point(context, params):
                             "actualTime": cue_point.time,
                             "requestedTime": params["time"],
                             "timeDelta": time_delta,
-                            "nameMatches": name_matches,
                             "positionRestored": position_restored,
                         },
                     )
@@ -883,13 +866,13 @@ def create_cue_point(context, params):
                 state["cue_point"] = cue_point
                 if "name" in params:
                     state["stage"] = "name"
-                    if not hasattr(cue_point, "name"):
-                        raise ProtocolFailure(
-                            "unsupported_capability",
-                            "This Live version does not support cue-point naming",
-                            details={"stage": state["stage"]},
+                    try:
+                        cue_point.name = params["name"].strip()
+                    except AttributeError:
+                        logging.getLogger(__name__).info(
+                            "Cue name is read-only at beat %s; requested %r, kept %r",
+                            cue_point.time, params["name"], cue_point.name,
                         )
-                    cue_point.name = params["name"].strip()
                 restore_position()
             except Exception as exc:
                 begin_recovery(exc)

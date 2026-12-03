@@ -155,6 +155,10 @@ Some families are only offered when Live reports the needed capability. Private
 or untested Live APIs (for example the Browser adapters) fail closed with
 `unsupported_capability`.
 
+When Live 11 won't let Signature name an Arrangement cue point, `create-cue-point`
+keeps the locator at the requested beat and returns Live's actual name in
+`cuePoint.name`. The locator can be renamed manually in Arrangement View.
+
 Besides Ableton tools, the agent also gets a few application tools (`skill`,
 `read_plan`, `write_plan`) and approved SDK built-ins such as `ask_user`; see
 [agent.md](agent.md).

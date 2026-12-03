@@ -3543,16 +3543,20 @@ progress {
 .composer-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-height: 28px;
+  gap: 5px;
+  padding: 2px 4px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-list);
+  white-space: nowrap;
 }
 .composer-action-button {
-  width: 30px;
-  height: 30px;
+  flex: 0 0 26px;
+  height: 24px;
+  margin-left: auto;
   display: grid;
   place-items: center;
-  border-radius: 999px;
-  padding: 6px;
+  border-radius: var(--radius);
+  padding: 2px;
 }
 .composer-action-button svg {
   width: 16px;
@@ -3964,21 +3968,14 @@ progress {
   background: transparent;
 }
 .context-chips {
-  max-width: 880px;
-  min-height: 30px;
-  margin: 0 auto 6px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
 }
-.context-chips > span {
-  color: var(--text-muted);
-  font-size: 0.9167rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
 .context-chips button {
+  min-height: 24px;
   padding: 1px 7px;
   font-size: 1rem;
   white-space: nowrap;
@@ -3987,10 +3984,6 @@ progress {
   border: 1px solid var(--border);
   color: var(--text);
   background: var(--track-color, var(--track-none));
-}
-.context-chips em {
-  color: var(--text-muted);
-  font-size: 1rem;
 }
 kbd {
   border: 1px solid var(--status-danger);
@@ -4285,10 +4278,6 @@ kbd {
     min-height: 42px;
     padding: 8px;
   }
-  .context-chips {
-    min-height: 0;
-    margin-bottom: 4px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -4340,20 +4329,18 @@ kbd {
 }
 
 /* Composer mode: Plan is blue, Interactive is orange. */
-.composer form {
+.composer.interaction-deck form {
   border: 2px solid var(--accent);
   background: var(--surface-list);
 }
-.composer[data-mode="plan"] form {
-  border-color: var(--mode-plan-edge);
-  background: var(--mode-plan-tint);
+.composer[data-mode] {
+  padding: 4px 8px;
 }
-.mode-switch {
-  display: inline-flex;
-  justify-self: start;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
+.composer[data-mode] form {
+  max-width: none;
+  padding: 0;
+  gap: 0;
+  background: var(--surface-raised);
 }
 .composer-mode-button {
   display: inline-flex;
@@ -4361,33 +4348,18 @@ kbd {
   gap: 5px;
   min-height: 24px;
   border: 0;
-  border-radius: 0;
-  padding: 0 10px;
-  color: var(--text-muted);
+  border-left: 3px solid var(--accent);
+  padding: 0 6px;
+  color: var(--text);
   background: var(--surface-raised);
   font-weight: 600;
 }
-.composer-mode-button + .composer-mode-button {
-  border-left: 1px solid var(--border);
+.composer[data-mode="plan"] .composer-mode-button {
+  border-left-color: var(--mode-plan-edge);
 }
 .composer-mode-button .icon {
   width: 14px;
   height: 14px;
-}
-.composer-mode-button.interactive.selected {
-  color: var(--on-accent);
-  background: var(--accent);
-}
-.composer-mode-button.plan.selected {
-  color: var(--text);
-  background: var(--mode-plan-fill);
-}
-.composer-mode-hint {
-  color: var(--text-muted);
-}
-.composer[data-mode="plan"] .composer-mode-hint {
-  color: var(--mode-plan-edge);
-  font-weight: 600;
 }
 .composer-action-button.primary {
   border-color: var(--border);
@@ -4400,25 +4372,6 @@ kbd {
 }
 .conversation[data-mode="plan"] {
   box-shadow: inset 3px 0 0 var(--mode-plan-edge);
-}
-.plan-mode-banner {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 22px;
-  padding: 0 10px;
-  color: var(--text);
-  background: var(--mode-plan-fill);
-  border-bottom: 1px solid var(--mode-plan-edge);
-}
-.plan-mode-banner strong {
-  font-size: 0.9167rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.plan-mode-banner .icon {
-  width: 14px;
-  height: 14px;
 }
 
 .track-card {

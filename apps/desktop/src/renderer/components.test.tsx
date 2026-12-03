@@ -568,9 +568,9 @@ describe("desktop components", () => {
       />,
     );
 
-    expect(idle).toContain('aria-label="Agent mode"');
-    expect(idle).toMatch(
-      /aria-checked="true" class="composer-mode-button interactive selected"/,
+    expect(idle).toContain('aria-label="Interactive mode. Switch to Plan"');
+    expect(idle.indexOf("composer-actions")).toBeGreaterThan(
+      idle.indexOf("</textarea>"),
     );
     expect(idle).toContain('aria-label="Send message"');
     expect(idle).not.toContain("Send <kbd>");

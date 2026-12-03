@@ -3540,7 +3540,9 @@ describe("CopilotAgentService managed sessions", () => {
       const session = createFakeSession("changed-set-session");
       const configs: SessionConfig[] = [];
       const approve = vi.fn(async () => true);
-      const resolve = vi.fn(async () => {
+      const resolve = vi.fn<
+        NonNullable<CopilotAgentServiceOptions["resolveListeningOperation"]>
+      >(async () => {
         throw new ListeningFailure(code, code);
       });
       const execute = vi.fn(async () => {
@@ -3634,6 +3636,46 @@ describe("CopilotAgentService managed sessions", () => {
         expect(resolve).toHaveBeenCalledOnce();
         expect(approve).not.toHaveBeenCalled();
         expect(execute).not.toHaveBeenCalled();
+        if (code === "listener_not_found") {
+          resolve.mockImplementationOnce(async (input) => ({
+            ...input,
+            listenerIds: ["new-listener"],
+            durationBeats: 4,
+          }));
+          const config = configs[1]!;
+          const invocation = { sessionId: session.sessionId };
+          expect(
+            await config.hooks!.onPreToolUse!(
+              {
+                ...invocation,
+                timestamp: new Date(),
+                workingDirectory: "/tmp",
+                toolName: "ableton_listening",
+                toolArgs: args,
+              },
+              invocation,
+            ),
+          ).toBeUndefined();
+          await expect(
+            config.onPermissionRequest!(
+              {
+                kind: "custom-tool",
+                toolName: "ableton_listening",
+                toolDescription: "Listen",
+                toolCallId: "capture-after-listener-added",
+                args,
+              },
+              invocation,
+            ),
+          ).resolves.toMatchObject({ kind: "approve-once" });
+          expect(approve).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              arguments: expect.objectContaining({
+                listenerIds: ["new-listener"],
+              }),
+            }),
+          );
+        }
       } finally {
         await service.stop();
       }

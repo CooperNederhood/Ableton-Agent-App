@@ -6145,7 +6145,7 @@ export function ProjectOutline({
                         })
                       }
                     >
-                      ▤ {clip.name}
+                      <ObjectMark kind="clip" /> {clip.name}
                     </button>
                   </li>
                 ))}
@@ -6163,7 +6163,7 @@ export function ProjectOutline({
                         })
                       }
                     >
-                      ◇ {device.name}
+                      <ObjectMark kind="device" /> {device.name}
                     </button>
                   </li>
                 ))}
@@ -6466,6 +6466,15 @@ function ApprovalSubagent({ label }: { label: string }): React.JSX.Element {
   );
 }
 
+function ObjectMark({ kind }: { kind: "clip" | "device" }) {
+  return (
+    <>
+      <span aria-hidden="true">{kind === "clip" ? "▤" : "◇"}</span>
+      <span className="sr-only">{kind}</span>
+    </>
+  );
+}
+
 export function OperationCard({
   operation,
   track,
@@ -6474,18 +6483,27 @@ export function OperationCard({
   track?: Pick<DesktopTrack, "name" | "color"> | undefined;
 }): React.JSX.Element {
   const agentStyle = useAgentColorStyle(operation.subagentLabel);
-  const presentation = operationPresentation(
-    operation.toolName,
-    operation.label,
-  );
   const subagentPrefix =
     operation.subagentLabel === undefined
       ? undefined
       : `${operation.subagentLabel}: `;
-  const label =
+  const operationText =
     subagentPrefix !== undefined && operation.label.startsWith(subagentPrefix)
       ? operation.label.slice(subagentPrefix.length)
       : operation.label;
+  const presentation = operationPresentation(
+    operation.toolName,
+    operationText,
+    operation.action,
+  );
+  const target = operation.objectTarget;
+  const caption = target?.caption ?? operationText;
+  const label =
+    presentation.tag === "Read" && operation.toolName?.startsWith("ableton_")
+      ? caption.replace(/^Inspect (?:Ableton )?(\S)/u, (_, initial: string) =>
+          initial.toUpperCase(),
+        )
+      : caption;
   const subagentClass =
     operation.subagentLabel !== undefined
       ? " operation-subagent"
@@ -6498,7 +6516,15 @@ export function OperationCard({
       style={agentStyle}
     >
       <summary>
-        <ActivityIcon type={presentation.type} />
+        {!target && (
+          <Icon
+            name={presentation.icon}
+            className={`operation-icon operation-icon-${presentation.icon}`}
+          />
+        )}
+        {presentation.tag && (
+          <span className="operation-action">{presentation.tag}</span>
+        )}
         {operation.subagentLabel !== undefined && (
           <span
             className="operation-subagent-label"
@@ -6507,7 +6533,21 @@ export function OperationCard({
             {operation.subagentLabel}
           </span>
         )}
-        <span className="operation-label">{label}</span>
+        <span
+          className="operation-label"
+          title={target ? `${label} ${target.kind} ${target.name}` : label}
+        >
+          {label}
+          {target && (
+            <>
+              {" "}
+              <strong>
+                <ObjectMark kind={target.kind} /> {target.name}
+              </strong>
+            </>
+          )}
+        </span>
+        {target && track && <span>on</span>}
         {track !== undefined && (
           <span
             className="track-chip operation-track"
@@ -6517,12 +6557,6 @@ export function OperationCard({
             {track.name}
           </span>
         )}
-        {operation.toolName !== undefined && (
-          <code className="operation-tool-name">
-            {operation.toolName}
-            {operation.action === undefined ? "" : ` · ${operation.action}`}
-          </code>
-        )}
         <small>
           <span className="operation-status">{operation.status}</span>
           {operation.durationMs === undefined
@@ -6531,6 +6565,15 @@ export function OperationCard({
         </small>
       </summary>
       <div className="operation-details">
+        {operation.toolName !== undefined && (
+          <p>
+            Tool:{" "}
+            <code className="operation-tool-name">
+              {operation.toolName}
+              {operation.action === undefined ? "" : ` · ${operation.action}`}
+            </code>
+          </p>
+        )}
         {operation.detail && <p>{operation.detail}</p>}
         {operation.request && (
           <OperationDisclosureSection
@@ -6664,78 +6707,108 @@ function OperationDisclosureSection({
   );
 }
 
-export type OperationPresentationType =
-  "search" | "terminal" | "edit" | "agent" | "ableton" | "activity";
+const liveObjectIcons: ReadonlyMap<string, IconName> = new Map([
+  ["ableton_tracks", "track"],
+  ["ableton_mixer_routing", "track"],
+  ["ableton_devices", "knob"],
+  ["ableton_special_devices", "knob"],
+  ["ableton_session_clips", "clip"],
+  ["ableton_audio_clips", "clip"],
+  ["ableton_clip_automation", "clip"],
+  ["ableton_midi_notes", "clip"],
+  ["ableton_warp_markers", "wave"],
+  ["ableton_listening", "wave"],
+  ["ableton_recording", "wave"],
+  ["ableton_grooves", "wave"],
+  ["ableton_transport", "transport"],
+  ["ableton_browser", "search"],
+  ["ableton_browser_adapters", "search"],
+  ["ableton_live_history", "sessions"],
+  ["ableton_workflow_jobs", "plan"],
+]);
+
+function actionTag(value: string): string | undefined {
+  const [verb] = value
+    .toLowerCase()
+    .trim()
+    .split(/[\s._-]+/u);
+  switch (verb) {
+    case "list":
+    case "get":
+    case "inspect":
+    case "query":
+    case "read":
+    case "view":
+    case "search":
+    case "find":
+    case "grep":
+    case "glob":
+    case "rg":
+    case "roots":
+    case "children":
+    case "connection":
+    case "meters":
+    case "report":
+    case "summary":
+    case "routing":
+    case "status":
+      return "Read";
+    case "set":
+    case "edit":
+    case "update":
+    case "quantize":
+    case "write":
+    case "create":
+    case "rename":
+    case "replace":
+    case "duplicate":
+    case "delete":
+    case "remove":
+    case "move":
+    case "fill":
+    case "add":
+    case "connect":
+    case "load":
+    case "apply":
+      return "Edit";
+    case "launch":
+    case "fire":
+    case "play":
+      return "Play";
+    case "stop":
+      return "Stop";
+    case "record":
+      return "Record";
+    default:
+      return undefined;
+  }
+}
 
 export function operationPresentation(
   toolName: string | undefined,
   label: string,
-): { type: OperationPresentationType } {
-  const value = `${toolName ?? ""} ${label}`
-    .toLowerCase()
-    .replace(/[._-]+/gu, " ");
-  if (/\b(ableton|live|max4live|max[_-])/u.test(value))
-    return { type: "ableton" };
-  if (/\b(agent|delegate|review)/u.test(value)) return { type: "agent" };
+  action?: string,
+): { icon: IconName; tag: string | undefined } {
+  const tool = toolName?.toLowerCase();
+  if (tool?.startsWith("ableton_")) {
+    return {
+      icon: liveObjectIcons.get(tool) ?? "context",
+      tag: actionTag(action ?? label),
+    };
+  }
+  const value = (tool ?? label).toLowerCase().replace(/[._-]+/gu, " ");
+  if (/\b(task|agent|delegate|review)\b/u.test(value))
+    return { icon: "agent", tag: "Delegate" };
   if (
     /\b(shell|terminal|bash|command|exec|test|build|typecheck|lint)\b/u.test(
       value,
     )
   )
-    return { type: "terminal" };
-  if (/\b(search|find|grep|inspect|read|view|list)\b/u.test(value))
-    return { type: "search" };
-  if (/\b(edit|write|create|delete|remove|set|add|connect|fire)\b/u.test(value))
-    return { type: "edit" };
-  return { type: "activity" };
-}
-
-function ActivityIcon({
-  type,
-}: {
-  type: OperationPresentationType;
-}): React.JSX.Element {
-  const paths: Record<OperationPresentationType, React.ReactNode> = {
-    search: (
-      <>
-        <circle cx="7.5" cy="7.5" r="4.5" />
-        <path d="m11 11 4 4" />
-      </>
-    ),
-    terminal: (
-      <>
-        <rect x="2.5" y="3.5" width="13" height="11" rx="2" />
-        <path d="m5 7 2 2-2 2M9 11h3" />
-      </>
-    ),
-    edit: (
-      <>
-        <path d="m3 15 1-4L12 3l3 3-8 8-4 1Z" />
-        <path d="m10.5 4.5 3 3" />
-      </>
-    ),
-    agent: (
-      <>
-        <circle cx="9" cy="9" r="2.5" />
-        <path d="M9 2.5v2M9 13.5v2M2.5 9h2M13.5 9h2M4.4 4.4l1.4 1.4M12.2 12.2l1.4 1.4" />
-      </>
-    ),
-    ableton: (
-      <>
-        <path d="M3 4v10M6 6v8M9 3v11M12 7v7M15 5v9" />
-      </>
-    ),
-    activity: <path d="M2.5 9h3l2-4 3 8 2-4h3" />,
-  };
-  return (
-    <svg
-      className={`activity-icon activity-icon-${type}`}
-      viewBox="0 0 18 18"
-      aria-hidden="true"
-    >
-      {paths[type]}
-    </svg>
-  );
+    return { icon: "terminal", tag: "Run" };
+  const tag = actionTag(action ?? value);
+  if (tag === "Read") return { icon: "search", tag };
+  if (tag === "Edit") return { icon: "file", tag };
+  return { icon: "bolt", tag };
 }
 
 export function Inspector({

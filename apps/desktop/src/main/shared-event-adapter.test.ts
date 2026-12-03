@@ -120,6 +120,46 @@ describe("shared application event adapter", () => {
     });
   });
 
+  it.each([
+    ["2 and 4", "MIDI notes in “2 and 4”"],
+    ["", "MIDI notes"],
+  ])(
+    "labels MIDI queries from their clip target: %s",
+    (expectedClipName, label) => {
+      expect(
+        normalizeSharedEvent(
+          {
+            type: "operation.completed",
+            operationId: "note-query",
+            summary: "MIDI note operation: query completed",
+            toolName: "ableton_midi_notes",
+            arguments: {
+              action: "query",
+              target: {
+                expectedClipName,
+                track: {
+                  kind: "regular",
+                  index: 0,
+                  expectedName: "kick",
+                  expectedReference: "track-kick",
+                },
+              },
+            },
+            result: { notes: [] },
+          },
+          () => "note-query",
+        ),
+      ).toMatchObject({
+        operation: {
+          label,
+          action: "query",
+          trackReference: "track-kick",
+          outcome: { kind: "observed" },
+        },
+      });
+    },
+  );
+
   it("summarizes successful inspection inputs and structured results", () => {
     const event = normalizeSharedEvent(
       {

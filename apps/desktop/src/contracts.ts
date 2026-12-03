@@ -848,6 +848,13 @@ export type OperationFailure = z.infer<typeof operationFailureSchema>;
 export const operationSchema = z.object({
   id: z.string(),
   label: z.string(),
+  objectTarget: z
+    .object({
+      kind: z.enum(["clip", "device"]),
+      name: z.string(),
+      caption: z.string(),
+    })
+    .optional(),
   toolName: z.string().min(1).max(128).optional(),
   operationDescriptorId: z.string().min(1).max(128).optional(),
   action: z.string().min(1).max(128).optional(),

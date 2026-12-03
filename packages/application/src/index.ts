@@ -4937,7 +4937,11 @@ export class CopilotAgentService implements AgentService {
             };
           }
         }
-        if (result.kind === "reject" && request.kind === "custom-tool") {
+        if (
+          result.kind === "reject" &&
+          request.kind === "custom-tool" &&
+          listeningPreflightRejection === undefined
+        ) {
           agentPolicy.blockAttempt(
             request.toolName,
             request.args ?? {},

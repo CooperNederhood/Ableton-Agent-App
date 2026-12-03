@@ -133,7 +133,7 @@ limited by edit scope. Everything else is a write.
 | ------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------ |
 | Connection and inspection | `ableton_session`                                    | connection status, inspect the whole Set                                 |
 | Tracks                    | `ableton_tracks`                                     | list, create, rename, duplicate, stop clips, delete                     |
-| Mixer and routing         | `ableton_mixer_routing`                              | volume, pan, sends, meters, routing options and assignment               |
+| Mixer and routing         | `ableton_mixer_routing`                              | volume, pan, sends, meters, track routing and native Compressor sidechain |
 | Transport and cue points  | `ableton_transport`                                  | play/stop, tempo, loop, seek, metronome, cue points                      |
 | Scenes                    | `ableton_scenes`                                     | create, rename, fire, delete                                             |
 | Session clips             | `ableton_session_clips`                              | create MIDI clip, replace notes, launch, duplicate, delete               |
@@ -141,7 +141,7 @@ limited by edit scope. Everything else is a write.
 | Arrangement               | `ableton_arrangement`                                | inspect, create MIDI clip, copy a clip to the timeline, fill a region   |
 | Audio clips               | `ableton_audio_clips`, `ableton_warp_markers`        | gain, pitch, warp mode, warp markers                                     |
 | Clip automation           | `ableton_clip_automation`                            | list and sample envelopes, insert a step, clear (Session clips only)     |
-| Devices                   | `ableton_devices`                                    | inspect devices, parameters, racks and Drum Rack pads; set, move, enable |
+| Devices                   | `ableton_devices`                                    | inspect devices, parameters, racks and Drum Rack pads; set, move, enable, delete |
 | Special devices           | `ableton_special_devices`                            | Simpler markers/slices, Looper, Wavetable modulation                    |
 | Browser                   | `ableton_browser`, `ableton_browser_adapters`        | search, load an item, preview, Hot-Swap                                  |
 | Recording and grooves     | `ableton_recording`, `ableton_grooves`               | record modes, Capture MIDI, record a slot, Groove Pool                   |
@@ -154,6 +154,31 @@ limited by edit scope. Everything else is a write.
 Some families are only offered when Live reports the needed capability. Private
 or untested Live APIs (for example the Browser adapters) fail closed with
 `unsupported_capability`.
+
+Device parameter reads and writes include `displayValue` when Live formats the
+value (for example a frequency, gain, or named mode). Use that string for the
+musician; `value` and `normalizedValue` are numeric control values, not units.
+
+Device and Browser `load-item` actions use the track identity from
+`ableton_tracks list`. Use `kind: "return"` with the index within return tracks;
+use `kind: "master"` without an index. Neither uses the selected track. After
+loading an effect, use the returned track name for the next operation: Live can
+rename a return automatically when its device chain changes. For
+`ableton_devices delete`, copy the exact `source` location used for a move.
+Deletion requires destructive approval. Deleting a rack includes its contents;
+Live's remaining device order is checked before reporting success.
+
+For native Compressor **Audio From**, `inspect-compressor-sidechain` takes the
+exact device location, not the host track's mixer target. Set `chooser: "source"`
+with the inspected option token, snapshot, and display name. The result reads
+back both choosers and provides a fresh set of channel tokens. Use one of those
+with `chooser: "channel"` only when a tap is requested. A failed tap assignment
+reports the actual source and channel; it does not undo the source change.
+Glue Compressor and third-party plug-ins are not supported.
+
+When Live 11 won't let Signature name an Arrangement cue point, `create-cue-point`
+keeps the locator at the requested beat and returns Live's actual name in
+`cuePoint.name`. The locator can be renamed manually in Arrangement View.
 
 Besides Ableton tools, the agent also gets a few application tools (`skill`,
 `read_plan`, `write_plan`) and approved SDK built-ins such as `ask_user`; see

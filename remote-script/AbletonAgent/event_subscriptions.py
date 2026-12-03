@@ -420,7 +420,8 @@ class LomSubscriptionManager(object):
         parameter = None
         device = None
         if kind == PARAMETER_VALUE_CHANGED:
-            _track, device, _devices = _resolve_device(self._context, params)
+            # Here kind names the event, not the device's track collection.
+            _track, device, _devices = _resolve_device(self._context, dict(params, kind="regular"))
             parameter, _parameters = _resolve_parameter(
                 self._context, device, params
             )

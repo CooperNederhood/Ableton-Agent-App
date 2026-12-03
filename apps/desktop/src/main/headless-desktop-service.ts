@@ -5667,7 +5667,9 @@ export class HeadlessDesktopService implements DesktopService {
     return this.#eventsState();
   }
 
-  public async refreshMonitors(): Promise<DesktopMonitorsState> {
+  public async refreshMonitors(
+    restoreArmed = true,
+  ): Promise<DesktopMonitorsState> {
     this.#assertAccepting();
     const monitors = this.#requireMonitors();
     try {
@@ -5676,7 +5678,7 @@ export class HeadlessDesktopService implements DesktopService {
       this.#rememberLostMonitors(context.sessionId, found.listeners);
       this.#monitorListeners = found.listeners;
       this.#monitorError = undefined;
-      await this.#restoreArmedMonitors(monitors);
+      if (restoreArmed) await this.#restoreArmedMonitors(monitors);
     } catch (error) {
       this.#monitorError =
         error instanceof Error ? error.message : String(error);
@@ -5771,14 +5773,22 @@ export class HeadlessDesktopService implements DesktopService {
     };
     record("monitor.add_started", {});
     try {
-      await monitors.add(trackReference);
+      const placed = await monitors.add(trackReference, this.#monitorContext());
+      record(
+        "monitor.add_completed",
+        {
+          deviceReference: placed.deviceReference,
+          placement: placed.placement,
+          ready: String(placed.ready),
+        },
+        "success",
+      );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       record("monitor.add_failed", { detail }, "failure");
       throw error;
     }
-    record("monitor.add_completed", {}, "success");
-    return this.refreshMonitors();
+    return this.refreshMonitors(false);
   }
 
   // Listener devices connect after Live loads them, often after the add

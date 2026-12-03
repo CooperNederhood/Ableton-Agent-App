@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover - available only inside Live
 from .errors import ProtocolFailure
 from .executor import DeferredResult
 from .identity import all_reachable_parameters
-from .system_commands import _safe_lom_getattr, _same_lom_object
+from .system_commands import _formatted_parameter_value, _safe_lom_getattr, _same_lom_object
 
 MAX_BEATS = 1576800
 MAX_COLOR_INDEX = 69
@@ -397,6 +397,22 @@ def validate_mixer(params):
             and _track_target(params.get("target"))
             and params.get("direction") in _ROUTING_PROPERTIES
         )
+    elif action in ("inspect-compressor-sidechain", "set-compressor-sidechain"):
+        from .device_commands import _validate_device_location
+
+        valid = _validate_device_location(params.get("target"))
+        if action == "inspect-compressor-sidechain":
+            valid = valid and _strict(params, ("action", "target"))
+        else:
+            valid = (
+                valid
+                and _strict(params, ("action", "target", "chooser", "snapshotId",
+                                     "optionToken", "expectedDisplayName"))
+                and params.get("chooser") in _SIDECHAIN_DIRECTIONS
+                and _uuid(params.get("snapshotId"))
+                and _uuid(params.get("optionToken"))
+                and _name(params.get("expectedDisplayName"), maximum=256)
+            )
     elif action == "set-routing":
         valid = (
             _strict(
@@ -718,7 +734,7 @@ def validate_mixer_inspect(params):
     return _validate_action_group(
         params,
         validate_mixer,
-        ("inspect", "meters", "routing-options"),
+        ("inspect", "meters", "routing-options", "inspect-compressor-sidechain"),
         "mixer_routing.inspect",
     )
 
@@ -736,6 +752,7 @@ def validate_mixer_mutate(params):
             "set-master-crossfader",
             "set-cue-volume",
             "set-routing",
+            "set-compressor-sidechain",
         ),
         "mixer_routing.mutate",
     )
@@ -927,12 +944,14 @@ def _resolve_track(context, target, bounded=False):
                 "not_found", "Return track index is out of range"
             )
         track = tracks[index]
-    else:
+    elif kind == "master":
         track = _safe_lom_getattr(song, "master_track")
         if track is None:
             raise ProtocolFailure(
                 "unsupported_capability", "Master track is unavailable"
             )
+    else:
+        raise ProtocolFailure("invalid_params", "Unknown track collection")
     if (
         _track_reference(context, track, bounded=bounded) != target["expectedReference"]
         or (_safe_lom_getattr(track, "name", "") or "")
@@ -1586,13 +1605,8 @@ def execute_tracks(context, params):
 
 
 def _display_value(parameter):
-    formatter = _safe_lom_getattr(parameter, "str_for_value")
-    if callable(formatter):
-        try:
-            return formatter(parameter.value)
-        except (RuntimeError, TypeError):
-            pass
-    return str(_safe_lom_getattr(parameter, "value", 0.0))
+    value = _safe_lom_getattr(parameter, "value", 0.0)
+    return _formatted_parameter_value(parameter, value) or str(value)
 
 
 def _parameter_summary(context, parameter):
@@ -1702,11 +1716,11 @@ _ROUTING_PROPERTIES = {
 
 
 def _routing_display(option):
-    return (
-        _safe_lom_getattr(option, "display_name")
-        or _safe_lom_getattr(option, "name")
-        or str(option)
-    )[:256]
+    for attribute in ("display_name", "name"):
+        label = _safe_lom_getattr(option, attribute)
+        if isinstance(label, str):
+            return label[:256]
+    return option[:256] if isinstance(option, str) else ""
 
 
 def _routing_identifier(option):
@@ -1826,8 +1840,95 @@ def _store_routing_snapshot(context, snapshot_id, snapshot, now):
     context._routing_snapshots = snapshots
 
 
+_SIDECHAIN_DIRECTIONS = {"source": "input-type", "channel": "input-channel"}
+
+
+def _sidechain_state(context, target, device):
+    snapshot_id = str(uuid.uuid4())
+    now = time.time()
+    snapshot = {"created": now, "target": target}
+    state = {"snapshotId": snapshot_id, "target": target}
+    for chooser, direction in _SIDECHAIN_DIRECTIONS.items():
+        available_attr, current_attr = _ROUTING_PROPERTIES[direction]
+        current = getattr(device, current_attr)
+        if chooser == "source":
+            snapshot["sourceIdentity"] = current
+        current_token = None
+        entries = []
+        token_map = {}
+        for option in islice(getattr(device, available_attr), 256):
+            token = str(uuid.uuid4())
+            entries.append({"token": token, "displayName": _routing_display(option)})
+            token_map[token] = option
+        matches = [token for token, option in token_map.items()
+                   if _same_routing_option(current, option)]
+        if len(matches) == 1:
+            current_token = matches[0]
+        state[chooser] = {
+            "current": _routing_display(current) if current is not None else None,
+            "currentOptionToken": current_token,
+            "options": entries,
+        }
+        snapshot[chooser] = token_map
+    _store_routing_snapshot(context, snapshot_id, snapshot, now)
+    return state
+
+
+def _operate_sidechain(context, params, device):
+    target = params["target"]
+    action = params["action"]
+    if action == "inspect-compressor-sidechain":
+        return dict(_sidechain_state(context, target, device), action=action)
+
+    chooser = params["chooser"]
+    snapshots = _active_routing_snapshots(getattr(context, "_routing_snapshots", {}), time.time())
+    context._routing_snapshots = snapshots
+    snapshot = snapshots.get(params["snapshotId"])
+    available_attr, current_attr = _ROUTING_PROPERTIES[_SIDECHAIN_DIRECTIONS[chooser]]
+    try:
+        if not snapshot or snapshot.get("target") != target:
+            raise ProtocolFailure("stale_reference", "Compressor routing snapshot expired or mismatched")
+        selected = snapshot[chooser].get(params["optionToken"])
+        if chooser == "channel" and not _same_routing_option(
+            snapshot["sourceIdentity"], device.input_routing_type
+        ):
+            raise ProtocolFailure("stale_reference", "Compressor source changed; inspect channels again")
+        matches = [option for option in getattr(device, available_attr)
+                   if selected is not None and _same_routing_option(option, selected)]
+        if len(matches) != 1 or _routing_display(matches[0]) != params["expectedDisplayName"]:
+            raise ProtocolFailure("stale_reference", "Compressor routing option is no longer available")
+        snapshots.pop(params["snapshotId"])
+        setattr(device, current_attr, matches[0])
+        if not _same_routing_option(getattr(device, current_attr), matches[0]):
+            raise ProtocolFailure("conflict", "Compressor assignment did not match readback")
+        if chooser == "channel" and not _same_routing_option(
+            snapshot["sourceIdentity"], device.input_routing_type
+        ):
+            raise ProtocolFailure("conflict", "Compressor source changed during channel assignment")
+    except Exception as exc:
+        current = {}
+        for name, direction in _SIDECHAIN_DIRECTIONS.items():
+            option = _safe_lom_getattr(device, _ROUTING_PROPERTIES[direction][1])
+            current[name] = _routing_display(option) if option is not None else None
+        raise ProtocolFailure(
+            exc.code if isinstance(exc, ProtocolFailure) else "lom_error",
+            "{}; current source: {}, channel: {}".format(exc, current["source"], current["channel"]),
+            details=current,
+        )
+    return dict(_sidechain_state(context, target, device), action=action, verified=True)
+
+
 def execute_mixer(context, params):
     action = params["action"]
+    if action in ("inspect-compressor-sidechain", "set-compressor-sidechain"):
+        from .device_commands import _resolve_device_location
+
+        device = _resolve_device_location(context, params["target"])[-1]
+        if _safe_lom_getattr(device, "class_name") != "Compressor2":
+            raise ProtocolFailure("unsupported_capability", "Target is not the native Compressor")
+        for direction in _SIDECHAIN_DIRECTIONS.values():
+            _require_attrs(device, _ROUTING_PROPERTIES[direction], "Compressor Audio From is unavailable")
+        return _operate_sidechain(context, params, device)
     target = params.get("target") or params.get("value", {}).get("target")
     track = _resolve_track(context, target)
     mixer = _safe_lom_getattr(track, "mixer_device")
@@ -2059,7 +2160,7 @@ def execute_mixer(context, params):
     snapshot = snapshots.get(params["snapshotId"])
     if (
         snapshot is None
-        or snapshot["trackReference"] != target["expectedReference"]
+        or snapshot.get("trackReference") != target["expectedReference"]
         or snapshot["trackName"] != target["expectedName"]
         or snapshot["trackKind"] != target["kind"]
         or snapshot["trackIndex"] != target.get("index")

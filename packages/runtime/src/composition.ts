@@ -30,10 +30,7 @@ import {
   type NonBlockingObservabilityRecorder,
   type SanitizedAttributes,
 } from "@ableton-agent/observability";
-import type {
-  LiveIdentity,
-  LoadBrowserItemResult,
-} from "@ableton-agent/protocol";
+import type { LiveIdentity } from "@ableton-agent/protocol";
 import {
   recordSignalTelemetry,
   stableTelemetryId,
@@ -732,8 +729,10 @@ export interface ListeningMonitors {
   discover(
     context: ListeningExecutionContext,
   ): ReturnType<ListeningHostOptions["inspectListeners"]>;
-  /** Loads a Machine Listening device onto a track so it can be armed. */
-  add(trackReference: string): Promise<LoadBrowserItemResult>;
+  add(
+    trackReference: string,
+    context: ListeningExecutionContext,
+  ): ReturnType<NonNullable<ListeningHostOptions["addListener"]>>;
 }
 
 export interface ListeningRuntimeHost {
@@ -1352,6 +1351,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     inspectChainMixer: (params) => ableton.inspectChainMixer(params),
     findDevicePosition: (params) => ableton.findDevicePosition(params),
     moveDevice: (params) => ableton.moveDevice(params),
+    deleteDevice: (params) => ableton.deleteDevice(params),
     setChainProperties: (params) => ableton.setChainProperties(params),
     setChainMixer: (params) => ableton.setChainMixer(params),
     setDeviceEnabled: (params) => ableton.setDeviceEnabled(params),

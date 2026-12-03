@@ -11,6 +11,44 @@ const trackReference = "00000000-0000-4000-8000-000000000001";
 const clipReference = "00000000-0000-4000-8000-000000000002";
 
 describe("core domain operation descriptors", () => {
+  it("scopes Compressor writes to the host track, not the device reference", () => {
+    const target = {
+      kind: "track-device",
+      track: {
+        index: 0,
+        expectedReference: trackReference,
+        expectedName: "Bass",
+      },
+      device: {
+        index: 1,
+        expectedReference: clipReference,
+        expectedName: "Comp",
+      },
+    };
+    expect(
+      resolveAbletonOperation("ableton_mixer_routing", {
+        action: "inspect-compressor-sidechain",
+        target,
+      })?.descriptor.protocolCommand,
+    ).toBe("mixer_routing.inspect");
+    expect(
+      resolveAbletonOperation("ableton_mixer_routing", {
+        action: "set-compressor-sidechain",
+        target,
+        chooser: "source",
+        snapshotId: trackReference,
+        optionToken: clipReference,
+        expectedDisplayName: "Kick",
+      }),
+    ).toMatchObject({
+      descriptor: {
+        protocolCommand: "mixer_routing.mutate",
+        mutationTarget: "tracks",
+      },
+      affectedTrackReferences: [trackReference],
+    });
+  });
+
   it("describes every consolidated action with canonical routing metadata", () => {
     const consolidatedActions = {
       ableton_session: ["connection-status", "inspect"],

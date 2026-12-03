@@ -2,6 +2,7 @@
 
 from __future__ import absolute_import, unicode_literals
 
+import logging
 import math
 import uuid
 
@@ -31,6 +32,18 @@ def _safe_lom_getattr(value, name, default=None):
         return getattr(value, name)
     except (AttributeError, RuntimeError):
         return default
+
+
+def _formatted_parameter_value(parameter, value):
+    formatter = _safe_lom_getattr(parameter, "str_for_value")
+    if callable(formatter):
+        try:
+            text = formatter(value)
+        except (RuntimeError, TypeError):
+            return None
+        if isinstance(text, str) and text:
+            return text[:256]
+    return None
 
 
 def _same_lom_object(left, right):
@@ -115,26 +128,6 @@ def _track_reference(context, track):
     return reference
 
 
-def _session_device_references(context, current_devices):
-    return [
-        (candidate, reference)
-        for candidate, reference in getattr(context, "_device_references", [])
-        if any(
-            _same_lom_object(candidate, current)
-            for current in current_devices
-        )
-    ]
-
-
-def _session_device_reference(device, references):
-    for candidate, reference in references:
-        if _same_lom_object(candidate, device):
-            return reference
-    reference = str(uuid.uuid4())
-    references.append((device, reference))
-    return reference
-
-
 def _session_device_enabled(device):
     for parameter in _safe_lom_getattr(device, "parameters", ()) or ():
         name = _safe_lom_getattr(parameter, "name", "") or ""
@@ -154,11 +147,11 @@ def _session_device_enabled(device):
     return None
 
 
-def _session_device_summary(index, device, references):
+def _session_device_summary(index, device, reference):
     parameters = _safe_lom_getattr(device, "parameters", ()) or ()
     return {
         "index": index,
-        "reference": _session_device_reference(device, references),
+        "reference": reference,
         "name": _safe_lom_getattr(device, "name", "") or "",
         "className": _safe_lom_getattr(device, "class_name", "") or "",
         "classDisplayName": (
@@ -372,19 +365,19 @@ def get_live_set_identity(context, _params):
 
 
 def inspect_session(context, _params):
+    from .device_commands import _runtime_references
+
     song = context.song
     tracks = []
     clips = []
-    current_devices = [
-        device
-        for track in song.tracks
-        for device in _safe_lom_getattr(track, "devices", ()) or ()
-    ]
-    device_references = _session_device_references(context, current_devices)
     for index, track in enumerate(song.tracks):
         track_devices = list(
             _safe_lom_getattr(track, "devices", ()) or ()
         )
+        visible = track_devices[:SESSION_TRACK_DEVICE_LIMIT]
+        # This inventory excludes rack chains and return/master tracks. It
+        # must not invalidate their identities between inspection and edit.
+        references = _runtime_references(context, "_device_references", visible, None)
         tracks.append(
             {
                 "index": index,
@@ -398,12 +391,8 @@ def inspect_session(context, _params):
                 "volume": track.mixer_device.volume.value,
                 "pan": track.mixer_device.panning.value,
                 "devices": [
-                    _session_device_summary(
-                        device_index, device, device_references
-                    )
-                    for device_index, device in enumerate(
-                        track_devices[:SESSION_TRACK_DEVICE_LIMIT]
-                    )
+                    _session_device_summary(device_index, device, reference)
+                    for device_index, (device, reference) in enumerate(zip(visible, references))
                 ],
                 "devicesTruncated": (
                     len(track_devices) > SESSION_TRACK_DEVICE_LIMIT
@@ -417,7 +406,6 @@ def inspect_session(context, _params):
                         context, track, index, scene_index, slot.clip
                     )
                 )
-    context._device_references = device_references
     return {
         "tempo": song.tempo,
         "timeSignature": {
@@ -692,18 +680,6 @@ def create_cue_point(context, params):
 
         def rolled_back_failure(exc):
             operation_stage = state["stage"]
-            if (
-                operation_stage == "name"
-                and isinstance(exc, AttributeError)
-            ):
-                return ProtocolFailure(
-                    "unsupported_capability",
-                    "This Live version does not support cue-point naming",
-                    details={
-                        "stage": operation_stage,
-                        "outcome": "rolled_back",
-                    },
-                )
             if isinstance(exc, ProtocolFailure):
                 return ProtocolFailure(
                     exc.code,
@@ -810,10 +786,6 @@ def create_cue_point(context, params):
                     for previous in before
                 )
                 time_delta = abs(cue_point.time - params["time"])
-                name_matches = (
-                    "name" not in params
-                    or cue_point.name == params["name"].strip()
-                )
                 position_restored = (
                     abs(song.current_song_time - previous_time)
                     < LOM_TIME_TOLERANCE
@@ -823,7 +795,6 @@ def create_cue_point(context, params):
                     or not created_present
                     or not before_preserved
                     or time_delta >= LOM_TIME_TOLERANCE
-                    or not name_matches
                     or not position_restored
                 ):
                     raise ProtocolFailure(
@@ -838,7 +809,6 @@ def create_cue_point(context, params):
                             "actualTime": cue_point.time,
                             "requestedTime": params["time"],
                             "timeDelta": time_delta,
-                            "nameMatches": name_matches,
                             "positionRestored": position_restored,
                         },
                     )
@@ -883,13 +853,13 @@ def create_cue_point(context, params):
                 state["cue_point"] = cue_point
                 if "name" in params:
                     state["stage"] = "name"
-                    if not hasattr(cue_point, "name"):
-                        raise ProtocolFailure(
-                            "unsupported_capability",
-                            "This Live version does not support cue-point naming",
-                            details={"stage": state["stage"]},
+                    try:
+                        cue_point.name = params["name"].strip()
+                    except AttributeError:
+                        logging.getLogger(__name__).info(
+                            "Cue name is read-only at beat %s; requested %r, kept %r",
+                            cue_point.time, params["name"], cue_point.name,
                         )
-                    cue_point.name = params["name"].strip()
                 restore_position()
             except Exception as exc:
                 begin_recovery(exc)

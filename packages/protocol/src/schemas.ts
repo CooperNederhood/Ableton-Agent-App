@@ -939,7 +939,31 @@ export const setTrackMixerResultSchema = z.object({
   verified: z.literal(true),
 });
 
-export const deviceTargetSchema = trackTargetSchema.extend({
+const deviceTrackKindSchema = z.enum(["regular", "return", "master"]);
+export const deviceTrackTargetSchema = trackTargetSchema
+  .extend({
+    kind: deviceTrackKindSchema
+      .optional()
+      .describe(
+        "Track collection (regular if omitted). Copy kind from ableton_tracks list.",
+      ),
+    index: trackTargetSchema.shape.index
+      .optional()
+      .describe("Index within regular or return tracks; omit for master."),
+  })
+  .refine(
+    (target) =>
+      target.kind === "master"
+        ? target.index === undefined
+        : target.index !== undefined,
+    {
+      message:
+        "Supply an index within regular or return tracks, and no index for master",
+      path: ["index"],
+    },
+  );
+
+export const deviceTargetSchema = deviceTrackTargetSchema.safeExtend({
   deviceIndex: z.number().int().nonnegative(),
   expectedDeviceReference: z.string().uuid(),
   expectedDeviceName: z.string(),
@@ -948,7 +972,8 @@ export const deviceTargetSchema = trackTargetSchema.extend({
 export const deviceSummarySchema = z.object({
   reference: z.string().uuid(),
   trackReference: z.string().uuid(),
-  trackIndex: z.number().int().nonnegative(),
+  trackIndex: z.number().int().nonnegative().nullable(),
+  trackKind: deviceTrackKindSchema.optional(),
   index: z.number().int().nonnegative(),
   name: z.string(),
   className: z.string(),
@@ -959,7 +984,7 @@ export const deviceSummarySchema = z.object({
   canHaveDrumPads: z.boolean().default(false),
 });
 
-export const inspectDevicesParamsSchema = trackTargetSchema.extend({
+export const inspectDevicesParamsSchema = deviceTrackTargetSchema.safeExtend({
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(128).default(32),
   includeInstrumentTree: z.boolean().optional(),
@@ -979,6 +1004,7 @@ export const deviceParameterSummarySchema = z.object({
   index: z.number().int().nonnegative(),
   name: z.string(),
   value: z.number().finite(),
+  displayValue: z.string().max(256).optional(),
   normalizedValue: z.number().min(0).max(1),
   min: z.number().finite(),
   max: z.number().finite(),
@@ -1090,10 +1116,11 @@ export const instrumentDeviceTreeSchema = z
     );
   }, "Instrument tree requires complete bounded owned inventories and parameters");
 
-export const inspectDeviceParametersParamsSchema = deviceTargetSchema.extend({
-  offset: z.number().int().nonnegative().default(0),
-  limit: z.number().int().min(1).max(256).default(64),
-});
+export const inspectDeviceParametersParamsSchema =
+  deviceTargetSchema.safeExtend({
+    offset: z.number().int().nonnegative().default(0),
+    limit: z.number().int().min(1).max(256).default(64),
+  });
 
 export const inspectDeviceParametersResultSchema = z.object({
   device: deviceSummarySchema,
@@ -1112,7 +1139,7 @@ export const rackChainSummarySchema = z.object({
   deviceCount: z.number().int().nonnegative(),
 });
 
-export const inspectRackChainsParamsSchema = deviceTargetSchema.extend({
+export const inspectRackChainsParamsSchema = deviceTargetSchema.safeExtend({
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(64).default(16),
 });
@@ -1125,7 +1152,7 @@ export const inspectRackChainsResultSchema = z.object({
   limit: z.number().int().min(1).max(64),
 });
 
-export const rackChainTargetSchema = deviceTargetSchema.extend({
+export const rackChainTargetSchema = deviceTargetSchema.safeExtend({
   chainIndex: z.number().int().nonnegative(),
   expectedChainReference: z.string().uuid(),
   expectedChainName: z.string(),
@@ -1144,12 +1171,11 @@ export const chainDeviceSummarySchema = z.object({
   canHaveDrumPads: z.boolean(),
 });
 
-export const inspectRackChainDevicesParamsSchema = rackChainTargetSchema.extend(
-  {
+export const inspectRackChainDevicesParamsSchema =
+  rackChainTargetSchema.safeExtend({
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(128).default(32),
-  },
-);
+  });
 
 export const inspectRackChainDevicesResultSchema = z.object({
   rack: deviceSummarySchema,
@@ -1171,7 +1197,7 @@ export const drumPadSummarySchema = z.object({
   chainCount: z.number().int().nonnegative(),
 });
 
-export const inspectDrumRackPadsParamsSchema = deviceTargetSchema.extend({
+export const inspectDrumRackPadsParamsSchema = deviceTargetSchema.safeExtend({
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(128).default(32),
 });
@@ -1184,7 +1210,7 @@ export const inspectDrumRackPadsResultSchema = z.object({
   limit: z.number().int().min(1).max(128),
 });
 
-export const drumPadTargetSchema = deviceTargetSchema.extend({
+export const drumPadTargetSchema = deviceTargetSchema.safeExtend({
   padIndex: z.number().int().nonnegative(),
   expectedPadReference: z.string().uuid(),
   expectedPadNote: z.number().int().min(0).max(127),
@@ -1196,7 +1222,7 @@ export const drumPadChainSummarySchema = rackChainSummarySchema.extend({
   drumPadIndex: z.number().int().nonnegative(),
 });
 
-export const inspectDrumPadChainsParamsSchema = drumPadTargetSchema.extend({
+export const inspectDrumPadChainsParamsSchema = drumPadTargetSchema.safeExtend({
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(64).default(8),
 });
@@ -1210,14 +1236,14 @@ export const inspectDrumPadChainsResultSchema = z.object({
   limit: z.number().int().min(1).max(64),
 });
 
-export const drumPadChainTargetSchema = drumPadTargetSchema.extend({
+export const drumPadChainTargetSchema = drumPadTargetSchema.safeExtend({
   chainIndex: z.number().int().nonnegative(),
   expectedChainReference: z.string().uuid(),
   expectedChainName: z.string(),
 });
 
 export const inspectDrumPadChainDevicesParamsSchema =
-  drumPadChainTargetSchema.extend({
+  drumPadChainTargetSchema.safeExtend({
     offset: z.number().int().nonnegative().default(0),
     limit: z.number().int().min(1).max(128).default(32),
   });
@@ -1232,13 +1258,7 @@ export const inspectDrumPadChainDevicesResultSchema = z.object({
   limit: z.number().int().min(1).max(128),
 });
 
-const exactTrackIdentitySchema = z
-  .object({
-    index: z.number().int().nonnegative(),
-    expectedReference: z.string().uuid(),
-    expectedName: z.string().min(1),
-  })
-  .strict();
+const exactTrackIdentitySchema = deviceTrackTargetSchema.strict();
 
 const exactDeviceIdentitySchema = z
   .object({
@@ -1325,7 +1345,8 @@ export const deviceDestinationTargetSchema = z.discriminatedUnion("kind", [
 
 const actualTrackIdentitySchema = z
   .object({
-    index: z.number().int().nonnegative(),
+    kind: deviceTrackKindSchema.optional(),
+    index: z.number().int().nonnegative().nullable(),
     reference: z.string().uuid(),
     name: z.string(),
   })
@@ -1434,6 +1455,16 @@ export const findDevicePositionResultSchema = z
   .strict();
 
 export const moveDeviceParamsSchema = findDevicePositionParamsSchema;
+
+export const deleteDeviceParamsSchema = z.strictObject({
+  source: deviceLocationTargetSchema,
+});
+export const deleteDeviceResultSchema = z.strictObject({
+  deleted: deviceLocationSchema,
+  removedRackContents: z.boolean(),
+  remainingDeviceReferences: z.array(z.string().uuid()),
+  verified: z.literal(true),
+});
 
 export const moveDeviceResultSchema = z
   .object({
@@ -1582,7 +1613,7 @@ export const setChainMixerResultSchema = z
   })
   .strict();
 
-export const setDeviceEnabledParamsSchema = deviceTargetSchema.extend({
+export const setDeviceEnabledParamsSchema = deviceTargetSchema.safeExtend({
   enabled: z.boolean(),
 });
 
@@ -1593,7 +1624,7 @@ export const setDeviceEnabledResultSchema = z.object({
   verified: z.literal(true),
 });
 
-export const setDeviceParameterParamsSchema = deviceTargetSchema.extend({
+export const setDeviceParameterParamsSchema = deviceTargetSchema.safeExtend({
   parameterIndex: z.number().int().nonnegative(),
   expectedParameterReference: z.string().uuid(),
   expectedParameterName: z.string(),
@@ -1730,13 +1761,14 @@ export const browserTrackLoadStateSchema = z.object({
   clipsTruncated: z.boolean(),
 });
 
-export const loadBrowserItemParamsSchema = trackTargetSchema
-  .merge(browserItemTargetSchema)
+export const loadBrowserItemParamsSchema = deviceTrackTargetSchema
+  .safeExtend(browserItemTargetSchema.shape)
   .strict();
 
 export const loadBrowserItemResultSchema = z.object({
   track: z.object({
-    index: z.number().int().nonnegative(),
+    index: z.number().int().nonnegative().nullable(),
+    trackKind: deviceTrackKindSchema.optional(),
     reference: z.string().uuid(),
     name: z.string().min(1),
     kind: trackKindSchema,
@@ -2159,6 +2191,8 @@ export type FindDevicePositionResult = z.infer<
   typeof findDevicePositionResultSchema
 >;
 export type MoveDeviceParams = z.infer<typeof moveDeviceParamsSchema>;
+export type DeleteDeviceParams = z.infer<typeof deleteDeviceParamsSchema>;
+export type DeleteDeviceResult = z.infer<typeof deleteDeviceResultSchema>;
 export type MoveDeviceResult = z.infer<typeof moveDeviceResultSchema>;
 export type ChainLocationTarget = z.infer<typeof chainLocationTargetSchema>;
 export type ChainPropertiesState = z.infer<typeof chainPropertiesStateSchema>;

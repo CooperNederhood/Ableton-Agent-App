@@ -87,6 +87,13 @@ export interface ListeningHostOptions extends Pick<
     context: ListeningExecutionContext,
     tracks?: readonly ArrangementSources[number]["track"][],
   ) => Promise<ListenerViews>;
+  readonly addListener?: (
+    track: Extract<
+      ListeningOperationParams,
+      { action: "add-listener" }
+    >["track"],
+    context: ListeningExecutionContext,
+  ) => Promise<Extract<ListeningOperationResult, { action: "add-listener" }>>;
   readonly resolveSessionTarget: (
     target: SessionTarget,
     context: ListeningExecutionContext,
@@ -259,7 +266,7 @@ export function createListeningHost(options: ListeningHostOptions): Required<
       if (candidates.length === 0)
         throw new ListeningFailure(
           "listener_not_found",
-          `No listener is available on track ${trackName}. Add the Machine-Listening-Development device to that track, then ask again.`,
+          `No listener is available on track ${trackName}. For a regular audio or instrument track, use add-listener with its inspected track identity.`,
         );
       if (candidates.length > 1)
         throw new ListeningFailure(
@@ -456,6 +463,13 @@ export function createListeningHost(options: ListeningHostOptions): Required<
         let result: ListeningOperationResult;
         if (params.action === "inspect-listeners") {
           result = await options.inspectListeners(context);
+        } else if (params.action === "add-listener") {
+          if (!options.addListener)
+            throw new ListeningFailure(
+              "unsupported_capability",
+              "Listener placement is unavailable",
+            );
+          result = await options.addListener(params.track, context);
         } else if (params.action === "list-passes") {
           const available = [...jobs.values()]
             .filter(

@@ -25,6 +25,7 @@ import {
   loadBrowserItemParamsSchema,
   mixerRoutingOperationParamsSchema,
   moveDeviceParamsSchema,
+  deleteDeviceParamsSchema,
   renameTrackParamsSchema,
   replaceArrangementMidiNotesParamsSchema,
   replaceMidiNotesParamsSchema,
@@ -217,7 +218,7 @@ export const devicesInspectParametersParamsSchema =
           "Inspect one exact device's parameter page after ableton_devices action 'inspect'",
         ),
       index: inspectDeviceParametersParamsSchema.shape.index.describe(
-        "Top-level regular-track index copied from the inspected track",
+        "Index in the inspected track collection; omit for master",
       ),
       expectedReference:
         inspectDeviceParametersParamsSchema.shape.expectedReference.describe(
@@ -279,6 +280,9 @@ export const devicesFindPositionParamsSchema =
 export const devicesMoveParamsSchema = moveDeviceParamsSchema.safeExtend({
   action: z.literal("move"),
 });
+export const devicesDeleteParamsSchema = deleteDeviceParamsSchema.safeExtend({
+  action: z.literal("delete"),
+});
 export const devicesSetChainPropertiesParamsSchema =
   setChainPropertiesParamsSchema.safeExtend({
     action: z.literal("set-chain-properties"),
@@ -329,6 +333,7 @@ export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesInspectChainMixerParamsSchema,
   devicesFindPositionParamsSchema,
   devicesMoveParamsSchema,
+  devicesDeleteParamsSchema,
   devicesSetChainPropertiesParamsSchema,
   devicesSetChainMixerParamsSchema,
   devicesSetEnabledParamsSchema,
@@ -357,7 +362,7 @@ const browserLoadItemShape = loadBrowserItemParamsSchema.shape;
 export const browserLoadItemParamsSchema = loadBrowserItemParamsSchema
   .safeExtend({
     index: browserLoadItemShape.index.describe(
-      "Copy the zero-based regular track index from a recent ableton_session inspect or ableton_tracks get/list result.",
+      "Copy the zero-based index within regular or return tracks from ableton_tracks list; omit for master.",
     ),
     expectedReference: browserLoadItemShape.expectedReference.describe(
       "Copy the destination track reference verbatim from the same recent track inspection.",
@@ -385,7 +390,7 @@ export const browserLoadItemParamsSchema = loadBrowserItemParamsSchema
       .describe("Load one exact item selected from a prior Browser result."),
   })
   .describe(
-    "Load one exact supported Browser item onto one exact regular track. Inspect the track and search or traverse the Browser first, then copy all track and item identity fields verbatim; never invent or omit identity values.",
+    "Load one exact supported Browser item onto a regular track, or an audio effect onto a return or master. Inspect the track and search or traverse the Browser first, then copy its kind and all track and item identity fields verbatim.",
   );
 export const abletonBrowserParamsSchema = z.discriminatedUnion("action", [
   browserRootsParamsSchema,

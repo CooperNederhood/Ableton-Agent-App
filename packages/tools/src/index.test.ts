@@ -524,7 +524,7 @@ function services() {
             {
               reference: "00000000-0000-4000-8000-000000000040",
               trackReference: params.expectedReference,
-              trackIndex: params.index,
+              trackIndex: params.index ?? null,
               index: 0,
               name: "Operator",
               className: "Operator",
@@ -546,7 +546,7 @@ function services() {
           device: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "Operator",
@@ -637,7 +637,7 @@ function services() {
       (params: Parameters<AbletonToolServices["loadBrowserItem"]>[0]) =>
         Promise.resolve({
           track: {
-            index: params.index,
+            index: params.index ?? null,
             reference: params.expectedReference,
             name: params.expectedName,
             kind: "midi" as const,
@@ -668,7 +668,7 @@ function services() {
             {
               reference: "00000000-0000-4000-8000-000000000051",
               trackReference: params.expectedReference,
-              trackIndex: params.index,
+              trackIndex: params.index ?? null,
               index: 1,
               name: browserItem.name,
               className: "Operator",
@@ -692,7 +692,7 @@ function services() {
           rack: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "InstrumentGroupDevice",
@@ -723,7 +723,7 @@ function services() {
           rack: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "InstrumentGroupDevice",
@@ -766,7 +766,7 @@ function services() {
           rack: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "DrumGroupDevice",
@@ -799,7 +799,7 @@ function services() {
           rack: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "DrumGroupDevice",
@@ -846,7 +846,7 @@ function services() {
           rack: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "DrumGroupDevice",
@@ -916,7 +916,7 @@ function services() {
         source: {
           kind: "track-device" as const,
           track: {
-            index: params.source.track.index,
+            index: params.source.track.index ?? null,
             reference: params.source.track.expectedReference,
             name: params.source.track.expectedName,
           },
@@ -929,7 +929,7 @@ function services() {
         destination: {
           kind: "track" as const,
           track: {
-            index: params.destination.track.index,
+            index: params.destination.track.index ?? null,
             reference: params.destination.track.expectedReference,
             name: params.destination.track.expectedName,
           },
@@ -942,13 +942,14 @@ function services() {
         exact: true,
       }),
     ),
+    deleteDevice: vi.fn<AbletonToolServices["deleteDevice"]>(),
     moveDevice: vi.fn(
       async (params: Parameters<AbletonToolServices["moveDevice"]>[0]) => ({
         deviceReference: params.source.device.expectedReference,
         before: {
           kind: "track-device" as const,
           track: {
-            index: params.source.track.index,
+            index: params.source.track.index ?? null,
             reference: params.source.track.expectedReference,
             name: params.source.track.expectedName,
           },
@@ -961,7 +962,7 @@ function services() {
         after: {
           kind: "track-device" as const,
           track: {
-            index: params.destination.track.index,
+            index: params.destination.track.index ?? null,
             reference: params.destination.track.expectedReference,
             name: params.destination.track.expectedName,
           },
@@ -1022,7 +1023,7 @@ function services() {
           device: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "Operator",
@@ -1056,7 +1057,7 @@ function services() {
           device: {
             reference: params.expectedDeviceReference,
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: params.deviceIndex,
             name: params.expectedDeviceName,
             className: "Operator",
@@ -1083,7 +1084,7 @@ function services() {
           );
           expect(tool.description).toContain("call 'inspect'");
           expect(tool.description).toContain(
-            "top-level index, expectedReference, expectedName",
+            "top-level kind, index (omit for master), expectedReference, expectedName",
           );
           expect(tool.description).toContain("Call 'set-parameter'");
 
@@ -1391,6 +1392,8 @@ describe("Ableton tools", () => {
         "set-cue-volume",
         "routing-options",
         "set-routing",
+        "inspect-compressor-sidechain",
+        "set-compressor-sidechain",
         "set-track-mixer",
       ],
       ableton_transport: [
@@ -1440,6 +1443,7 @@ describe("Ableton tools", () => {
         "inspect-chain-mixer",
         "find-position",
         "move",
+        "delete",
         "set-chain-properties",
         "set-chain-mixer",
         "set-enabled",
@@ -1702,7 +1706,6 @@ describe("Ableton tools", () => {
     expect(loadBranch?.required).toEqual(
       expect.arrayContaining([
         "action",
-        "index",
         "expectedReference",
         "expectedName",
         "expectedItemReference",
@@ -1713,8 +1716,9 @@ describe("Ableton tools", () => {
       ]),
     );
     expect(loadBranch?.description).toContain(
-      "copy all track and item identity fields verbatim",
+      "all track and item identity fields verbatim",
     );
+    expect(properties?.index?.description).toContain("omit for master");
     expect(properties?.expectedReference?.description).toContain(
       "destination track reference",
     );
@@ -2193,7 +2197,7 @@ describe("Ableton tools", () => {
       allowedToolNames: ["ableton_listening"],
     });
     expect(tool?.description).toContain(
-      "Allowed action values in this scope: inspect-listeners, play-session-and-listen, play-arrangement-and-listen, get-pass, list-passes, cancel, start-monitoring, get-monitoring, stop-monitoring.",
+      "Allowed action values in this scope: inspect-listeners, play-session-and-listen, play-arrangement-and-listen, get-pass, list-passes, cancel, start-monitoring, get-monitoring, stop-monitoring, add-listener.",
     );
     expect(tool?.description).toContain(
       "Eligible listeners are resolved automatically from the requested source; inspect-listeners is optional for disambiguation, never a prerequisite.",
@@ -2759,7 +2763,41 @@ describe("Ableton tools", () => {
     );
   });
 
-  it("resolves action-aware metadata and exact affected tracks from arguments", () => {
+  it("resolves action-aware metadata and exact affected tracks from arguments", async () => {
+    const source = {
+      kind: "track-device",
+      track: {
+        kind: "master",
+        expectedReference: "00000000-0000-4000-8000-000000000003",
+        expectedName: "Master",
+      },
+      device: {
+        index: 1,
+        expectedReference: "00000000-0000-4000-8000-000000000010",
+        expectedName: "Drum Rack",
+      },
+    };
+    expect(
+      resolveAbletonOperation("ableton_devices", { action: "delete", source }),
+    ).toMatchObject({
+      descriptor: {
+        operationId: "devices.delete",
+        handlerBinding: "deleteDevice",
+        risk: "destructive",
+      },
+      affectedTrackReferences: [source.track.expectedReference],
+    });
+    await expect(
+      createAbletonPermissionHandler()(
+        {
+          kind: "custom-tool",
+          toolName: "ableton_devices",
+          toolDescription: "Delete device",
+          args: { action: "delete", source },
+        },
+        { sessionId: "session" },
+      ),
+    ).resolves.toMatchObject({ kind: "reject" });
     const operation = resolveAbletonOperation("ableton_devices", {
       action: "move",
       source: {
@@ -4065,14 +4103,16 @@ describe("Ableton tools", () => {
       },
     });
     const expectedShape = nestedTargetFailure?.details.expectedShape as
-      { readonly required?: unknown } | undefined;
+      { readonly required?: unknown; readonly optional?: unknown } | undefined;
     expect(expectedShape?.required).toEqual(
       expect.arrayContaining([
-        "index",
         "expectedReference",
         "expectedName",
         "deviceIndex",
       ]),
+    );
+    expect(expectedShape?.optional).toEqual(
+      expect.arrayContaining(["index", "kind"]),
     );
   });
 

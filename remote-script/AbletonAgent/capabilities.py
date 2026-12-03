@@ -17,6 +17,11 @@ try:
 except ImportError:  # pragma: no cover - available only inside Live
     LiveCuePoint = None
 
+try:
+    from Live.CompressorDevice import CompressorDevice as LiveCompressor
+except ImportError:  # pragma: no cover - available only inside Live
+    LiveCompressor = None
+
 from .protocol import DEFAULT_MAX_FRAME_BYTES
 from .identity import build_live_identity
 from .version import PROTOCOL_VERSION, REMOTE_SCRIPT_VERSION
@@ -85,6 +90,11 @@ def build_capability_document(
     ):
         capabilities.pop(grouped_command, None)
     tracks = list(song.tracks)
+    return_tracks = list(_lom_getattr(song, "return_tracks", []) or [])
+    master_track = _lom_getattr(song, "master_track")
+    all_tracks = tracks + return_tracks + (
+        [master_track] if master_track is not None else []
+    )
     capabilities.update({
         "events.parameter.value_changed": any(
             any(
@@ -229,7 +239,7 @@ def build_capability_document(
             capabilities[name] = supported
     racks = [
         device
-        for track in tracks
+        for track in all_tracks
         for device in _lom_getattr(track, "devices", [])
         if bool(_lom_getattr(device, "can_have_chains", False))
     ]
@@ -241,11 +251,10 @@ def build_capability_document(
     rack_api_supported = True
     drum_rack_api_supported = True
     drum_pad_chain_api_supported = True
+    track_devices_supported = not all_tracks or any(_lom_hasattr(track, "devices") for track in all_tracks)
     device_support = {
-        "devices.inspect": not tracks
-        or any(_lom_hasattr(track, "devices") for track in tracks),
-        "devices.inspect_parameters": not tracks
-        or any(_lom_hasattr(track, "devices") for track in tracks),
+        "devices.inspect": track_devices_supported,
+        "devices.inspect_parameters": track_devices_supported,
         "devices.inspect_rack_chains": rack_api_supported,
         "devices.inspect_rack_chain_devices": rack_api_supported,
         "devices.inspect_drum_rack_pads": drum_rack_api_supported,
@@ -262,6 +271,7 @@ def build_capability_document(
             and _lom_getattr(chain, "mixer_device") is not None
             for chain in chains
         ),
+        "devices.delete": any(_lom_callable(parent, "delete_device") for parent in all_tracks + chains),
         "devices.move": _lom_callable(song, "find_device_position")
         and _lom_callable(song, "move_device"),
         "devices.set_chain_properties": not chains
@@ -280,10 +290,8 @@ def build_capability_document(
             and _lom_getattr(chain, "mixer_device") is not None
             for chain in chains
         ),
-        "devices.set_enabled": not tracks
-        or any(_lom_hasattr(track, "devices") for track in tracks),
-        "devices.set_parameter": not tracks
-        or any(_lom_hasattr(track, "devices") for track in tracks),
+        "devices.set_enabled": track_devices_supported,
+        "devices.set_parameter": track_devices_supported,
     }
     for name, supported in device_support.items():
         if name in capabilities:
@@ -325,11 +333,6 @@ def build_capability_document(
     for name, supported in browser_support.items():
         if name in capabilities:
             capabilities[name] = supported
-    return_tracks = list(_lom_getattr(song, "return_tracks", []) or [])
-    master_track = _lom_getattr(song, "master_track")
-    all_tracks = tracks + return_tracks + (
-        [master_track] if master_track is not None else []
-    )
     scenes = list(_lom_getattr(song, "scenes", []) or [])
     scene_support = {
         "scenes.list": _lom_exposes(song, "scenes"),
@@ -421,6 +424,11 @@ def build_capability_document(
         )
         for track in all_tracks
     )
+    compressor_api_supported = LiveCompressor is not None or any(
+        _lom_getattr(device, "class_name") == "Compressor2"
+        and all(_lom_exposes(device, attribute) for pair in routing_pairs[:2] for attribute in pair[1:])
+        for track in all_tracks for device in _lom_getattr(track, "devices", ())
+    )
     mixer_support = {
         "mixer_routing.inspect": any(
             all(
@@ -471,6 +479,8 @@ def build_capability_document(
         ),
         "mixer_routing.routing_options": routing_supported,
         "mixer_routing.set_routing": routing_supported,
+        "mixer_routing.inspect_compressor_sidechain": compressor_api_supported,
+        "mixer_routing.set_compressor_sidechain": compressor_api_supported,
     }
     transport_state_attributes = (
         "current_song_time",

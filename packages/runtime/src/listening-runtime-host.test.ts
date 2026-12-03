@@ -346,6 +346,41 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
     maximumDurationMs: 5000,
   };
 
+  it("uses the bound top-level device for both agent and Wiring placement without starting a pass", async () => {
+    const f = await fixture();
+    Object.assign(f.dependencies.ableton, {
+      inspectDevices: async () => ({
+        devices: [
+          {
+            reference: uuid(20),
+            trackReference: uuid(10),
+            index: 0,
+            name: "Synthetic listener",
+            className: "MxDeviceAudioEffect",
+            enabled: true,
+          },
+        ],
+        total: 1,
+      }),
+    });
+    const agent = await f.host.executeListeningOperation(
+      { action: "add-listener", track: sourceTrack },
+      context,
+    );
+    expect(agent).toMatchObject({
+      placement: "reused",
+      deviceReference: uuid(20),
+      listenerId: "listener-0",
+      ready: true,
+    });
+    expect(
+      await f.host.monitors!.add(sourceTrack.expectedReference, context),
+    ).toEqual(agent);
+    expect(f.jobs).toEqual([]);
+    expect(f.startListeningPlayback).not.toHaveBeenCalled();
+    expect(f.requestListenerControl).not.toHaveBeenCalled();
+  });
+
   it("resolves only selected Arrangement clips and records cancellable attributed range resolution", async () => {
     const f = await fixture();
     const first = (await f.inspectArrangement()).clips[0]!;

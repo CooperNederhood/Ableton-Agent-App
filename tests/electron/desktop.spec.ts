@@ -1871,7 +1871,7 @@ test("renders useful successful and blocked tool disclosures", async () => {
     await publish(disclosureEvents);
     const successful = window
       .locator("details.operation")
-      .filter({ hasText: "Inspect device parameters" });
+      .filter({ hasText: "Device parameters · sine-kick › Operator" });
     await expect(successful.locator("summary")).toContainText("420 ms");
     await successful.locator("summary").click();
     await expect(successful).toContainText("Requested");
@@ -2103,9 +2103,9 @@ test("renders plan.md in the Inspector and routes composer approval through IPC"
       if (selected === undefined) throw new Error("Selected agent missing");
       return selected;
     });
-    await expect(window.getByLabel("Active Agent")).toHaveValue(
-      agentInstanceId,
-    );
+    await expect(
+      window.getByLabel("Active Agent", { exact: true }),
+    ).toHaveValue(agentInstanceId);
     const composer = window.getByRole("textbox", {
       name: "Message the active agent",
     });

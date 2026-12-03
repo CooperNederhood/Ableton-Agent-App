@@ -566,7 +566,7 @@ function application(
           {
             reference: "00000000-0000-4000-8000-000000000040",
             trackReference: params.expectedReference,
-            trackIndex: params.index,
+            trackIndex: params.index ?? null,
             index: 0,
             name: "Drum Rack",
             className: "InstrumentGroupDevice",
@@ -640,7 +640,7 @@ function application(
     loadBrowserItem: vi.fn(
       async (params: Parameters<AbletonService["loadBrowserItem"]>[0]) => ({
         track: {
-          index: params.index,
+          index: params.index ?? null,
           reference: params.expectedReference,
           name: params.expectedName,
           kind: "midi" as const,
@@ -682,7 +682,7 @@ function application(
         device: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "InstrumentGroupDevice",
@@ -717,7 +717,7 @@ function application(
         rack: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "InstrumentGroupDevice",
@@ -749,7 +749,7 @@ function application(
         rack: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "InstrumentGroupDevice",
@@ -791,7 +791,7 @@ function application(
         rack: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "DrumGroupDevice",
@@ -825,7 +825,7 @@ function application(
         rack: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "DrumGroupDevice",
@@ -869,7 +869,7 @@ function application(
         rack: {
           reference: params.expectedDeviceReference,
           trackReference: params.expectedReference,
-          trackIndex: params.index,
+          trackIndex: params.index ?? null,
           index: params.deviceIndex,
           name: params.expectedDeviceName,
           className: "DrumGroupDevice",
@@ -925,6 +925,9 @@ function application(
       throw new Error("not used");
     }),
     moveDevice: vi.fn(async () => {
+      throw new Error("not used");
+    }),
+    deleteDevice: vi.fn(async () => {
       throw new Error("not used");
     }),
     setChainProperties: vi.fn(async () => {

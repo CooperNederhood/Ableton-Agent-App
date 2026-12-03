@@ -32,6 +32,7 @@ import type {
   MidiNotesOperationResult,
   MixerRoutingOperationResult,
   MoveDeviceResult,
+  DeleteDeviceResult,
   PingResult,
   LiveIdentity,
   RenameTrackResult,
@@ -193,6 +194,9 @@ export class UnconfiguredAbletonService implements AbletonService {
     this.#unavailable();
   }
   public async moveDevice(): Promise<MoveDeviceResult> {
+    this.#unavailable();
+  }
+  public async deleteDevice(): Promise<DeleteDeviceResult> {
     this.#unavailable();
   }
   public async setChainProperties(): Promise<SetChainPropertiesResult> {

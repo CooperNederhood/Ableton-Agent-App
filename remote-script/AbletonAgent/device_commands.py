@@ -1,4 +1,4 @@
-"""Bounded regular-track device, rack, chain, pad, and parameter commands."""
+"""Bounded device, rack, chain, pad, and parameter commands."""
 
 from __future__ import absolute_import, unicode_literals
 
@@ -6,9 +6,10 @@ import math
 import uuid
 
 from .errors import ProtocolFailure
+from .core_domain_commands import _resolve_track as _resolve_core_track, _track_target
 from .identity import all_reachable_parameters
 from .system_commands import (
-    _resolve_track,
+    _formatted_parameter_value,
     _same_lom_object,
     _track_reference,
 )
@@ -213,7 +214,8 @@ def _parameter_summary(
     parameter_reference=None,
 ):
     minimum, maximum, value = _parameter_bounds(parameter)
-    return {
+    display = _formatted_parameter_value(parameter, value)
+    summary = {
         "reference": (
             parameter_reference
             if parameter_reference is not None
@@ -230,6 +232,9 @@ def _parameter_summary(
         "isEnabled": bool(getattr(parameter, "is_enabled", True)),
         "valueItemCount": _value_item_count(parameter),
     }
+    if display is not None:
+        summary["displayValue"] = display
+    return summary
 
 
 def _device_enabled(device):
@@ -240,14 +245,13 @@ def _device_enabled(device):
     return _normalized_value(minimum, maximum, value) >= 0.5
 
 
-def _device_summary(
-    context, track_reference, track_index, device_index, device, reference=None
-):
+def _device_summary(context, target, device_index, device, reference=None):
     parameters = getattr(device, "parameters", ())
     return {
         "reference": reference if reference is not None else _device_reference(context, device),
-        "trackReference": track_reference,
-        "trackIndex": track_index,
+        "trackReference": target["expectedReference"],
+        "trackIndex": target.get("index"),
+        "trackKind": target.get("kind", "regular"),
         "index": device_index,
         "name": getattr(device, "name", "") or "",
         "className": getattr(device, "class_name", "") or "",
@@ -342,9 +346,26 @@ def _validate_page(params, maximum):
     return True
 
 
-def _inspect_devices_params(params):
-    from .system_commands import _validate_track_target
+def _device_track_target(params):
+    target = {key: params[key] for key in ("index", "expectedReference", "expectedName") if key in params}
+    target["kind"] = params.get("kind", "regular")
+    return target
 
+
+def _validate_track_target(params, extra_keys=()):
+    target = _device_track_target(params)
+    if set(params) - set(target) - set(extra_keys) or not _track_target(target):
+        return "Exact regular/return track index, or master without an index, and track identity required"
+
+
+def _resolve_track(context, params):
+    track = _resolve_core_track(context, _device_track_target(params))
+    if getattr(track, "is_foldable", False):
+        raise ProtocolFailure("conflict", "Group tracks are not supported by this operation")
+    return track
+
+
+def _inspect_devices_params(params):
     message = _validate_track_target(params, ["offset", "limit", "includeInstrumentTree"])
     if message:
         return message
@@ -357,11 +378,10 @@ def _inspect_devices_params(params):
     return None
 
 
-def _instrument_tree(context, track, track_index, devices):
+def _instrument_tree(context, target, devices):
     nodes = []
     visited = []
     parameter_count = [0]
-    track_reference = _track_reference(context, track)
 
     def visit(device, path, index, depth):
         if depth > 4 or len(nodes) >= 64 or any(
@@ -412,7 +432,7 @@ def _instrument_tree(context, track, track_index, devices):
             raise ProtocolFailure("conflict", "Instrument tree child inventory bound exceeded")
         nodes.append({
             "path": path,
-            "device": _device_summary(context, track_reference, track_index, index, device, reference),
+            "device": _device_summary(context, target, index, device, reference),
             "parameters": [
                 _parameter_summary(context, reference, pindex, parameter, pref)
                 for pindex, (parameter, pref) in enumerate(zip(parameters, parameter_references))
@@ -435,15 +455,13 @@ def _instrument_tree(context, track, track_index, devices):
 def inspect_devices(context, params):
     track = _resolve_track(context, params)
     devices = getattr(track, "devices", ())
-    track_reference = _track_reference(context, track)
     offset = params["offset"]
     limit = params["limit"]
     result = {
         "devices": [
             _device_summary(
                 context,
-                track_reference,
-                params["index"],
+                params,
                 index,
                 device,
             )
@@ -458,13 +476,11 @@ def inspect_devices(context, params):
     if params.get("includeInstrumentTree"):
         if offset != 0 or len(devices) > limit:
             raise ProtocolFailure("conflict", "Instrument tree requires the complete top-level inventory")
-        result["instrumentTree"] = _instrument_tree(context, track, params["index"], devices)
+        result["instrumentTree"] = _instrument_tree(context, params, devices)
     return result
 
 
 def _validate_device_target(params, extra_keys=None):
-    from .system_commands import _validate_track_target
-
     extra = [
         "deviceIndex",
         "expectedDeviceReference",
@@ -672,7 +688,6 @@ def _inspect_device_parameters_params(params):
 def inspect_device_parameters(context, params):
     track, device, _devices = _resolve_device(context, params)
     parameters = getattr(device, "parameters", ())
-    track_reference = _track_reference(context, track)
     device_reference = _device_reference(context, device)
     offset = params["offset"]
     limit = params["limit"]
@@ -686,8 +701,7 @@ def inspect_device_parameters(context, params):
     return {
         "device": _device_summary(
             context,
-            track_reference,
-            params["index"],
+            params,
             params["deviceIndex"],
             device,
         ),
@@ -729,8 +743,7 @@ def inspect_rack_chains(context, params):
     return {
         "rack": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             rack,
         ),
@@ -766,8 +779,7 @@ def inspect_rack_chain_devices(context, params):
     return {
         "rack": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             rack,
         ),
@@ -804,8 +816,7 @@ def inspect_drum_rack_pads(context, params):
     return {
         "rack": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             rack,
         ),
@@ -841,8 +852,7 @@ def inspect_drum_pad_chains(context, params):
     return {
         "rack": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             rack,
         ),
@@ -912,8 +922,7 @@ def inspect_drum_pad_chain_devices(context, params):
     return {
         "rack": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             rack,
         ),
@@ -949,19 +958,7 @@ def _exact_keys(value, required, optional=()):
 
 
 def _validate_track_identity(value):
-    if not _exact_keys(
-        value, ["index", "expectedReference", "expectedName"]
-    ):
-        return False
-    index = value.get("index")
-    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-        return False
-    if _validate_uuid_field(value, "expectedReference"):
-        return False
-    return (
-        isinstance(value.get("expectedName"), str)
-        and len(value["expectedName"]) > 0
-    )
+    return isinstance(value, dict) and _validate_track_target(value) is None
 
 
 def _validate_device_identity(value):
@@ -1083,8 +1080,17 @@ def _validate_find_device_position_params(params):
     return None
 
 
-def _actual_track_identity(context, track, index):
+def _actual_track_identity(context, track):
+    kind, index = "master", None
+    if not _same_lom_object(track, getattr(context.song, "master_track", None)):
+        for kind, collection in (("regular", context.song.tracks), ("return", getattr(context.song, "return_tracks", ()))):
+            index = next((i for i, t in enumerate(collection) if _same_lom_object(t, track)), None)
+            if index is not None:
+                break
+        else:
+            raise ProtocolFailure("stale_reference", "Device parent track no longer exists")
     return {
+        "kind": kind,
         "index": index,
         "reference": _track_reference(context, track),
         "name": getattr(track, "name", "") or "",
@@ -1142,14 +1148,7 @@ def _resolve_identity(collection, identity, reference, label):
 
 
 def _resolve_location_track(context, identity):
-    return _resolve_track(
-        context,
-        {
-            "index": identity["index"],
-            "expectedReference": identity["expectedReference"],
-            "expectedName": identity["expectedName"],
-        },
-    )
+    return _resolve_track(context, identity)
 
 
 def _resolve_location_rack(context, track, identity):
@@ -1248,9 +1247,7 @@ def _resolve_device_destination(context, target):
 def _location_summary(context, kind, track, rack, pad, chain, device, index):
     result = {
         "kind": kind,
-        "track": _actual_track_identity(
-            context, track, list(context.song.tracks).index(track)
-        ),
+        "track": _actual_track_identity(context, track),
         "device": _actual_device_identity(context, device, index),
     }
     if rack is not None:
@@ -1278,9 +1275,7 @@ def _destination_summary(
 ):
     result = {
         "kind": kind,
-        "track": _actual_track_identity(
-            context, track, list(context.song.tracks).index(track)
-        ),
+        "track": _actual_track_identity(context, track),
         "deviceIndex": device_index,
     }
     if rack is not None:
@@ -1415,6 +1410,43 @@ def _preflight_device_position(context, params):
 def find_device_position(context, params):
     result, _resolved = _preflight_device_position(context, params)
     return result
+
+
+def _delete_device_params(params):
+    if not _exact_keys(params, ["source"]) or not _validate_device_location(params["source"]):
+        return "source must be an exact supported device location"
+
+
+def delete_device(context, params):
+    source = params["source"]
+    track, rack, pad, chain, parent, devices, device = _resolve_device_location(context, source)
+    index = source["device"]["index"]
+    before = _location_summary(context, source["kind"], track, rack, pad, chain, device, index)
+    removes_contents = bool(getattr(device, "can_have_chains", False))
+    expected = list(devices)
+    del expected[index]
+    # Live deletes by index, not object. Resolve again after collecting the receipt.
+    _, _, _, _, current_parent, _, current = _resolve_device_location(context, source)
+    if not _same_lom_object(parent, current_parent) or not _same_lom_object(device, current):
+        raise ProtocolFailure("stale_reference", "Device location changed before deletion")
+    deleter = getattr(current_parent, "delete_device", None)
+    if not callable(deleter):
+        raise ProtocolFailure("unsupported_capability", "Live does not support deletion from this parent")
+    try:
+        deleter(index)
+    except Exception as exc:
+        raise ProtocolFailure("lom_error", "Live device deletion failed", details={"operationError": str(exc)})
+    remaining = list(parent.devices)
+    if len(remaining) != len(expected) or not all(
+        _same_lom_object(actual, previous) for actual, previous in zip(remaining, expected)
+    ):
+        raise ProtocolFailure("lom_error", "Device deletion did not preserve the expected chain")
+    return {
+        "deleted": before,
+        "removedRackContents": removes_contents,
+        "remainingDeviceReferences": _runtime_references(context, "_device_references", remaining, _reachable_devices(context)),
+        "verified": True,
+    }
 
 
 def move_device(context, params):
@@ -2004,8 +2036,7 @@ def set_device_enabled(context, params):
     return {
         "device": _device_summary(
             context,
-            _track_reference(context, track),
-            params["index"],
+            params,
             params["deviceIndex"],
             device,
         ),
@@ -2072,7 +2103,6 @@ def set_device_parameter(context, params):
     track, device, _devices = _resolve_device(context, params)
     parameter, _parameters = _resolve_parameter(context, device, params)
     _ensure_parameter_writable(parameter)
-    track_reference = _track_reference(context, track)
     device_reference = _device_reference(context, device)
     before = _parameter_summary(
         context,
@@ -2091,8 +2121,7 @@ def set_device_parameter(context, params):
     return {
         "device": _device_summary(
             context,
-            track_reference,
-            params["index"],
+            params,
             params["deviceIndex"],
             device,
         ),
@@ -2158,6 +2187,13 @@ def register_device_commands(registry):
         find_device_position,
         capability="devices.find_position",
         validator=_validate_find_device_position_params,
+    )
+    registry.register(
+        "devices.delete",
+        delete_device,
+        mutates=True,
+        capability="devices.delete",
+        validator=_delete_device_params,
     )
     registry.register(
         "devices.move",

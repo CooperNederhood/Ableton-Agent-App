@@ -1,6 +1,10 @@
 import { z } from "zod";
 
-import { LIVE_11_MAX_COLOR_INDEX, trackKindSchema } from "./schemas.js";
+import {
+  deviceLocationTargetSchema,
+  LIVE_11_MAX_COLOR_INDEX,
+  trackKindSchema,
+} from "./schemas.js";
 
 const boundedNameSchema = z.string().trim().min(1).max(128);
 const runtimeReferenceSchema = z.string().uuid();
@@ -426,6 +430,25 @@ export const routingOptionSchema = z
   })
   .strict();
 
+const sidechainChooserSchema = z
+  .object({
+    current: z.string().max(256).nullable(),
+    options: z
+      .array(routingOptionSchema.omit({ isExternalMidi: true }))
+      .max(256),
+    currentOptionToken: runtimeReferenceSchema.nullable(),
+  })
+  .strict();
+
+const sidechainStateSchema = z
+  .object({
+    target: deviceLocationTargetSchema,
+    snapshotId: runtimeReferenceSchema,
+    source: sidechainChooserSchema,
+    channel: sidechainChooserSchema,
+  })
+  .strict();
+
 export const mixerRoutingOperationParamsSchema = z.discriminatedUnion(
   "action",
   [
@@ -500,12 +523,29 @@ export const mixerRoutingOperationParamsSchema = z.discriminatedUnion(
         expectedDisplayName: z.string().max(256),
       })
       .strict(),
+    z
+      .object({
+        action: z.literal("inspect-compressor-sidechain"),
+        target: deviceLocationTargetSchema,
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal("set-compressor-sidechain"),
+        target: deviceLocationTargetSchema,
+        chooser: z.enum(["source", "channel"]),
+        snapshotId: runtimeReferenceSchema,
+        optionToken: runtimeReferenceSchema,
+        expectedDisplayName: z.string().max(256),
+      })
+      .strict(),
   ],
 );
 export const mixerRoutingInspectParamsSchema = z.discriminatedUnion("action", [
   mixerRoutingOperationParamsSchema.options[0],
   mixerRoutingOperationParamsSchema.options[1],
   mixerRoutingOperationParamsSchema.options[9],
+  mixerRoutingOperationParamsSchema.options[11],
 ]);
 export const mixerRoutingMutationParamsSchema = z.discriminatedUnion("action", [
   mixerRoutingOperationParamsSchema.options[2],
@@ -516,6 +556,7 @@ export const mixerRoutingMutationParamsSchema = z.discriminatedUnion("action", [
   mixerRoutingOperationParamsSchema.options[7],
   mixerRoutingOperationParamsSchema.options[8],
   mixerRoutingOperationParamsSchema.options[10],
+  mixerRoutingOperationParamsSchema.options[12],
 ]);
 
 const parameterMutationResultSchema = z
@@ -606,6 +647,13 @@ export const mixerRoutingOperationResultSchema = z.discriminatedUnion(
         verified: z.literal(true),
       })
       .strict(),
+    sidechainStateSchema.extend({
+      action: z.literal("inspect-compressor-sidechain"),
+    }),
+    sidechainStateSchema.extend({
+      action: z.literal("set-compressor-sidechain"),
+      verified: z.literal(true),
+    }),
   ],
 );
 

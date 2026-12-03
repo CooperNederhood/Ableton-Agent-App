@@ -98,6 +98,8 @@ import type {
   MixerRoutingOperationParams,
   MixerRoutingOperationResult,
   MoveDeviceParams,
+  DeleteDeviceParams,
+  DeleteDeviceResult,
   MoveDeviceResult,
   InspectDrumPadChainDevicesParams,
   InspectDrumPadChainDevicesResult,
@@ -889,6 +891,7 @@ export interface CopilotAgentServiceOptions {
     params: FindDevicePositionParams,
   ) => Promise<FindDevicePositionResult>;
   moveDevice: (params: MoveDeviceParams) => Promise<MoveDeviceResult>;
+  deleteDevice: (params: DeleteDeviceParams) => Promise<DeleteDeviceResult>;
   setChainProperties: (
     params: SetChainPropertiesParams,
   ) => Promise<SetChainPropertiesResult>;
@@ -2550,6 +2553,7 @@ export class CopilotAgentService implements AgentService {
       inspectChainMixer: this.options.inspectChainMixer,
       findDevicePosition: this.options.findDevicePosition,
       moveDevice: this.options.moveDevice,
+      deleteDevice: this.options.deleteDevice,
       setChainProperties: this.options.setChainProperties,
       setChainMixer: this.options.setChainMixer,
       setDeviceEnabled: this.options.setDeviceEnabled,

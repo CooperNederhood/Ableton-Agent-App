@@ -16,6 +16,7 @@ from AbletonAgent.core_domain_commands import (  # noqa: E402
     ROUTING_SNAPSHOT_SECONDS,
 )
 from AbletonAgent.executor import MainThreadExecutor  # noqa: E402
+from AbletonAgent.device_commands import _device_reference  # noqa: E402
 from AbletonAgent.registry import CommandRegistry  # noqa: E402
 from AbletonAgent.system_commands import register_system_commands  # noqa: E402
 from simulator import SimulatorState, handle  # noqa: E402
@@ -55,6 +56,25 @@ class RoutingOption(object):
         self.identifier = (
             display_name if identifier is _UNSET else identifier
         )
+
+
+class CoreCompressor(object):
+    class_name = "Compressor2"
+    name = "Bass Comp"
+
+    def __init__(self):
+        self.available_input_routing_types = [
+            RoutingOption("No Input"), RoutingOption("Kick", "kick-1"),
+            RoutingOption("Kick", "kick-2"),
+        ]
+        self.input_routing_type = self.available_input_routing_types[0]
+        self.input_routing_channel = RoutingOption("", "blank-channel")
+
+    @property
+    def available_input_routing_channels(self):
+        if self.input_routing_type.identifier == "No Input":
+            return [RoutingOption("", "blank-channel")]
+        return [RoutingOption("Pre FX"), RoutingOption("Post FX")]
 
 
 class FreshRoutingTrack(FakeTrack):
@@ -840,6 +860,63 @@ class CoreDomainCommandTests(unittest.TestCase):
         self.assertEqual(track.playing_slot_index, 0)
         self.assertFalse(responses[0]["ok"])
         self.assertEqual(self.context.scheduled, [])
+
+    def test_compressor_source_refreshes_channels_and_binds_both_choosers(self):
+        track = self.context.song.tracks[0]
+        track.is_foldable = False
+        mixer_source = track.input_routing_type
+        comp, other = CoreCompressor(), CoreCompressor()
+        track.devices = [comp, other]
+        host = target(self.tracks()[0])
+
+        def location(device, index):
+            return {"kind": "track-device", "track": host, "device": {
+                "index": index, "expectedName": device.name,
+                "expectedReference": _device_reference(self.context, device),
+            }}
+
+        first, second = location(comp, 0), location(other, 1)
+
+        def inspect(where):
+            return self.execute("mixer_routing.inspect", {
+                "action": "inspect-compressor-sidechain", "target": where,
+            })
+
+        def assign(state, chooser, option, where=first):
+            return self.execute("mixer_routing.mutate", {
+                "action": "set-compressor-sidechain", "target": where, "chooser": chooser,
+                "snapshotId": state["snapshotId"], "optionToken": option["token"],
+                "expectedDisplayName": option["displayName"],
+            })
+
+        initial = inspect(first)["result"]
+        self.assertEqual(initial["channel"]["current"], "")
+        self.assertEqual(initial["channel"]["options"][0]["displayName"], "")
+        kick = initial["source"]["options"][2]
+        self.assertEqual(assign(initial, "source", kick, second)["error"]["code"], "stale_reference")
+        self.assertEqual(assign(initial, "channel", kick)["error"]["code"], "stale_reference")
+        routed = assign(initial, "source", kick)["result"]
+        self.assertEqual(comp.input_routing_type.identifier, "kick-2")
+        self.assertEqual(routed["source"]["currentOptionToken"], routed["source"]["options"][2]["token"])
+        post = routed["channel"]["options"][1]
+        self.assertEqual(assign(initial, "channel", post)["error"]["details"]["source"], "Kick")
+        readback = assign(routed, "channel", post)["result"]
+        self.assertEqual(readback["channel"]["current"], "Post FX")
+        self.assertEqual(comp.input_routing_channel.identifier, "Post FX")
+        self.assertEqual(other.input_routing_type.identifier, "No Input")
+        self.assertIs(track.input_routing_type, mixer_source)
+
+        # A manual edit to the other identically named source invalidates the tap.
+        comp.input_routing_type = comp.available_input_routing_types[1]
+        error = assign(readback, "channel", readback["channel"]["options"][0])["error"]
+        self.assertEqual(error["code"], "stale_reference")
+        self.assertEqual(error["details"], {"source": "Kick", "channel": "Post FX"})
+        self.assertEqual(comp.input_routing_channel.identifier, "Post FX")
+        fresh = inspect(first)["result"]
+        comp.available_input_routing_types[2] = RoutingOption("Kick", "replacement")
+        self.assertEqual(assign(fresh, "source", fresh["source"]["options"][2])["error"]["code"], "stale_reference")
+        other.class_name = "GlueCompressor"
+        self.assertEqual(inspect(second)["error"]["code"], "unsupported_capability")
 
     def test_tracks_mixer_routing_and_warnings(self):
         tracks = self.tracks()

@@ -487,7 +487,7 @@ async function bootstrap(): Promise<void> {
   logger = new DesktopFileLogger(logPath, environmentLoggingLevel ?? "info");
   await logger.prune();
   await app.whenReady();
-  app.dock?.setIcon(desktopIconPath);
+  if (!app.isPackaged) app.dock?.setIcon(desktopIconPath);
   app.setAsDefaultProtocolClient("ableton-agent");
   if (!app.isPackaged)
     console.info(`Desktop development log (${activeLoggingLevel}): ${logPath}`);

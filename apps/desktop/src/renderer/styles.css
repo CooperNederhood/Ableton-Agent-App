@@ -2760,14 +2760,11 @@ small,
 .operation summary::-webkit-details-marker {
   display: none;
 }
-.operation summary > :first-child {
+.operation summary > .operation-icon {
   flex: 0 0 18px;
 }
 .operation-label {
   flex: 0 1 auto;
-}
-.operation-tool-name {
-  flex: 1 1 0;
 }
 .operation summary > small {
   flex: none;
@@ -2786,28 +2783,36 @@ small,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.operation-label,
-.operation-tool-name {
+.operation-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .operation-tool-name {
+  overflow-wrap: anywhere;
   border: 0;
   padding: 0;
   background: transparent;
   color: var(--text-muted);
   font-size: 1rem;
 }
-.activity-icon {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.operation-icon {
+  width: 18px;
+  height: 18px;
+}
+.operation-action {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1px 5px;
+  background: var(--surface-list);
+  color: var(--text);
+  font:
+    600 0.9167rem/1.35 ui-monospace,
+    monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 .operation summary small {
   color: var(--text-muted);

@@ -1754,8 +1754,10 @@ describe("desktop components", () => {
       />,
     );
     expect(html).toContain("partial");
-    expect(html).toContain("activity-icon-ableton");
+    expect(html).toContain("operation-icon-clip");
+    expect(html).toContain('class="operation-action">Play</span>');
     expect(html).toContain("ableton_session_clips · launch");
+    expect(html.split("</summary>")[0]).not.toContain("ableton_session_clips");
     expect(html).toContain("Retry safely");
     expect(html).toContain("Not changed:");
     expect(html).toContain("Requested");
@@ -1765,6 +1767,40 @@ describe("desktop components", () => {
       '<small><span class="operation-status">partial</span> · 1.3 s</small>',
     );
   });
+
+  it.each([
+    ["clip", "▤", "MIDI notes in", "4x4"],
+    ["device", "◇", "Set cutoff on", "Auto Filter"],
+  ] as const)(
+    "marks the named %s inline instead of repeating a leading icon",
+    (kind, mark, caption, name) => {
+      const html = renderToStaticMarkup(
+        <OperationCard
+          operation={{
+            id: "target",
+            label: caption,
+            toolName:
+              kind === "clip" ? "ableton_midi_notes" : "ableton_devices",
+            action: kind === "clip" ? "query" : "set-parameter",
+            objectTarget: { kind, name, caption },
+            status: "completed",
+            timestamp: 1,
+            warnings: [],
+            changed: [],
+            unchanged: [],
+            retryable: false,
+            undoable: false,
+          }}
+          track={{ name: "kick", color: "red" }}
+        />,
+      );
+      expect(html).toContain(
+        `<strong><span aria-hidden="true">${mark}</span><span class="sr-only">${kind}</span> ${name}</strong>`,
+      );
+      expect(html).toContain('title="Track kick"');
+      expect(html).not.toContain("operation-icon");
+    },
+  );
 
   it("shows the targeted Live track as a chip in its color", () => {
     const html = renderToStaticMarkup(
@@ -1809,8 +1845,9 @@ describe("desktop components", () => {
     );
     expect(subagent).toContain("operation-subagent");
     expect(subagent).toContain(
-      '<span class="operation-subagent-label" title="Run by sub-agent Compose">Compose</span><span class="operation-label">Read session</span>',
+      '<span class="operation-subagent-label" title="Run by sub-agent Compose">Compose</span><span class="operation-label" title="Read session">Read session</span>',
     );
+    expect(subagent).toContain('class="operation-action">Read</span>');
 
     const launch = renderToStaticMarkup(
       <OperationCard
@@ -1885,20 +1922,25 @@ describe("desktop components", () => {
     expect(html).not.toContain("The user rejected this tool call");
   });
 
-  it("classifies compact operation icons from tool names and labels", () => {
-    expect(operationPresentation("ableton_session", "Inspect")).toEqual({
-      type: "ableton",
-    });
-    expect(operationPresentation("shell_exec", "Run tests")).toEqual({
-      type: "terminal",
-    });
-    expect(operationPresentation(undefined, "Search project files")).toEqual({
-      type: "search",
-    });
-    expect(operationPresentation(undefined, "Process request")).toEqual({
-      type: "activity",
-    });
-  });
+  it.each([
+    ["ableton_tracks", "Track list", "list", "track", "Read"],
+    ["ableton_devices", "Filter cutoff", "set-parameter", "knob", "Edit"],
+    ["ableton_session_clips", "Inspect", "launch", "clip", "Play"],
+    ["ableton_session", "Inspect", undefined, "context", "Read"],
+    ["shell_exec", "Inspect tracks", undefined, "terminal", "Run"],
+    ["task", "Inspect tracks", undefined, "agent", "Delegate"],
+    [undefined, "Search project files", undefined, "search", "Read"],
+    ["ableton_midi_notes", "MIDI notes", "query", "clip", "Read"],
+    [undefined, "Process request", undefined, "bolt", undefined],
+  ])(
+    "presents %s / %s as object and action",
+    (tool, label, action, icon, tag) => {
+      expect(operationPresentation(tool, label!, action)).toEqual({
+        icon,
+        tag,
+      });
+    },
+  );
 
   it("renders an expandable Listening Event trigger card", () => {
     const html = renderToStaticMarkup(

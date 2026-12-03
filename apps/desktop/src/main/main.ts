@@ -96,6 +96,8 @@ async function clearSignalSecret(): Promise<void> {
 
 const legacyUserDataDirectory = app.getPath("userData");
 const legacyLogsDirectory = app.getPath("logs");
+// Set the menu/About name without changing the package identity used for storage.
+app.setName("Signature");
 const storageEnvironment =
   launchOptions.automation === undefined
     ? process.env

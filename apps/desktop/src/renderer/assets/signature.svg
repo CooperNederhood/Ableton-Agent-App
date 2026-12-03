@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="370" height="100" viewBox="0 0 370 100" role="img" aria-labelledby="title">
+  <title id="title">Signature — Find your sonic signature</title>
+  <style>
+    .ink { fill: #232322 }
+    @media (prefers-color-scheme: dark) { .ink { fill: #faf9f5 } }
+  </style>
+  <g class="ink">
+    <path transform="translate(-8 0) scale(1.6)" d="M7 35A25 25 0 0 1 55 22H37v7H24v6Zm1 5h21v-6h13v-7h14A25 25 0 0 1 8 40Z"/>
+    <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+      <text x="104" y="58" font-size="62" font-weight="600" letter-spacing="-3.4">Signature</text>
+      <text x="106" y="88" font-size="18">Find your sonic signature</text>
+    </g>
+  </g>
+</svg>

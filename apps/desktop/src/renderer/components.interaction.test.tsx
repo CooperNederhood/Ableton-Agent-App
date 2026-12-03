@@ -1790,7 +1790,7 @@ describe("desktop component interactions", () => {
       .mockResolvedValueOnce({
         state: "authentication-required",
         message:
-          "GitHub CLI is not authenticated. Run 'gh auth login', then restart Ableton Agent.",
+          "GitHub CLI is not authenticated. Run 'gh auth login', then restart Signature.",
       })
       .mockResolvedValueOnce({
         state: "authenticated",

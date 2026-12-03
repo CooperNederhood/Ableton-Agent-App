@@ -1,4 +1,4 @@
-# Ableton Agent docs
+# Signature docs
 
 A guide for engineers new to this repo. Each page explains one part of the
 app: what it is, why it exists, how it works, and where the code lives.

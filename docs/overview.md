@@ -1,6 +1,6 @@
 # Overview
 
-Ableton Agent is a music-production assistant for Ableton Live 11. You chat
+Signature is a music-production assistant for Ableton Live 11. You chat
 with an AI agent in a desktop app (or a terminal client). The agent can look
 at your open Live Set, make changes to it, and even listen to clips, all
 through typed, approval-gated tools.
@@ -12,7 +12,7 @@ The app is not an MCP server and doesn't use MCP to reach Live.
 
 ```mermaid
 flowchart TB
-  subgraph App["Ableton Agent app (Node.js)"]
+  subgraph App["Signature app (Node.js)"]
     UI["Desktop app (Electron + React)<br/>or CLI"]
     Core["Application core<br/>packages/application"]
     SDK["Copilot SDK session<br/>+ Ableton tools"]

@@ -574,13 +574,13 @@
         "box": {
           "id": "label",
           "maxclass": "comment",
-          "text": "Machine Listening - transparent stereo tap; capture controlled by Ableton Agent",
+          "text": "Machine Listening - transparent stereo tap; capture controlled by Signature",
           "numinlets": 1,
           "numoutlets": 0,
           "patching_rect": [
             10,
             350,
-            474,
+            450,
             22
           ],
           "presentation": 1,
@@ -1537,7 +1537,7 @@
         0
       ]
     },
-    "description": "On-demand native measurements. No audio recording. Capture controlled by Ableton Agent.",
+    "description": "On-demand native measurements. No audio recording. Capture controlled by Signature.",
     "dependency_cache": []
   }
 }

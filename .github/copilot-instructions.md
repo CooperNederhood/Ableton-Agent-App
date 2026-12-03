@@ -2,7 +2,7 @@
 
 ## The goal
 
-Ableton Agent lets a musician ask an AI agent to inspect, change, and listen to
+Signature lets a musician ask an AI agent to inspect, change, and listen to
 their Ableton Live 11 set. Every change should make that work more reliably for
 a real user sending real messages. Keep that goal in view; do not let process,
 guards, or bookkeeping become the work.

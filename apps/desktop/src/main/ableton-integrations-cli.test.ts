@@ -114,14 +114,13 @@ describe("integration CLI", () => {
   it("resolves packaged resources instead of requiring repository sources", () => {
     expect(
       integrationSourcePaths({
-        runtimeResourcesPath:
-          "/Applications/Ableton Agent.app/Contents/Resources",
+        runtimeResourcesPath: "/Applications/Signature.app/Contents/Resources",
       }),
     ).toEqual({
       payloadDirectory:
-        "/Applications/Ableton Agent.app/Contents/Resources/ableton-integrations",
+        "/Applications/Signature.app/Contents/Resources/ableton-integrations",
       remoteScriptSourcePath:
-        "/Applications/Ableton Agent.app/Contents/Resources/remote-script/AbletonAgent",
+        "/Applications/Signature.app/Contents/Resources/remote-script/AbletonAgent",
     });
   });
 

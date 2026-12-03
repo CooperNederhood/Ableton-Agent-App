@@ -6252,10 +6252,20 @@ export function Timeline({
       }}
     >
       {items.length === 0 && (
-        <EmptyState
-          title="Ready to create"
-          detail="Ask about the project, select context, or describe a production goal."
-        />
+        <div className="empty-state conversation-welcome">
+          <h1>
+            <img
+              src={new URL("./assets/signature.svg", import.meta.url).href}
+              alt="Signature — Find your sonic signature"
+              width="370"
+              height="100"
+            />
+          </h1>
+          <p>
+            Ask about the project, select context, or describe a production
+            goal.
+          </p>
+        </div>
       )}
       {items.map((item) =>
         item.itemType === "message" ? (
@@ -8215,7 +8225,7 @@ export function SettingsView({
             Always on top
           </label>
           <small>
-            Keep Ableton Agent visible above other apps, including across macOS
+            Keep Signature visible above other apps, including across macOS
             Spaces and over full-screen windows.
           </small>
           <label className="checkbox">
@@ -9483,7 +9493,7 @@ export function Composer({
           </p>
         )}
         <label className="sr-only" htmlFor="prompt">
-          Message the Ableton agent
+          Message the active agent
         </label>
         <textarea
           id="prompt"

@@ -145,12 +145,14 @@ test("launches the generated production application", async () => {
       }),
     });
     const runtime = await application.evaluate(({ app }) => ({
+      name: app.getName(),
       appPath: app.getAppPath(),
       isPackaged: app.isPackaged,
       resourcesPath: process.resourcesPath,
       electronVersion: process.versions.electron,
     }));
     expect(runtime.isPackaged).toBe(true);
+    expect(runtime.name).toBe("Signature");
     expect(runtime.electronVersion).toBe("43.8.10");
     expect(runtime.appPath).toMatch(/app\.asar$/u);
     await expect(
@@ -165,7 +167,7 @@ test("launches the generated production application", async () => {
 
     const window = await application.firstWindow();
     await window.waitForLoadState("domcontentloaded");
-    await expect(window).toHaveTitle("Ableton Agent");
+    await expect(window).toHaveTitle("Signature");
     await expect(
       window.getByRole("navigation", { name: "Application views" }),
     ).toBeVisible();

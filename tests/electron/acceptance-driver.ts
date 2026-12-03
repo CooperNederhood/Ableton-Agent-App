@@ -562,7 +562,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
     ).components.find(({ component }) => component === "remote-script")!;
     if (remoteScript.status !== "current")
       throw new Error(
-        `Installed Remote Script is ${remoteScript.status}, not the packaged candidate's copy (${remoteScript.destination}). Quit Live and every Ableton Agent copy, then run pnpm desktop:install:mac.`,
+        `Installed Remote Script is ${remoteScript.status}, not the packaged candidate's copy (${remoteScript.destination}). Quit Live and every Signature copy, then run pnpm desktop:install:mac.`,
       );
     this.#preservationPaths = new Set(
       staged.resources.map(({ target }) => target),
@@ -729,7 +729,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         if (requireLiveListeners && context.fixture.listenerBindings?.length) {
           if (state.outputs.status.state === "error")
             throw new Error(
-              `Listener service prerequisite: ${state.outputs.status.detail}. Quit every other Ableton Agent copy before running acceptance.`,
+              `Listener service prerequisite: ${state.outputs.status.detail}. Quit every other Signature copy before running acceptance.`,
             );
           const listeners = state.outputs.connections.filter(
             (entry) =>

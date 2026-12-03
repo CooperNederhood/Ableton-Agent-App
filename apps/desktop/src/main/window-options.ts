@@ -23,7 +23,7 @@ export function createWindowOptions(
     minWidth: 320,
     minHeight: 360,
     show: false,
-    title: "Ableton Agent",
+    title: "Signature",
     backgroundColor: "#101214",
     icon,
     alwaysOnTop,

@@ -33,7 +33,7 @@ from .system_commands import _safe_lom_getattr, _same_lom_object
 
 GLOBAL_HISTORY_WARNING = (
     "Undo and redo operate on Live's global history and may include changes "
-    "made outside Ableton Agent. Compound operations are not promised as "
+    "made outside Signature. Compound operations are not promised as "
     "atomic rollback."
 )
 MAX_JOBS = 128

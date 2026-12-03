@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const releaseRoot = join(repositoryRoot, "release");
-const applicationPath = "/Applications/Ableton Agent.app";
+const applicationPath = "/Applications/Signature.app";
 
 export function parseInstallArguments(argv) {
   const options = {
@@ -42,7 +42,7 @@ export function desktopProcesses(processTable) {
     .map((line) => line.trim())
     .filter(
       (line) =>
-        line.includes("/Ableton Agent.app/Contents/MacOS/Ableton Agent") &&
+        /\/Signature\.app\/Contents\/MacOS\/Signature(?:\s|$)/u.test(line) &&
         !line.includes("--type="),
     );
 }
@@ -91,7 +91,7 @@ function assertProcessesStopped() {
   const desktop = desktopProcesses(table);
   if (desktop.length > 0) {
     throw new Error(
-      `Quit every Ableton Agent copy before installing:\n${desktop.join("\n")}`,
+      `Quit every Signature copy before installing:\n${desktop.join("\n")}`,
     );
   }
   const live = liveProcesses(table);
@@ -156,15 +156,15 @@ async function packageHostApplication() {
   const packagedPath = join(
     releaseRoot,
     hostPackageDirectory(hostArchitecture),
-    "Ableton Agent.app",
+    "Signature.app",
   );
   await access(packagedPath);
   return packagedPath;
 }
 
 async function installApplication(packagedPath) {
-  const stagingPath = `/Applications/.Ableton Agent.app.install-${process.pid}`;
-  const previousPath = `/Applications/.Ableton Agent.app.previous-${process.pid}`;
+  const stagingPath = `/Applications/.Signature.app.install-${process.pid}`;
+  const previousPath = `/Applications/.Signature.app.previous-${process.pid}`;
   await rm(stagingPath, { recursive: true, force: true });
   await rm(previousPath, { recursive: true, force: true });
   run("ditto", [packagedPath, stagingPath]);
@@ -211,7 +211,7 @@ async function verifyLaunch() {
     const exactProcess = processTable()
       .split("\n")
       .some((line) =>
-        line.trim().endsWith(`${applicationPath}/Contents/MacOS/Ableton Agent`),
+        line.trim().endsWith(`${applicationPath}/Contents/MacOS/Signature`),
       );
     if (exactProcess) return;
   }
@@ -268,7 +268,7 @@ export async function installDesktopMacos(
             applicationPath,
             "Contents",
             "MacOS",
-            "Ableton Agent",
+            "Signature",
           ),
         },
       },

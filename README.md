@@ -1,4 +1,4 @@
-# Ableton Agent App
+# ![Signature — Find your sonic signature](apps/desktop/src/renderer/assets/signature.svg)
 
 An Ableton-specific AI agent built with the GitHub Copilot SDK. It can inspect
 and safely modify an open Ableton Live Set through a reference CLI or a
@@ -177,7 +177,7 @@ updates the portable repository template; installation is a separate explicit
 step so repository publishing cannot overwrite in-progress Max work.
 
 This repository-level agent is separate from the production assistant embedded
-in the Ableton Agent App. The local path also is not available to
+in Signature. The local path also is not available to
 GitHub-hosted or cloud agents; those environments require the knowledge to be
 exposed remotely or copied into their workspace.
 
@@ -218,8 +218,8 @@ without saving.
 ## Agent-driven desktop UX testing
 
 This workflow lets a Copilot coding agent send a user message to the real,
-visible Ableton Agent desktop app. Copilot can then use computer-use to inspect
-and capture screenshots of both Ableton Agent and Ableton Live.
+visible Signature desktop app. Copilot can then use computer-use to inspect
+and capture screenshots of both Signature and Ableton Live.
 
 The automation profile is a dedicated Electron data directory. It does not need
 to exist before the first launch; Desktop creates it automatically. Keeping it
@@ -293,9 +293,9 @@ Run these commands from the repository root.
 6. Ask Copilot to drive and inspect the workflow:
 
    ```text
-   Use send_user_message to tell the running Ableton Agent app:
+   Use send_user_message to tell the running Signature app:
    "Create a MIDI track with a simple four-on-the-floor drum pattern."
-   Then use computer-use to inspect Ableton Agent and Ableton Live,
+   Then use computer-use to inspect Signature and Ableton Live,
    capture screenshots, and verify the result end to end.
    ```
 

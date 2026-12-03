@@ -1,8 +1,8 @@
 {
   "name": "@ableton-agent/desktop",
   "version": "0.1.0",
-  "description": "Ableton Agent desktop application",
-  "author": "Ableton Agent contributors",
+  "description": "Signature desktop application",
+  "author": "Signature contributors",
   "private": true,
   "type": "module",
   "main": "dist/main/main.js",

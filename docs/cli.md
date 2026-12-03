@@ -1,6 +1,6 @@
 # CLI
 
-The CLI (`apps/cli`) is a terminal client for Ableton Agent. It uses the same
+The CLI (`apps/cli`) is a terminal client for Signature. It uses the same
 agent core, tools, and Ableton bridge as the [desktop app](desktop-app.md),
 with no Electron. It is the quickest way to check the connection to Live, look
 at a Set, run a one-off prompt from a script, and drive real-Live smoke tests.

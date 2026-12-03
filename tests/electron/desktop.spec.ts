@@ -1274,7 +1274,7 @@ for (const action of [
           window.getByRole("button", { name: "Stop agent", exact: true }),
         ).toHaveCount(0);
         await window
-          .getByRole("textbox", { name: "Message the Ableton agent" })
+          .getByRole("textbox", { name: "Message the active agent" })
           .fill("Next request");
         await expect(
           window.getByRole("button", { name: "Send message", exact: true }),
@@ -1417,7 +1417,7 @@ test("normal startup advertises metric listening and keeps producer credentials 
   });
   try {
     const window = await application.firstWindow();
-    await expect(window).toHaveTitle("Ableton Agent");
+    await expect(window).toHaveTitle("Signature");
     await expect
       .poll(async () => {
         try {
@@ -1487,7 +1487,7 @@ test("launches the built desktop contract securely", async () => {
         return preferences.abletonPort;
       })
       .toBe(Number(environment.ABLETON_AGENT_PORT));
-    await expect(window).toHaveTitle("Ableton Agent");
+    await expect(window).toHaveTitle("Signature");
     await expect(
       window.getByRole("navigation", { name: "Application views" }),
     ).toBeVisible();
@@ -1526,7 +1526,7 @@ test("launches the built desktop contract securely", async () => {
       .click();
     await expect(window.locator("#application-toolbar")).toBeVisible();
     const composer = window.getByRole("textbox", {
-      name: "Message the Ableton agent",
+      name: "Message the active agent",
     });
     await composer.fill("Keep this draft");
     const views = window.getByRole("navigation", { name: "Application views" });
@@ -1942,13 +1942,23 @@ test("supports a terminal-sized chat-only window", async () => {
     });
 
     expect(size).toEqual([320, 360]);
+    const welcomeLogo = window.getByRole("img", {
+      name: "Signature — Find your sonic signature",
+    });
+    await expect(welcomeLogo).toBeInViewport({ ratio: 1 });
+    expect(
+      await welcomeLogo.evaluate(
+        (element) =>
+          element instanceof HTMLImageElement && element.naturalWidth > 0,
+      ),
+    ).toBe(true);
     await expect(
       window.getByRole("region", {
         name: "Conversation and operation timeline",
       }),
     ).toBeVisible();
     const composer = window.getByRole("textbox", {
-      name: "Message the Ableton agent",
+      name: "Message the active agent",
     });
     await expect(composer).toBeVisible();
     await composer.fill("Compact chat");
@@ -2097,7 +2107,7 @@ test("renders plan.md in the Inspector and routes composer approval through IPC"
       agentInstanceId,
     );
     const composer = window.getByRole("textbox", {
-      name: "Message the Ableton agent",
+      name: "Message the active agent",
     });
     await composer.fill("Preserve this ordinary draft");
     await window

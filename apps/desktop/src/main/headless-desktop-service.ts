@@ -1181,7 +1181,7 @@ export class HeadlessDesktopService implements DesktopService {
         message:
           this.options.copilotCliAvailable === false
             ? "GitHub CLI was not found. Install GitHub CLI and run 'gh auth login'."
-            : "GitHub CLI is not authenticated. Run 'gh auth login', then restart Ableton Agent.",
+            : "GitHub CLI is not authenticated. Run 'gh auth login', then restart Signature.",
       });
       enqueueLifecycle("desktop.copilot_auth_check.completed", {
         spanId: randomUUID(),
@@ -5190,7 +5190,7 @@ export class HeadlessDesktopService implements DesktopService {
       if (!this.#acceptingActions) {
         throw new AgentSendTransitionError(
           "service_stopping",
-          "Ableton Agent stopped while waiting for the Live Set transition. The message was not sent; retry after restarting the app.",
+          "Signature stopped while waiting for the Live Set transition. The message was not sent; retry after restarting the app.",
         );
       }
       this.#enqueueAgentSendTransitionEvent(

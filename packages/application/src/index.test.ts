@@ -2052,7 +2052,7 @@ describe("CopilotAgentService", () => {
     expect(config?.customAgents).toEqual([
       {
         name: "default-agent",
-        displayName: "Ableton Agent",
+        displayName: "Signature",
         description:
           "Primary Ableton Live production assistant for the current session.",
         prompt:

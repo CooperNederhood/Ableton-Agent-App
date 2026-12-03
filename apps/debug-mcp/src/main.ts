@@ -31,9 +31,9 @@ export function createDebugMcpServer(descriptorPath: string): McpServer {
   server.registerTool(
     "send_user_message",
     {
-      title: "Send Ableton Agent user message",
+      title: "Send Signature user message",
       description:
-        "Send a plain user message to the currently selected agent in the running visible Ableton Agent desktop app.",
+        "Send a plain user message to the currently selected agent in the running visible Signature desktop app.",
       inputSchema: {
         message: z.string().trim().min(1).max(16_000),
         expectedTarget: automationTargetIdentitySchema.optional(),

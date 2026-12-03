@@ -1,6 +1,6 @@
 ---
 name: frontend-design
-description: Follow the Ableton Agent desktop design system (Style A, Live 11 light theme) for any renderer UI change — tokens, color meanings, icons, copy, accessibility, and a visual check.
+description: Follow the Signature desktop design system (Style A, Live 11 light theme) for any renderer UI change — tokens, color meanings, icons, copy, accessibility, and a visual check.
 ---
 
 # Frontend design

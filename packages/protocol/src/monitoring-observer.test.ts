@@ -46,6 +46,37 @@ describe("MonitoringObserver", () => {
     });
   });
 
+  it("holds at most 32 bars while one 4-bar loop gives way to another", () => {
+    const target = observer();
+    const a = [1, 2, 3, 4];
+    const b = [11, 12, 13, 14];
+    const held: number[] = [];
+    const episodes = [...repeat(a, 32), ...repeat(b, 32)].flatMap(
+      (features, index) => {
+        const bar = index + 1;
+        const result = target
+          .observeBar({ bar, songBeat: index * 4, features })
+          .map((episode) => ({
+            ...episode,
+            at: bar,
+            pattern: target.pattern.map(({ features: f }) => f),
+            previous: target.previousPattern.map(({ features: f }) => f),
+          }));
+        held.push(target.heldBars);
+        return result;
+      },
+    );
+    expect(episodes.map((e) => [e.kind, e.at])).toEqual([
+      ["pattern-established", 8],
+      ["pattern-changed", 34],
+      ["pattern-established", 40],
+    ]);
+    expect(episodes[0]!.pattern).toEqual(a);
+    expect(episodes[1]).toMatchObject({ bar: 33, previous: a });
+    expect(episodes[2]).toMatchObject({ pattern: b, previous: a });
+    expect(Math.max(...held)).toBeLessThanOrEqual(32);
+  });
+
   it("prefers the shortest repeating period and tracks multi-bar patterns by phase", () => {
     const target = observer();
     const episodes = feed(target, [

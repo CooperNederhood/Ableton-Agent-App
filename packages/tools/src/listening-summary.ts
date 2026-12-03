@@ -1,4 +1,8 @@
 import type {
+  ListeningFeature,
+  ListeningSummaryContent,
+} from "@ableton-agent/protocol";
+import type {
   ListeningAnalysisFeature,
   ListeningSummary,
 } from "./listening-feature-views.js";
@@ -12,14 +16,44 @@ const EPSILON = 1e-8;
 const round = (value: number | null) =>
   value === null ? null : Number(value.toPrecision(4));
 
+/** One derived feature and the beat span it was measured over. */
+export interface ListeningSummaryInput {
+  readonly record: { readonly feature: ListeningFeature };
+  readonly segment: {
+    readonly startBeat: number;
+    readonly endBeat: number;
+    readonly alignment?: { readonly barOriginBeat: number } | null | undefined;
+  };
+}
+
 export function projectListeningSummary(
   base: Pick<ListeningSummary, "source" | "readTarget" | "status" | "reason">,
   views: readonly ListeningAnalysisFeature[],
   budget: number,
   signal?: AbortSignal,
 ): ListeningSummary {
-  const { startBeat, endBeat } = base.readTarget.range;
-  const result: ListeningSummary = {
+  return summarizeListeningFeatures(
+    base,
+    base.readTarget.range,
+    views,
+    budget,
+    signal,
+  );
+}
+
+/**
+ * Summarizes features over a beat range within a byte budget. Explicit listens
+ * summarize a stored capture; monitors summarize the pattern bars they hold.
+ */
+export function summarizeListeningFeatures<B extends object>(
+  base: B,
+  range: { readonly startBeat: number; readonly endBeat: number },
+  views: readonly ListeningSummaryInput[],
+  budget: number,
+  signal?: AbortSignal,
+): B & ListeningSummaryContent {
+  const { startBeat, endBeat } = range;
+  const result: B & ListeningSummaryContent = {
     ...base,
     grid: null,
     peakAmplitude: null,
@@ -134,7 +168,7 @@ export function projectListeningSummary(
   for (let stride = 1; ; stride *= 2) {
     const binCount = Math.ceil(count / stride);
     if (binCount > 2048) continue;
-    const grid: NonNullable<ListeningSummary["grid"]> = {
+    const grid: NonNullable<ListeningSummaryContent["grid"]> = {
       startBeat,
       firstBinBeats: cells[Math.min(count, stride) - 1]!.endBeat - startBeat,
       stepBeats: STEP * stride,

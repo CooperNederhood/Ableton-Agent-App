@@ -214,6 +214,7 @@ type PatternState = Extract<
 
 function patternState(update: MonitoringUpdate): PatternState {
   const { episode } = update;
+  const listen = update.listen === undefined ? {} : { listen: update.listen };
   switch (episode.kind) {
     case "pattern-established":
       return {
@@ -221,6 +222,7 @@ function patternState(update: MonitoringUpdate): PatternState {
         bar: episode.bar,
         periodBars: episode.periodBars,
         patternVersion: episode.patternVersion,
+        ...listen,
       };
     case "fill":
       return {
@@ -233,6 +235,7 @@ function patternState(update: MonitoringUpdate): PatternState {
         episode: episode.kind,
         bar: episode.bar,
         patternVersion: episode.previousPatternVersion,
+        ...listen,
       };
     case "uncertain":
     case "closed":

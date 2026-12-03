@@ -67,7 +67,7 @@ import {
   createMonitoringController,
   type MonitoringPassPlan,
 } from "./monitoring-controller.js";
-import { monitoringPassBars } from "./monitoring-stream.js";
+import { MONITORING_METRICS, monitoringPassBars } from "./monitoring-stream.js";
 import type {
   ListeningRuntimeDependencies,
   ListeningRuntimeHost,
@@ -1991,7 +1991,7 @@ export function createListeningRuntimeHost(
           const track = snapshot.inspection.listeners[index]!.binding.track;
           const targetIndex = track.kind === "master" ? null : track.index;
           return createMetricCaptureBinding({
-            requestedMetrics: ["mel-bands"],
+            requestedMetrics: [...MONITORING_METRICS],
             launchWaitMs,
             descriptor,
             tempoBpm: plan.alignment.tempoBpm,

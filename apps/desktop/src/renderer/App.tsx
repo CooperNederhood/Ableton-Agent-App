@@ -3268,13 +3268,6 @@ export function Workspace({
         data-mode={planMode ? "plan" : "interactive"}
         aria-label="Conversation and operation timeline"
       >
-        {planMode && (
-          <div className="plan-mode-banner" role="status">
-            <Icon name="plan" />
-            <strong>Plan mode</strong>
-            <span>· the agent will propose, not change Live</span>
-          </div>
-        )}
         <Timeline state={state} scrollPositions={timelineScrollPositions} />
         {composer}
       </section>
@@ -9360,6 +9353,8 @@ export function Composer({
   const context = contextForSelection(state);
   const activeAgent = selectedAgentInstance(state);
   const agentMode = activeAgent?.mode ?? "interactive";
+  const modeLabel = agentMode === "plan" ? "Plan" : "Interactive";
+  const nextModeLabel = agentMode === "plan" ? "Interactive" : "Plan";
   const workspace = selectedAgentWorkspace(state);
   const activeBusy =
     busy ||
@@ -9428,55 +9423,7 @@ export function Composer({
   };
   return (
     <footer className="composer" data-mode={agentMode}>
-      <div className="context-chips" aria-label="Prompt context">
-        <span>Context</span>
-        {context.length === 0 ? (
-          <em>None — agent will inspect as needed</em>
-        ) : (
-          context.map((chip) => (
-            <button
-              type="button"
-              key={chip.id}
-              className="track-chip"
-              style={
-                {
-                  "--track-color":
-                    contextChipTrackColor(state, chip) ?? "var(--track-none)",
-                } as CSSProperties
-              }
-              title="Remove context"
-              aria-label={`Remove ${chip.kind} ${chip.label} from context`}
-              onClick={() => dispatch({ type: "remove-context", chip })}
-            >
-              {chip.kind}: {chip.label} ×
-            </button>
-          ))
-        )}
-      </div>
       <form onSubmit={(event) => void onSubmit(event)}>
-        {activeAgent !== undefined && (
-          <div
-            className="mode-switch"
-            role="radiogroup"
-            aria-label="Agent mode"
-            title="Press Shift+Tab to switch mode"
-          >
-            {(["plan", "interactive"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={agentMode === mode}
-                className={`composer-mode-button ${mode} ${agentMode === mode ? "selected" : ""}`}
-                disabled={unavailable || activeBusy}
-                onClick={() => changeMode(mode)}
-              >
-                <Icon name={mode === "plan" ? "plan" : "bolt"} />
-                {mode === "plan" ? "Plan" : "Interactive"}
-              </button>
-            ))}
-          </div>
-        )}
         <SlashCompletionSuggestions
           entries={slashSuggestions}
           selected={selectedSuggestion}
@@ -9511,19 +9458,55 @@ export function Composer({
                   ? `Ask ${activeAgent.label}… (/ for skills)`
                   : "Ask using the demo adapter, or connect to Ableton…"
           }
-          rows={2}
+          rows={5}
         />
         <div className="composer-actions">
-          {activeAgent !== undefined ? (
-            <small className="composer-mode-hint">
-              {agentMode === "plan"
-                ? "Plan · the agent writes a plan you can review in the Inspector. ⇧Tab to switch."
-                : activeAgent.autoApprove
-                  ? "Interactive · YOLO on: edits run without asking. /yolo off to stop."
-                  : "Interactive · the agent can edit your Live set. ⇧Tab to switch."}
-            </small>
-          ) : (
-            <span />
+          {activeAgent !== undefined && (
+            <button
+              type="button"
+              className="composer-mode-button"
+              aria-label={`${modeLabel} mode. Switch to ${nextModeLabel}`}
+              title={`${agentMode === "plan" ? "Plan: no Live edits" : "Interactive: can edit Live"}. Switch to ${nextModeLabel} (⇧Tab)`}
+              disabled={unavailable || activeBusy}
+              onClick={() =>
+                changeMode(agentMode === "plan" ? "interactive" : "plan")
+              }
+            >
+              <Icon name={agentMode === "plan" ? "plan" : "bolt"} />
+              {modeLabel}
+            </button>
+          )}
+          {agentMode === "interactive" && activeAgent?.autoApprove && (
+            <strong title="Edits run without asking. Use /yolo off to stop.">
+              YOLO on
+            </strong>
+          )}
+          {context.length > 0 && (
+            <div
+              className="context-chips"
+              role="group"
+              aria-label="Prompt context"
+            >
+              {context.map((chip) => (
+                <button
+                  type="button"
+                  key={chip.id}
+                  className="track-chip"
+                  style={
+                    {
+                      "--track-color":
+                        contextChipTrackColor(state, chip) ??
+                        "var(--track-none)",
+                    } as CSSProperties
+                  }
+                  title={`Remove ${chip.kind}: ${chip.label}`}
+                  aria-label={`Remove ${chip.kind} ${chip.label} from context`}
+                  onClick={() => dispatch({ type: "remove-context", chip })}
+                >
+                  {chip.label} ×
+                </button>
+              ))}
+            </div>
           )}
           {submitting ? (
             <button

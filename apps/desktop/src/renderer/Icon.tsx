@@ -52,6 +52,26 @@ const ICONS = {
   ),
   bolt: <path d="M13 2.5L4.5 14H11l-1 7.5L19.5 10H13z" />,
   wave: <path d="M2 12h3l2-6 3 12 3-9 2 5 2-2h5" />,
+  clip: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="1" />
+      <path d="m9 8 6 4-6 4z" fill="currentColor" />
+    </>
+  ),
+  transport: <path d="m4 5 10 7-10 7zM18 5v14" />,
+  terminal: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m6 8 4 4-4 4m7 0h4" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="10" cy="10" r="6" />
+      <path d="m15 15 6 6" />
+    </>
+  ),
+  file: <path d="M5 3h9l5 5v13H5zM14 3v6h5" />,
   knob: (
     <>
       <circle cx="12" cy="12" r="8" />

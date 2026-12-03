@@ -3668,13 +3668,10 @@ describe("CopilotAgentService managed sessions", () => {
               invocation,
             ),
           ).resolves.toMatchObject({ kind: "approve-once" });
-          expect(approve).toHaveBeenCalledExactlyOnceWith(
-            expect.objectContaining({
-              arguments: expect.objectContaining({
-                listenerIds: ["new-listener"],
-              }),
-            }),
-          );
+          expect(approve).toHaveBeenCalledTimes(1);
+          expect(approve.mock.calls[0]).toMatchObject([
+            { arguments: { listenerIds: ["new-listener"] } },
+          ]);
         }
       } finally {
         await service.stop();

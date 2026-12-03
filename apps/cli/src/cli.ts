@@ -706,7 +706,8 @@ export async function runCommand(
   if (command.name === "help") {
     io.write(
       [
-        "Ableton Agent",
+        "Signature",
+        "Find your sonic signature",
         "",
         "Usage:",
         "  ableton-agent chat",
@@ -1753,7 +1754,7 @@ export async function runInteractive(
         presentation.rich
           ? renderMarkdown(
               [
-                "# Ableton Agent",
+                "# Signature",
                 "",
                 `${status.state === "connected" ? "✓" : "!"} Ableton: **${status.state}**${
                   status.state === "connected"
@@ -1765,7 +1766,7 @@ export async function runInteractive(
               ].join("\n"),
               presentation,
             )
-          : "Ableton Agent chat. Type /help for commands.",
+          : "Signature chat. Type /help for commands.",
       );
     }
     while (true) {

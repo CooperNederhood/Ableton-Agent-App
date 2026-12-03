@@ -2129,9 +2129,7 @@ describe("CLI", () => {
     );
 
     expect(exitCode).toBe(0);
-    expect(out.lines).not.toContain(
-      "Ableton Agent chat. Type /help for commands.",
-    );
+    expect(out.lines).not.toContain("Signature chat. Type /help for commands.");
     expect(out.lines).toContain("Ableton: connected");
     expect(out.lines).toContain("assistant reply");
   });
@@ -2154,7 +2152,7 @@ describe("CLI", () => {
       { quiet: false },
     );
 
-    expect(out.lines).toContain("Ableton Agent chat. Type /help for commands.");
+    expect(out.lines).toContain("Signature chat. Type /help for commands.");
   });
 
   it("passes quiet through runCommand for chat, suppressing the banner", async () => {
@@ -2170,9 +2168,7 @@ describe("CLI", () => {
     );
 
     expect(exitCode).toBe(0);
-    expect(out.lines).not.toContain(
-      "Ableton Agent chat. Type /help for commands.",
-    );
+    expect(out.lines).not.toContain("Signature chat. Type /help for commands.");
   });
 });
 

@@ -4203,6 +4203,15 @@ kbd {
 .presentation-state p {
   max-width: 500px;
 }
+.conversation-welcome h1 {
+  margin: 0;
+  width: min(100%, 260px);
+}
+.conversation-welcome img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
 .presentation-state {
   height: 100%;
 }

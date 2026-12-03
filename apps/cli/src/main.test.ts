@@ -56,7 +56,7 @@ describe("main entry point exit-code mapping", () => {
   it("returns SUCCESS for the help command", () => {
     const result = runCli(["help"]);
     expect(result.status).toBe(EXIT_CODES.SUCCESS);
-    expect(result.stdout).toContain("Ableton Agent");
+    expect(result.stdout).toContain("Signature");
     expect(result.stdout).toContain("--quiet");
   });
 

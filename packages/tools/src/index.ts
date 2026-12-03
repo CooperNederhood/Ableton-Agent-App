@@ -1145,7 +1145,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const liveHistoryTool = defineTool("ableton_live_history", {
     description:
-      "Inspects or invokes Live's global undo/redo history. Undo and redo require the exact global-history confirmation because they can affect changes made outside Ableton Agent.",
+      "Inspects or invokes Live's global undo/redo history. Undo and redo require the exact global-history confirmation because they can affect changes made outside Signature.",
     parameters: liveHistoryOperationParamsSchema,
     handler: async (params) =>
       verifyOperationResultAction(

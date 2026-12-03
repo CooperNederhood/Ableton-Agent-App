@@ -1460,7 +1460,7 @@ function waitForSessionCompletion(session: CopilotSessionAdapter): {
 
 const DEFAULT_AGENT_INSTANCE_KEY = "__default__";
 const DEFAULT_AGENT_DEFINITION_NAME = "default-agent";
-const DEFAULT_AGENT_LABEL = "Ableton Agent";
+const DEFAULT_AGENT_LABEL = "Signature";
 const DEFAULT_AGENT_DESCRIPTION =
   "Primary Ableton Live production assistant for the current session.";
 const DEFAULT_AGENT_PROMPT =

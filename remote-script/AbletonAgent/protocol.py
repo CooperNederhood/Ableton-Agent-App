@@ -1,4 +1,4 @@
-"""Dependency-free framing for communication with the Ableton Agent app."""
+"""Dependency-free framing for communication with the Signature app."""
 
 from __future__ import absolute_import, print_function, unicode_literals
 

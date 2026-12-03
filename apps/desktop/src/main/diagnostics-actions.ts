@@ -30,7 +30,7 @@ export function formatDiagnosticsSummary(
     .map((check) => `${check.status.toUpperCase()}: ${check.label}`)
     .join("\n");
   return [
-    "Ableton Agent diagnostics",
+    "Signature diagnostics",
     `Storage: ${report.storage.profile} (${report.storage.root})`,
     `Logging: ${report.logging.level} (${report.logging.fileName})`,
     `Checks: ${counts.pass} pass, ${counts.warn} warning, ${counts.fail} failed`,

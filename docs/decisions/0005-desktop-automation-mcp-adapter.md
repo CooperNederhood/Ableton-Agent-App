@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Copilot coding agents can launch Ableton Live and the Ableton Agent desktop app
+Copilot coding agents can launch Ableton Live and the Signature desktop app
 and inspect their windows with computer-use. They also need to submit a user
 message into the already running, visible desktop session so UX and Live
 behavior can be diagnosed end to end.

@@ -31,7 +31,7 @@ export function packagedResources(directory: string): string {
   return join(
     resolve("release"),
     directory,
-    "Ableton Agent.app",
+    "Signature.app",
     "Contents",
     "Resources",
   );
@@ -60,10 +60,10 @@ export async function packagedExecutable(
     const executable = join(
       root,
       directory,
-      "Ableton Agent.app",
+      "Signature.app",
       "Contents",
       "MacOS",
-      "Ableton Agent",
+      "Signature",
     );
     try {
       await access(executable);
@@ -79,7 +79,7 @@ export async function packagedExecutable(
     }
   }
   throw new Error(
-    `No packaged Ableton Agent executable for ${architecture} was found under ${root}. Run 'pnpm desktop:dist' first.`,
+    `No packaged Signature executable for ${architecture} was found under ${root}. Run 'pnpm desktop:dist' first.`,
   );
 }
 

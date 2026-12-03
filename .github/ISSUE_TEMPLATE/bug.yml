@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible Ableton Agent failure
+description: Report a reproducible Signature failure
 title: "[Bug]: "
 labels: ["bug"]
 body:

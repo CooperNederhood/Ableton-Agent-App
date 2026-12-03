@@ -1,6 +1,6 @@
 # Desktop app
 
-The desktop app (`apps/desktop`) is the main way people use Ableton Agent. It is
+The desktop app (`apps/desktop`) is the main way people use Signature. It is
 an Electron app with a React UI: you chat with agents, watch their tool
 activity, approve changes to your Live Set, and inspect history. It runs the
 same agent core as the [CLI](cli.md); it just adds a visual layer on top.

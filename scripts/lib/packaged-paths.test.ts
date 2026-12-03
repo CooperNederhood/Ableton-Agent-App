@@ -52,10 +52,10 @@ describe("shared packaged executable discovery", () => {
     const executable = join(
       directory,
       "mac-arm64",
-      "Ableton Agent.app",
+      "Signature.app",
       "Contents",
       "MacOS",
-      "Ableton Agent",
+      "Signature",
     );
     await mkdir(join(executable, ".."), { recursive: true });
     await writeFile(executable, "test only");

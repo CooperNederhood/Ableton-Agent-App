@@ -108,7 +108,7 @@ describe("macOS desktop installer", () => {
       "studio",
     ]);
     expect(
-      integrationInstallArguments(options, "/tmp/Ableton Agent.app", "trace"),
+      integrationInstallArguments(options, "/tmp/Signature.app", "trace"),
     ).toEqual([
       "--filter",
       "@ableton-agent/desktop",
@@ -116,7 +116,7 @@ describe("macOS desktop installer", () => {
       "update",
       "--confirm",
       "--resources",
-      "/tmp/Ableton Agent.app/Contents/Resources",
+      "/tmp/Signature.app/Contents/Resources",
       "--trace-id",
       "trace",
       "--correlation-id",
@@ -157,13 +157,13 @@ describe("macOS desktop installer", () => {
 
   it("detects every main desktop copy without matching helper processes", () => {
     const table = [
-      "101 /Applications/Ableton Agent.app/Contents/MacOS/Ableton Agent",
-      "102 /tmp/Ableton Agent.app/Contents/MacOS/Ableton Agent",
-      "103 /Applications/Ableton Agent.app/Contents/Frameworks/Ableton Agent Helper.app/Contents/MacOS/Ableton Agent Helper --type=renderer",
+      "101 /Applications/Signature.app/Contents/MacOS/Signature",
+      "102 /tmp/Signature.app/Contents/MacOS/Signature",
+      "103 /Applications/Signature.app/Contents/Frameworks/Signature Helper.app/Contents/MacOS/Signature Helper --type=renderer",
     ].join("\n");
     expect(desktopProcesses(table)).toEqual([
-      "101 /Applications/Ableton Agent.app/Contents/MacOS/Ableton Agent",
-      "102 /tmp/Ableton Agent.app/Contents/MacOS/Ableton Agent",
+      "101 /Applications/Signature.app/Contents/MacOS/Signature",
+      "102 /tmp/Signature.app/Contents/MacOS/Signature",
     ]);
   });
 

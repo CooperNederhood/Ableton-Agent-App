@@ -1,7 +1,7 @@
 appId: com.abletonagent.desktop
-productName: Ableton Agent
+productName: Signature
 protocols:
-  - name: Ableton Agent
+  - name: Signature
     schemes:
       - ableton-agent
 asar: true

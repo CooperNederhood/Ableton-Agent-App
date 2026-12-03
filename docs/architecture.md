@@ -1,6 +1,6 @@
 # Architecture
 
-Ableton Agent is a TypeScript monorepo plus a small Python package that runs
+Signature is a TypeScript monorepo plus a small Python package that runs
 inside Ableton Live 11. The TypeScript side hosts a GitHub Copilot SDK agent
 and the tools it can call. The Python side is the only code that touches Live
 itself. This page is a map: which folder does what, which processes run, and

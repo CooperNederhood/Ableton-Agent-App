@@ -1,5 +1,6 @@
 export * from "./compatibility.js";
 export * from "./errors.js";
+export * from "./lfo-rate.js";
 export * from "./product-versions.generated.js";
 export type {
   IntegrationDeviceId,

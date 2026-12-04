@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { lfoRateHz, lfoRatePosition } from "@ableton-agent/shared";
 import { prepareModulationTarget } from "./modulation.js";
 import { placeSignatureLfo } from "./installed-device.js";
 import { modulationSettingsSchema } from "./grouped-tool-schemas.js";
@@ -50,6 +51,22 @@ const page = {
   ],
 };
 const range = { low: 0.25, high: 0.75 };
+
+it("translates between tool Hz and the stock Live 11 Rate dial in both directions", () => {
+  // Display readbacks from a full-range rack macro mapped to stock Freq Rate.
+  for (const [position, hz, decimals] of [
+    [0, 0, 2],
+    [0.125, 0.16, 2],
+    [0.25, 0.99, 2],
+    [0.5, 6.3, 2],
+    [0.75, 18.6, 1],
+    [0.9375, 33.7, 1],
+    [1, 40, 1],
+  ] as const) {
+    expect(lfoRateHz(position)).toBeCloseTo(hz, decimals);
+    expect(lfoRatePosition(lfoRateHz(position))).toBeCloseTo(position, 10);
+  }
+});
 
 it("keeps a bipolar offset independent of the approved mapping limits", () => {
   const settings = {

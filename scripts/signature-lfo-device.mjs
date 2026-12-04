@@ -3,6 +3,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename } from "node:path";
 import { decodeAmxd, encodeAmxd, freezeAmxd } from "./max-device-publisher.mjs";
 import { genDocument } from "../max-patches/audio-listener/native-source.mjs";
+import {
+  lfoRateExponent,
+  lfoRateMaxHz,
+} from "../packages/shared/dist/lfo-rate.js";
 
 export const lfoDeviceFile = "Signature LFO.amxd";
 export async function buildSignatureLfo() {
@@ -75,6 +79,7 @@ export async function buildSignatureLfo() {
           parameter_shortname: ui?.label ?? name,
           parameter_type: choices ? 2 : integer ? 1 : 0,
           ...(ui && !choices && { parameter_unitstyle: id === "free" ? 3 : 1 }),
+          ...(id === "free" && { parameter_exponent: lfoRateExponent }),
           ...(ui?.percent && {
             parameter_unitstyle: 9,
             parameter_units: "%0.0f %%",
@@ -93,7 +98,7 @@ export async function buildSignatureLfo() {
     choices: ["Sine", "Up", "Down", "Triangle", "Square", "Random", "Bin"],
     rect: [4, 90, 62, 16],
   });
-  parameter("free", "Rate Hz", 0.01, 30, 0.6, false, {
+  parameter("free", "Rate Hz", 0, lfoRateMaxHz, 0.6, false, {
     label: "Rate",
     rect: [2, 114, 44, 50],
   });

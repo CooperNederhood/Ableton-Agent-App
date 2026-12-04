@@ -1,3 +1,4 @@
+import { lfoRateMaxHz } from "@ableton-agent/shared";
 import {
   createArrangementMidiClipParamsSchema,
   createCuePointParamsSchema,
@@ -370,7 +371,7 @@ export const modulationSettingsSchema = z
     clock: z.discriminatedUnion("mode", [
       z.strictObject({
         mode: z.literal("free"),
-        hz: z.number().min(0.01).max(30),
+        hz: z.number().min(0).max(lfoRateMaxHz),
       }),
       z.strictObject({
         mode: z.literal("sync"),

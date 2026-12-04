@@ -3,6 +3,11 @@ import type {
   SetDeviceParameterParams,
 } from "@ableton-agent/protocol";
 import type { AbletonToolServices } from "./index.js";
+import {
+  lfoRateHz,
+  lfoRateMaxHz,
+  lfoRatePosition,
+} from "@ableton-agent/shared";
 import { lfoWaveforms } from "./grouped-tool-schemas.js";
 import type {
   ModulationParams,
@@ -204,7 +209,9 @@ export async function runModulation(
     await write("Sync", clock.mode === "sync" ? 1 : 0);
     await write(
       clock.mode === "sync" ? "Beats" : "Rate Hz",
-      clock.mode === "sync" ? clock.beats : clock.hz,
+      clock.mode === "sync"
+        ? clock.beats
+        : lfoRateMaxHz * lfoRatePosition(clock.hz),
     );
     await write("Low", request.settings.low * 100);
     await write("High", request.settings.high * 100);
@@ -246,7 +253,7 @@ export async function runModulation(
     smooth: get("Smooth").value,
     clock: get("Sync").value
       ? { mode: "sync", beats: get("Beats").value }
-      : { mode: "free", hz: get("Rate Hz").value },
+      : { mode: "free", hz: lfoRateHz(get("Rate Hz").normalizedValue) },
     low: get("Low").value / 100,
     high: get("High").value / 100,
   };

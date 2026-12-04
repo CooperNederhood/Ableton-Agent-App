@@ -179,7 +179,10 @@ pass the inspected **LFO** track and device identity at the top level and
 the **destination** device and parameter identity in `target`. Both devices
 must be at the top level of the same track. Choose `sine`, `up`, `down`,
 `triangle`, `square`, `random` (sample-and-hold), or `bin` (random high/low)
-and a free clock (0.01–30 Hz) or synced clock (0.0625–16 beats); `low` and
+and a free clock (0–40 Hz) or synced clock (0.0625–16 beats). The free Rate
+dial follows the measured Live 11 LFO taper: 25%, 50%, and 75% of travel
+give about 0.99, 6.30, and 18.6 Hz. Tool requests and results use Hz, not dial
+position. `low` and
 `high` are normalized bounds with `0 <= low < high <= 1`.
 On the device these bounds are the two percentages beside the destination.
 Depth scales the wave within that interval; offset shifts it vertically; phase

@@ -7,6 +7,7 @@ import {
   deleteCuePointParamsSchema,
   deleteSessionClipParamsSchema,
   deviceTargetSchema,
+  deviceTrackTargetSchema,
   duplicateClipToArrangementParamsSchema,
   duplicateSessionClipParamsSchema,
   fillArrangementRegionParamsSchema,
@@ -366,6 +367,15 @@ export const devicesMapModulationParamsSchema = deviceTargetSchema
     ),
   })
   .strict();
+export const devicesAddLfoParamsSchema = deviceTrackTargetSchema
+  .safeExtend({
+    action: z
+      .literal("add-lfo")
+      .describe(
+        "Place the installed Signature LFO on the exact destination track (including Master), without mapping yet.",
+      ),
+  })
+  .strict();
 export const devicesInspectModulationParamsSchema = deviceTargetSchema
   .safeExtend({
     action: z.literal("inspect-modulation"),
@@ -415,6 +425,7 @@ export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesSetChainMixerParamsSchema,
   devicesSetEnabledParamsSchema,
   devicesSetParameterParamsSchema,
+  devicesAddLfoParamsSchema,
   devicesMapModulationParamsSchema,
   devicesInspectModulationParamsSchema,
   devicesUnmapModulationParamsSchema,

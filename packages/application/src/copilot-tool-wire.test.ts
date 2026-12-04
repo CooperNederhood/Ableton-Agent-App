@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 const name = "ableton_devices";
 const allActions = [
+  "add-lfo",
   "delete",
   "find-position",
   "inspect",

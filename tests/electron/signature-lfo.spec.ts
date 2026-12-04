@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify, isDeepStrictEqual } from "node:util";
+import { mkdir, readFile, rm, writeFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,6 +11,7 @@ import { AbletonBridgeService } from "@ableton-agent/bridge";
 import { sendAutomationMessage } from "@ableton-agent/debug-control";
 import { automationDiscoveryDescriptorSchema } from "@ableton-agent/debug-control/contracts";
 import { InMemoryEventPublisher } from "@ableton-agent/shared";
+import { devicesMapModulationParamsSchema } from "@ableton-agent/tools";
 import {
   bindFixtureProject,
   stageFixture,
@@ -25,9 +28,21 @@ import { AcceptanceEvents } from "./acceptance-events.js";
 import { inspectAcceptanceProject } from "./acceptance-project.js";
 import { closeOwnedPackagedApplication } from "./packaged-cleanup.js";
 import { finderLikeEnvironment, packagedExecutable } from "./packaged-paths.js";
-import { setupRedux, mapApproval, readMovement } from "./signature-lfo-case.js";
+import {
+  setupRedux,
+  mapApproval,
+  readMovement,
+  masterLocation,
+  loadRedux,
+  sourceOn,
+  sourceIdentity,
+} from "./signature-lfo-case.js";
 
-test("packaged Default maps the original Signature LFO to Redux Sample Rate", async () => {
+const cold = process.env.SIGNATURE_LFO_COLD === "1";
+const title = cold
+  ? "packaged Default places Signature LFO and maps Redux on Master"
+  : "packaged Default maps the original Signature LFO to Redux Sample Rate";
+test(title, async () => {
   const info = test.info();
   test.setTimeout(480_000);
   const executablePath = await packagedExecutable();
@@ -69,22 +84,77 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
     runId,
   });
   const fixturePath = join(staged.workingDirectory, "Modulation.als");
-  const prepared = bindFixtureProject(
-    await readFile(staged.projectPath),
-    [{ ...fixture.listenerBindings[0]!, dependency: "signature-lfo" }],
-    [{ id: "signature-lfo", target: deviceFile }],
-    staged.workingDirectory,
-  );
-  inspectAcceptanceProject(
-    prepared,
-    new Set([...staged.resources.map((r) => r.target), deviceFile]),
-    true,
-    fixture.builtinResources,
-  );
-  await writeFile(join(staged.workingDirectory, deviceFile), asset, {
-    flag: "wx",
-  });
+  const raw = await readFile(staged.projectPath);
+  const prepared = cold
+    ? raw
+    : bindFixtureProject(
+        raw,
+        [{ ...fixture.listenerBindings[0]!, dependency: "signature-lfo" }],
+        [{ id: "signature-lfo", target: deviceFile }],
+        staged.workingDirectory,
+      );
+  if (!cold)
+    inspectAcceptanceProject(
+      prepared,
+      new Set([...staged.resources.map((r) => r.target), deviceFile]),
+      true,
+      fixture.builtinResources,
+    );
+  if (!cold)
+    await writeFile(join(staged.workingDirectory, deviceFile), asset, {
+      flag: "wx",
+    });
   await writeFile(fixturePath, prepared, { flag: "wx" });
+  if (cold) {
+    const resources = resolve(dirname(executablePath), "../Resources");
+    const library = await realpath(
+      process.env.SIGNATURE_LFO_TEST_LIBRARY ?? staged.workingDirectory,
+    );
+    assert.ok(
+      library.startsWith(resolve(".test-artifacts") + "/"),
+      "Use a runner-owned library under .test-artifacts, never the ordinary User Library",
+    );
+    await mkdir(join(staged.workingDirectory, "Ableton Project Info"), {
+      recursive: true,
+    });
+    await promisify(execFile)(
+      executablePath,
+      [
+        join(resources, "app.asar/dist/main/ableton-integrations-cli.js"),
+        "install",
+        "--components",
+        "signature-lfo",
+        "--user-library",
+        library,
+        "--resources",
+        resources,
+        "--confirm",
+      ],
+      {
+        cwd: root,
+        env: finderLikeEnvironment({
+          ELECTRON_RUN_AS_NODE: "1",
+          LIVE_AGENT_PROFILE: "automation",
+          LIVE_AGENT_HOME: join(root, "installer"),
+        }),
+        timeout: 60_000,
+      },
+    );
+    assert.ok(
+      asset.equals(
+        await readFile(
+          join(
+            library,
+            "Presets",
+            "Audio Effects",
+            "Max Audio Effect",
+            "Signature LFO",
+            deviceFile,
+          ),
+        ),
+      ),
+    );
+  }
 
   const bridge = new AbletonBridgeService({
     authenticationToken: credential.token,
@@ -122,9 +192,21 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
       requireAudio: true,
     });
     await connect();
-    const mapping = await setupRedux(bridge);
+    const preplaced = cold ? undefined : await setupRedux(bridge);
+    const track = cold ? await masterLocation(bridge) : preplaced!.source;
+    if (cold)
+      assert.equal(
+        (
+          await bridge.inspectDevices({ ...track, offset: 0, limit: 128 })
+        ).devices.some(
+          (d) => d.name === "Signature LFO" || d.className === "Redux2",
+        ),
+        false,
+      );
+    const redux = preplaced?.target ?? (await loadRedux(bridge, track));
+    let mapping = preplaced;
     await bridge.stop();
-    const decide = mapApproval(mapping);
+    let decide = mapping ? mapApproval(mapping) : undefined;
     await mkdir(profile, { mode: 0o700 });
     application = await electron.launch({
       executablePath,
@@ -234,7 +316,9 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
       agentId: target.agentInstanceId,
       conversationId: target.sdkSessionId,
     };
-    let approved: ReturnType<typeof decide> = false;
+    let approved: ReturnType<ReturnType<typeof mapApproval>> = false;
+    let loaded = false;
+    let answer = "";
     let complete = false;
     let completedOperation = false;
     let cursor = 0;
@@ -257,9 +341,37 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
             "Foreign approval; not resolved",
           );
           const { tool } = event.approval;
-          const allowed =
+          const canLoad = Boolean(
+            cold &&
+            !loaded &&
+            tool?.argumentsComplete &&
+            !event.approval.destructive &&
+            tool?.name === "ableton_devices" &&
+            tool.action === "add-lfo" &&
+            event.approval.risk === "medium" &&
+            isDeepStrictEqual(tool.arguments, {
+              action: "add-lfo",
+              ...track,
+            }),
+          );
+          if (loaded && !decide && tool?.action === "map-modulation") {
+            const args = devicesMapModulationParamsSchema.parse(tool.arguments);
+            assert.equal(args.expectedDeviceName, "Signature LFO");
+            const source = sourceIdentity(track, {
+              name: "Signature LFO",
+              index: args.deviceIndex,
+              reference: args.expectedDeviceReference,
+            });
+            mapping = {
+              source,
+              target: { ...redux, deviceIndex: args.target.deviceIndex },
+            };
+            decide = mapApproval(mapping);
+          }
+          const settings =
             tool?.argumentsComplete &&
             tool.action &&
+            decide &&
             decide(
               {
                 ...owner,
@@ -271,6 +383,7 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
               },
               owner,
             );
+          const allowed = settings || canLoad;
           assert.ok(
             await page.evaluate(
               ({ id, decision }) =>
@@ -283,9 +396,10 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
           );
           assert.ok(
             allowed,
-            `Unexpected approval: ${tool?.name}/${tool?.action}`,
+            `Unexpected approval: ${tool?.name}/${tool?.action} (${event.approval.risk}); ${JSON.stringify(tool?.arguments).slice(0, 2000)}`,
           );
-          approved = allowed;
+          if (canLoad) loaded = true;
+          if (settings) approved = settings;
         }
         if (
           !("agentInstanceId" in event) ||
@@ -297,8 +411,10 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
         if (
           event.type === "agent.message_complete" &&
           event.messageId === accepted.turn?.assistantMessageId
-        )
+        ) {
           complete = true;
+          answer = event.content;
+        }
         if (
           event.type === "operation.changed" &&
           event.operation.id === accepted.messageId
@@ -314,17 +430,36 @@ test("packaged Default maps the original Signature LFO to Redux Sample Rate", as
       }
       await delay(100);
     }
-    assert.ok(approved, "No attributable map approval");
+    assert.ok(
+      approved,
+      `No attributable map approval. Placement approved: ${loaded}; Default: ${answer.slice(0, 1200)}`,
+    );
+    assert.ok(mapping);
     await unsubscribe();
     await closeDesktop();
     await connect();
+    if (cold) {
+      assert.equal(loaded, true);
+      await sourceOn(bridge, track, mapping.source.expectedDeviceReference);
+    }
     const evidence = await readMovement(bridge, mapping);
+    const applied = evidence.binding.settings;
+    assert.equal(applied.waveform, approved.waveform);
+    assert.equal(applied.clock.mode, approved.clock.mode);
+    const rate = (clock: typeof applied.clock) =>
+      clock.mode === "free" ? clock.hz : clock.beats;
+    assert.ok(Math.abs(rate(applied.clock) - rate(approved.clock)) < 0.001);
+    assert.ok(Math.abs(applied.low - approved.low) < 0.001);
+    assert.ok(Math.abs(applied.high - approved.high) < 0.001);
     const path = info.outputPath("live-readback.json");
     await writeFile(
       path,
       JSON.stringify(
         {
           messageId: accepted.messageId,
+          ...(cold
+            ? { startedWithoutLfo: true, placementApproved: loaded }
+            : {}),
           mapping,
           approvedSettings: approved,
           ...evidence,

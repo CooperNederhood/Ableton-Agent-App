@@ -109,6 +109,16 @@ LFO to that Redux Sample Rate. After closing Desktop, it reads the binding and
 samples the moving parameter in Live. The Playwright `live-readback` attachment
 contains the identities, settings and samples; `--list` only checks discovery.
 
+For the cold Master case, set `SIGNATURE_LFO_COLD=1` and
+`SIGNATURE_LFO_TEST_LIBRARY` to a **dedicated Live test account's active User
+Library under this worktree's `.test-artifacts/`** and run the same command.
+The packaged installer writes only Signature LFO there. The Set starts with
+Redux on Master and no placed LFO; the same user message must cause an approved
+placement, then an exact map, and motion after Desktop closes. The runner does
+not repoint Live's Library. Without a configured test Library it stages the
+preset inside the disposable project; that does not make it visible under
+Live's User Library and is not a successful cold-discovery test.
+
 ### How a scenario is built
 
 Scenarios live in `integration/acceptance-scenarios/` and are registered in

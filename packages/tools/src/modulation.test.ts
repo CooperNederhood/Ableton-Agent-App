@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareModulationTarget } from "./modulation.js";
+import { placeSignatureLfo } from "./installed-device.js";
 
 const target = {
   kind: "regular" as const,
@@ -48,6 +49,70 @@ const page = {
   ],
 };
 const range = { low: 0.25, high: 0.75 };
+
+it("loads only the indexed installer preset onto the inspected Master, never a stock LFO or another Redux", async () => {
+  const track = {
+    kind: "master" as const,
+    expectedReference: "master-id",
+    expectedName: "Master",
+  };
+  const names = [
+    "Presets",
+    "Audio Effects",
+    "Max Audio Effect",
+    "Signature LFO",
+    "Signature LFO.amxd",
+  ];
+  const root = {
+    name: "Library",
+    reference: "library",
+    root: "user_library",
+    path: [],
+    uri: "query:Library",
+  };
+  const leaf = {
+    ...root,
+    reference: "file",
+    name: names[4],
+    uri: "file:///test/Signature%20LFO.amxd",
+    isLoadable: true,
+  };
+  const port = {
+    inspectBrowserRoots: vi.fn().mockResolvedValue({ roots: [root] }),
+    inspectBrowserChildren: vi.fn(),
+    loadBrowserItem: vi
+      .fn()
+      .mockResolvedValue({
+        mutationMode: "added",
+        addedDevices: [
+          { className: "MxDeviceAudioEffect", trackReference: "master-id" },
+        ],
+      }),
+  };
+  for (const name of names.slice(0, -1))
+    port.inspectBrowserChildren.mockResolvedValueOnce({
+      items: [{ ...root, name, reference: name }],
+      hasMore: false,
+    });
+  port.inspectBrowserChildren
+    .mockResolvedValueOnce({
+      items: [{ ...leaf, name: "LFO.amxd" }],
+      hasMore: true,
+    })
+    .mockResolvedValueOnce({ items: [leaf], hasMore: false });
+  await placeSignatureLfo(port, track);
+  expect(port.loadBrowserItem).toHaveBeenCalledExactlyOnceWith({
+    ...track,
+    expectedItemReference: "file",
+    expectedItemRoot: "user_library",
+    expectedItemPath: [],
+    expectedItemName: leaf.name,
+    expectedItemUri: leaf.uri,
+  });
+  port.inspectBrowserChildren.mockResolvedValue({ items: [], hasMore: false });
+  await expect(placeSignatureLfo(port, track)).rejects.toThrow("not visible");
+  expect(port.loadBrowserItem).toHaveBeenCalledTimes(1);
+});
 
 describe("modulation destination preflight", () => {
   it("requires the parameter reference from the chosen Redux, not its identically named sibling", async () => {

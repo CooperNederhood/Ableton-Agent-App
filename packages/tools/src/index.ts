@@ -151,6 +151,11 @@ import {
 import { z, type ZodType } from "zod";
 import type { MutationTarget } from "./mutation-policy.js";
 import { runModulation } from "./modulation.js";
+import { placeSignatureLfo } from "./installed-device.js";
+export {
+  browserItemIdentity,
+  findInstalledAudioEffect,
+} from "./installed-device.js";
 import {
   createListeningTools,
   SESSION_TRANSPORT_GUIDANCE,
@@ -1292,7 +1297,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const devicesTool = defineTool("ableton_devices", {
     description:
-      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level kind, index (omit for master), expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Report displayValue when available; do not infer units from normalizedValue. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue. For modulation, use an inspected Signature LFO as the top-level source; if absent, discover and load it with ableton_browser using the exact returned identity. Map only to an inspected parameter on the same track. Delete takes the same exact source location as move; deleting a rack removes its contents.",
+      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level kind, index (omit for master), expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Report displayValue when available; do not infer units from normalizedValue. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue. For modulation, locate the existing destination (including returns and Master). If no Signature LFO is on that track, use 'add-lfo' with the exact track identity. Inspect again and use 'map-modulation' with the LFO and destination identities. Do not insert another copy of the destination. Delete takes the same exact source location as move; deleting a rack removes its contents.",
     parameters: abletonDevicesParamsSchema,
     handler: async (params) => {
       switch (params.action) {
@@ -1387,6 +1392,10 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
         case "set-parameter": {
           const { action: _action, ...input } = params;
           return services.setDeviceParameter(input);
+        }
+        case "add-lfo": {
+          const { action: _action, ...track } = params;
+          return placeSignatureLfo(services, track);
         }
         case "map-modulation":
         case "inspect-modulation":

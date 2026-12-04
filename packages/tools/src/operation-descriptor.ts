@@ -116,6 +116,7 @@ import {
   devicesSetEnabledParamsSchema,
   devicesSetParameterParamsSchema,
   devicesMapModulationParamsSchema,
+  devicesAddLfoParamsSchema,
   devicesInspectModulationParamsSchema,
   devicesUnmapModulationParamsSchema,
   modulationResultSchema,
@@ -174,6 +175,7 @@ export interface AbletonOperationDescriptor {
   };
   readonly handlerBinding:
     | "runModulation"
+    | "placeSignatureLfo"
     | "findDevicePosition"
     | "inspectChainMixer"
     | "moveDevice"
@@ -1216,6 +1218,18 @@ const consolidatedOperationDescriptors = [
       protocolCommand: "devices.set_parameter",
       handlerBinding: "setDeviceParameter",
       targetKind: "device-parameter",
+      affectedTrackReferences: rootTrackReferences,
+    },
+    {
+      operationId: "devices.add_lfo",
+      action: "add-lfo",
+      title: "Add Signature LFO to track",
+      inputSchema: devicesAddLfoParamsSchema,
+      resultSchema: loadBrowserItemResultSchema,
+      risk: "reversible",
+      requiredCapability: "browser.load_item",
+      handlerBinding: "placeSignatureLfo",
+      targetKind: "device-modulation",
       affectedTrackReferences: rootTrackReferences,
     },
     ...(

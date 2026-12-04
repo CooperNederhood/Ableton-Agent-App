@@ -168,9 +168,12 @@ rename a return automatically when its device chain changes. For
 Deletion requires destructive approval. Deleting a rack includes its contents;
 Live's remaining device order is checked before reporting success.
 
-To modulate a parameter, find Signature LFO with `ableton_browser search`
-and `load-item` using the exact returned Browser identity, unless the device
-is already on the destination track. Inspect the track's devices, then use
+To modulate a parameter, first locate its existing device, including returns
+and Master (`ableton_tracks list`). If there is no Signature LFO on that track,
+use `ableton_devices add-lfo` with the inspected track identity (no index for
+Master). It loads the packaged device from its exact User Library folder, not
+Ableton's stock LFO. If Live has not indexed the installed device, it reports
+that instead of loading a substitute. Inspect the track's devices, then use
 `inspect-parameters` on the destination. For `ableton_devices map-modulation`,
 pass the inspected **LFO** track and device identity at the top level and
 the **destination** device and parameter identity in `target`. Both devices

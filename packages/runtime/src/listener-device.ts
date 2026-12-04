@@ -1,10 +1,13 @@
 import type { AbletonService } from "@ableton-agent/ableton-contracts";
 import {
   METRIC_CONTINUOUS_LISTENING_CAPABILITY,
-  type BrowserItemSummary,
   type DeviceSummary,
 } from "@ableton-agent/protocol";
 import type { ListeningOperationResult } from "@ableton-agent/tools";
+import {
+  browserItemIdentity,
+  findInstalledAudioEffect,
+} from "@ableton-agent/tools";
 
 type Placement = Extract<ListeningOperationResult, { action: "add-listener" }>;
 type Inventory = Extract<
@@ -13,13 +16,6 @@ type Inventory = Extract<
 >;
 
 const DEVICE_NAME = "Machine-Listening-Development";
-/** Where the Ableton integrations installer puts the device in the User Library. */
-const LIBRARY_PATH = [
-  "Presets",
-  "Audio Effects",
-  "Max Audio Effect",
-  DEVICE_NAME,
-] as const;
 
 type BrowserPort = Pick<
   AbletonService,
@@ -30,51 +26,6 @@ type BrowserPort = Pick<
   | "loadBrowserItem"
   | "moveDevice"
 >;
-
-const target = (item: BrowserItemSummary) => ({
-  expectedItemReference: item.reference,
-  expectedItemRoot: item.root,
-  expectedItemPath: item.path,
-  expectedItemName: item.name,
-  expectedItemUri: item.uri,
-});
-
-async function children(
-  ableton: BrowserPort,
-  parent: BrowserItemSummary,
-): Promise<BrowserItemSummary[]> {
-  const items: BrowserItemSummary[] = [];
-  for (let offset = 0; ; offset += 64) {
-    const page = await ableton.inspectBrowserChildren({
-      ...target(parent),
-      offset,
-      limit: 64,
-    });
-    items.push(...page.items);
-    if (!page.hasMore || offset + 64 > 4096) return items;
-  }
-}
-
-async function findBundledListener(ableton: BrowserPort) {
-  const { roots } = await ableton.inspectBrowserRoots();
-  let item = roots.find(({ root }) => root === "user_library");
-  for (const name of LIBRARY_PATH) {
-    if (item === undefined) break;
-    item = (await children(ableton, item)).find((child) => child.name === name);
-  }
-  const device =
-    item === undefined
-      ? undefined
-      : (await children(ableton, item)).find(
-          ({ name, isLoadable }) => isLoadable && bundledName(name),
-        );
-  if (device === undefined) {
-    throw new Error(
-      `${DEVICE_NAME} is not installed in the User Library. Install the Ableton integrations from Settings, then try again.`,
-    );
-  }
-  return device;
-}
 
 const bundledName = (name: string) =>
   name === DEVICE_NAME || name === `${DEVICE_NAME}.amxd`;
@@ -150,11 +101,11 @@ export function createListenerPlacement(ableton: BrowserPort) {
           throw new Error(
             "Listener discovery was incomplete and a Max effect on the track could already be the listener. No device was added.",
           );
-        const item = await findBundledListener(ableton);
+        const item = await findInstalledAudioEffect(ableton, DEVICE_NAME);
         signal?.throwIfAborted();
         const load = await ableton.loadBrowserItem({
           ...identity,
-          ...target(item),
+          ...browserItemIdentity(item),
         });
         device = load.addedDevices[0];
         if (

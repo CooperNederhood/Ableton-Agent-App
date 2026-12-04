@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AbletonBridgeService } from "@ableton-agent/bridge";
-import { devicesMapModulationParamsSchema } from "@ableton-agent/tools";
+import type { DeviceSummary } from "@ableton-agent/protocol";
+import {
+  browserItemIdentity,
+  devicesMapModulationParamsSchema,
+} from "@ableton-agent/tools";
 import { runModulation } from "../../packages/tools/src/modulation.js";
 import {
   ScopedApprovalPolicy,
@@ -14,6 +18,29 @@ function only<T>(items: readonly T[], label: string): T {
   return items[0]!;
 }
 
+type Track = {
+  kind?: "regular" | "master";
+  index?: number;
+  expectedName: string;
+  expectedReference: string;
+};
+export async function masterLocation(
+  live: AbletonBridgeService,
+): Promise<Track> {
+  const result = await live.executeTracksOperation({
+    action: "list",
+    trackKind: "master",
+    offset: 0,
+    limit: 1,
+  });
+  assert.equal(result.action, "list");
+  const master = only(result.tracks, "Master");
+  return {
+    kind: "master",
+    expectedName: master.name,
+    expectedReference: master.reference,
+  };
+}
 export async function setupRedux(live: AbletonBridgeService) {
   const session = await live.inspectSession();
   assert.equal(session.isPlaying, false);
@@ -33,6 +60,16 @@ export async function setupRedux(live: AbletonBridgeService) {
   const original = only(await inventory(), "staged effect on audio-track");
   assert.equal(original.className, "MxDeviceAudioEffect");
   assert.equal(original.name, "Signature LFO");
+  const target = await loadRedux(live, track);
+  const source = await sourceOn(live, track, original.reference);
+  assert.equal(
+    (await runModulation(live, { ...source, action: "inspect-modulation" }))
+      .mapped,
+    false,
+  );
+  return { source, target };
+}
+export async function loadRedux(live: AbletonBridgeService, track: Track) {
   const result = await live.searchBrowser({
     roots: ["audio_effects"],
     query: "Redux",
@@ -50,32 +87,14 @@ export async function setupRedux(live: AbletonBridgeService) {
   );
   await live.loadBrowserItem({
     ...track,
-    expectedItemName: item.name,
-    expectedItemPath: item.path,
-    expectedItemRoot: item.root,
-    expectedItemReference: item.reference,
-    expectedItemUri: item.uri,
+    ...browserItemIdentity(item),
   });
-  const devices = await inventory();
-  const lfo = only(
-    devices.filter((d) => d.reference === original.reference),
-    "original LFO",
-  );
+  const devices = (
+    await live.inspectDevices({ ...track, offset: 0, limit: 128 })
+  ).devices;
   const redux = only(
     devices.filter((d) => d.className === "Redux2"),
     "top-level Redux",
-  );
-  const source = {
-    ...track,
-    deviceIndex: lfo.index,
-    expectedDeviceName: lfo.name,
-    expectedDeviceReference: lfo.reference,
-  };
-  assert.equal(
-    (await runModulation(live, { ...source, action: "inspect-modulation" }))
-      .mapped,
-    false,
-    "LFO must start unmapped",
   );
   const device = {
     deviceIndex: redux.index,
@@ -100,7 +119,32 @@ export async function setupRedux(live: AbletonBridgeService) {
     expectedParameterName: rate.name,
     expectedParameterReference: rate.reference,
   };
-  return { source, target };
+  return target;
+}
+export const sourceIdentity = (
+  track: Track,
+  lfo: Pick<DeviceSummary, "name" | "index" | "reference">,
+) => ({
+  ...track,
+  deviceIndex: lfo.index,
+  expectedDeviceName: lfo.name,
+  expectedDeviceReference: lfo.reference,
+});
+export async function sourceOn(
+  live: AbletonBridgeService,
+  track: Track,
+  reference?: string,
+) {
+  const page = await live.inspectDevices({ ...track, offset: 0, limit: 128 });
+  const lfo = only(
+    page.devices.filter(
+      (d) =>
+        d.name === "Signature LFO" && d.className === "MxDeviceAudioEffect",
+    ),
+    "Signature LFO",
+  );
+  if (reference) assert.equal(lfo.reference, reference);
+  return sourceIdentity(track, lfo);
 }
 
 type Mapping = Awaited<ReturnType<typeof setupRedux>>;
@@ -115,6 +159,7 @@ export function mapApproval({ source, target }: Mapping) {
       maxUses: 1,
       arguments: {
         ...source,
+        kind: source.kind ?? "regular",
         action: "map-modulation",
         ...Object.fromEntries(
           Object.entries(target).map(([k, v]) => [`target.${k}`, v]),
@@ -129,8 +174,7 @@ export function mapApproval({ source, target }: Mapping) {
     if (!parsed.success) return false;
     const { settings, kind = "regular", ...identity } = parsed.data;
     return (
-      kind === "regular" &&
-      policy.decide({ ...request, arguments: identity }, owner) &&
+      policy.decide({ ...request, arguments: { ...identity, kind } }, owner) &&
       settings
     );
   };
@@ -154,7 +198,8 @@ export async function readMovement(
   for (let n = 0; n < 16; ++n) {
     await delay(137);
     const page = await live.inspectDeviceParameters({
-      index: source.index,
+      ...(source.kind === undefined ? {} : { kind: source.kind }),
+      ...(source.index === undefined ? {} : { index: source.index }),
       expectedReference: source.expectedReference,
       expectedName: source.expectedName,
       deviceIndex: target.deviceIndex,

@@ -27,8 +27,8 @@ function fixture(remoteResponds = true) {
     patcher: {
       getnamed: (key) => ({
         getvalueof: () => values[key],
-        message: (n) => {
-          values[key] = n;
+        message: (n, text) => {
+          values[key] = n === "set" ? text : n;
         },
       }),
     },
@@ -64,11 +64,13 @@ test("prepare captures only the chosen sibling; apply and release require remote
   assert.deepEqual(commands, []);
   ctx.command(6);
   assert.deepEqual(commands, [23]);
+  assert.notEqual(values.targetName, "Unmapped");
   assert.deepEqual(
     [values.boundDevice, values.boundParameter, values.ack],
     [1, 1, 6],
   );
   ctx.command(7);
+  assert.equal(values.targetName, "Unmapped");
   assert.deepEqual(commands, [23, 0]);
   assert.deepEqual(
     [values.boundDevice, values.boundParameter, values.ack],

@@ -111,8 +111,8 @@ function id(value) {
     if (match && match[1] === owner().path) {
       d = Number(match[2]);
       p = Number(match[3]);
-    } else if (changed) control("targetName").message("set", "Unmapped");
-  }
+    }
+  } else if (changed) control("targetName").message("set", "Unmapped");
   setValue("boundDevice", d);
   setValue("boundParameter", p);
   if (wanted !== null && Number(value) === wanted &&

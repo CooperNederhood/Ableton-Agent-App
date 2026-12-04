@@ -180,8 +180,8 @@ the **destination** device and parameter identity in `target`. Both devices
 must be at the top level of the same track. Choose `sine` or `smooth-random`
 and a free clock (0.01–30 Hz) or synced clock (0.0625–16 beats); `low` and
 `high` are normalized bounds with `0 <= low < high <= 1`.
-The device panel plots the bounded modulation signal and shows the mapped
-device and parameter below it. The Hz/Sync selector chooses which rate dial is used.
+The device display shows the mapped target and the oscillator waveform before
+range scaling. The controls beneath it set the clock and output bounds.
 Use `inspect-modulation` to read the mapping or `unmap-modulation` to remove it,
 passing only the LFO identity. All three return `mapped`, the current target
 (or `null`), and the LFO settings.

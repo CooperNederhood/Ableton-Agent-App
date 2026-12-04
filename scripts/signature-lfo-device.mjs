@@ -40,17 +40,30 @@ export async function buildSignatureLfo() {
     presentation: 1,
     presentation_rect: [x, y, w, h],
   });
-  const label = (id, text, x, y, w) =>
+  const lcdLabel = (id, text, x, y, w) =>
     add(id, null, {
       maxclass: "live.comment",
       text,
       ignoreclick: 1,
+      saved_attribute_attributes: {
+        bgcolor: { expression: "themecolor.live_lcd_bg" },
+        textcolor: { expression: "themecolor.live_lcd_control_fg" },
+      },
       ...present(x, y, w, 16),
     });
   const parameter = (id, name, min, max, initial, integer = false, ui) => {
     const choices = ui?.choices;
     add(id, null, {
-      maxclass: choices ? "live.tab" : ui ? "live.dial" : "live.numbox",
+      maxclass:
+        id === "shape"
+          ? "live.menu"
+          : choices
+            ? "live.tab"
+            : ui
+              ? "live.dial"
+              : "live.numbox",
+      ...(id === "shape" && { appearance: 1 }),
+      ...(id === "sync" && { num_lines_presentation: 2 }),
       parameter_enable: 1,
       ...(ui && present(...ui.rect)),
       saved_attribute_attributes: {
@@ -69,25 +82,23 @@ export async function buildSignatureLfo() {
     });
     parameters[id] = [name, name, 0];
   };
-  label("waveLabel", "Wave", 4, 3, 35);
   parameter("shape", "Random", 0, 1, 1, true, {
     choices: ["Sine", "Smooth Random"],
-    rect: [43, 3, 176, 17],
+    rect: [4, 90, 202, 16],
   });
   parameter("free", "Rate Hz", 0.01, 30, 0.6, false, {
-    rect: [230, 28, 60, 50],
+    rect: [2, 114, 43, 50],
   });
   parameter("sync", "Sync", 0, 1, 0, true, {
     choices: ["Hz", "Sync"],
-    rect: [228, 3, 130, 17],
+    rect: [45, 122, 29, 29],
   });
   parameter("beats", "Beats", 0.0625, 16, 2, false, {
-    rect: [296, 28, 60, 50],
+    rect: [75, 114, 42, 50],
   });
-  parameter("low", "Low", 0, 1, 0.6, false, { rect: [230, 86, 60, 50] });
-  parameter("high", "High", 0, 1, 0.9, false, { rect: [296, 86, 60, 50] });
-  label("targetLabel", "Target", 4, 140, 38);
-  label("targetName", "Unmapped", 43, 140, 315);
+  parameter("low", "Low", 0, 1, 0.6, false, { rect: [119, 114, 42, 50] });
+  parameter("high", "High", 0, 1, 0.9, false, { rect: [163, 114, 44, 50] });
+  lcdLabel("targetName", "Unmapped", 4, 3, 202);
   for (const [id, name, min, max, init] of [
     ["destination", "Target Device", 0, 4095, 0],
     ["parameter", "Target Parameter", 0, 4095, 0],
@@ -126,18 +137,17 @@ export async function buildSignatureLfo() {
   connect("high", "scale", 4);
   add("scope", null, {
     maxclass: "live.scope~",
-    ...present(6, 25, 213, 108),
+    ...present(4, 19, 202, 71),
     mode: 0,
-    range: [0, 1],
-    samples: 96000,
+    range: [-1.12, 1.12],
+    samples: 192000,
     interval: 40,
-    grid: 3,
-    horizontal_divisions: 4,
-    vertical_divisions: 2,
+    rounded: 0,
+    grid: 0,
     line_width: 1.5,
     ignoreclick: 1,
   });
-  connect("scale", "scope");
+  connect("wave", "scope");
   add("remote", "live.remote~", {
     saved_object_attributes: { _persistence: 1 },
   });
@@ -187,7 +197,7 @@ export async function buildSignatureLfo() {
       classnamespace: "box",
       rect: [0, 0, 800, 400],
       openinpresentation: 1,
-      devicewidth: 364,
+      devicewidth: 210,
       boxes,
       lines,
       parameters,

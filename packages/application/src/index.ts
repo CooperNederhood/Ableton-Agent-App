@@ -358,6 +358,14 @@ export interface AgentSessionConfiguration {
   readonly delegates?: readonly AgentDelegateConfiguration[];
 }
 
+export interface ChatModelSwitch {
+  model: string;
+  applied: (
+    settings: { model: string; reasoningEffort?: AgentReasoningEffort },
+    sdkSessionId: string,
+  ) => Promise<void>;
+}
+
 export interface AgentDelegateConfiguration {
   readonly definitionName: string;
   readonly label: string;
@@ -459,17 +467,20 @@ export interface AgentService
     instanceId: string,
     prompt: string,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string>;
   /** Explicitly invokes one configured skill for a managed agent instance. */
   invokeManagedAgentSkill?(
     instanceId: string,
     invocation: string | SkillInvocation,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string>;
   /** Cancels an in-flight turn for one managed agent instance. */
   cancelManagedAgent?(instanceId: string): Promise<boolean>;
   /** Current SDK session id for a managed agent instance, when connected. */
   getManagedAgentSessionId?(instanceId: string): string | undefined;
+  getManagedAgentModel?(instanceId: string): Promise<string | null>;
   /** Normalized persisted user/assistant history for one managed instance. */
   getManagedAgentHistory?(
     instanceId: string,
@@ -724,6 +735,22 @@ interface CopilotResponse {
 
 interface CopilotSessionAdapter {
   readonly sessionId: string;
+  readonly rpc?: {
+    model: {
+      getCurrent(): Promise<{ modelId?: string }>;
+      list(): Promise<{ list: readonly unknown[] }>;
+    };
+    history: {
+      compact(options: {
+        trigger: "model_switch";
+      }): Promise<{ success: boolean }>;
+      abortManualCompaction(): Promise<unknown>;
+    };
+  };
+  setModel?(
+    model: string,
+    options?: { reasoningEffort?: AgentReasoningEffort },
+  ): Promise<void>;
   send(options: { prompt: string; agentMode?: AgentMode }): Promise<string>;
   abort(): Promise<void>;
   disconnect(): Promise<void>;
@@ -1522,6 +1549,8 @@ interface PendingListeningApproval {
 }
 
 interface InstrumentedTurn {
+  modelSwitchCancelled?: boolean;
+  compacting?: boolean;
   id: string;
   queuedAt: number;
   origin: AgentPromptOrigin;
@@ -1789,6 +1818,19 @@ function toolParameterSchema(tool: Tool): Readonly<Record<string, unknown>> {
     return candidate.toJSONSchema();
   }
   return parameters as Record<string, unknown>;
+}
+
+export function requireEnabledAgentModel(
+  models: readonly AgentModelDescriptor[],
+  id: string,
+): AgentModelDescriptor {
+  const selected = models.find((model) => model.id === id);
+  if (!selected) throw new Error(`Copilot model '${id}' is unavailable`);
+  if (selected.policyState !== "enabled")
+    throw new Error(
+      `Copilot model '${id}' is ${selected.policyState} by policy`,
+    );
+  return selected;
 }
 
 function toAgentModelDescriptor(model: ModelInfo): AgentModelDescriptor {
@@ -6862,6 +6904,10 @@ export class CopilotAgentService implements AgentService {
       reason: "user",
     });
     try {
+      if (state.activeTurn !== undefined)
+        state.activeTurn.modelSwitchCancelled = true;
+      if (state.activeTurn?.compacting)
+        await session.rpc?.history.abortManualCompaction();
       this.#cancelActiveTurnTimeout(state, "user_cancelled");
       this.#cancelPendingPlans(state, "user_cancelled");
       this.#cancelPendingElicitations(state, "user_cancelled");
@@ -6933,12 +6979,111 @@ export class CopilotAgentService implements AgentService {
     }
   }
 
+  public async getManagedAgentModel(
+    instanceId: string,
+  ): Promise<string | null> {
+    const state = this.#requireManagedState(instanceId);
+    const models = state.session?.rpc?.model;
+    const selected =
+      (await models?.getCurrent())?.modelId ?? state.configuration.model;
+    if (selected || !models) return selected ?? null;
+    // Before the first turn getCurrent() can be empty. The session catalog
+    // orders models by SDK default preference, unlike the global picker.
+    const preferred = (await models.list()).list[0];
+    return preferred === undefined
+      ? null
+      : z.object({ id: z.string().min(1) }).parse(preferred).id;
+  }
+
+  async #switchChatModel(
+    state: ManagedSessionState,
+    session: CopilotSessionAdapter,
+    turn: InstrumentedTurn,
+    request: ChatModelSwitch,
+  ): Promise<void> {
+    if (!session.rpc || !session.setModel || !session.getEvents)
+      throw new Error("This session does not support chat model switching.");
+    if (
+      (await this.getManagedAgentModel(state.configuration.instanceId)) ===
+      request.model
+    )
+      return;
+    const target = requireEnabledAgentModel(
+      await this.listModels(),
+      request.model,
+    );
+    const effort = state.configuration.reasoningEffort;
+    const settings = {
+      model: target.id,
+      ...(effort &&
+      target.capabilities.reasoningEffort &&
+      target.supportedReasoningEfforts.includes(effort)
+        ? { reasoningEffort: effort }
+        : {}),
+    };
+    const checkCancelled = () => {
+      if (turn.modelSwitchCancelled) throw new Error("Model switch cancelled.");
+    };
+    const progress = (content: string) =>
+      this.#publishWorkingUpdate(state, {
+        kind: "model_step",
+        activityId: turn.id,
+        occurredAt: new Date().toISOString(),
+        content,
+      });
+    const history = await session.getEvents();
+    checkCancelled();
+    if (
+      history.some(
+        (event) =>
+          event.type === "user.message" || event.type === "assistant.message",
+      )
+    ) {
+      progress("Compacting conversation…");
+      turn.compacting = true;
+      try {
+        const result = await session.rpc.history.compact({
+          trigger: "model_switch",
+        });
+        if (!result.success)
+          throw new Error("The runtime reported unsuccessful compaction.");
+      } catch (error) {
+        throw new Error(
+          `Could not compact the conversation: ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      } finally {
+        turn.compacting = false;
+      }
+    }
+    checkCancelled();
+    try {
+      await session.setModel(
+        target.id,
+        settings.reasoningEffort
+          ? { reasoningEffort: settings.reasoningEffort }
+          : {},
+      );
+    } catch (error) {
+      throw new Error(
+        `Could not switch to ${target.displayName}: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
+    const configuration = { ...state.configuration, ...settings };
+    if (!settings.reasoningEffort) delete configuration.reasoningEffort;
+    state.configuration = configuration;
+    await request.applied(settings, session.sessionId);
+    progress(`Switched to ${target.displayName}`);
+  }
+
   async #sendNow(
     state: ManagedSessionState,
     prompt: string,
     kind: CopilotTurnKind,
     turn: InstrumentedTurn,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string> {
     await this.#refreshDynamicSessionConfiguration(state, turn);
     const session = state.session;
@@ -7009,12 +7154,18 @@ export class CopilotAgentService implements AgentService {
     });
     state.inFlightTurns += 1;
     state.turnKind = kind;
-    const completion = waitForSessionCompletion(session);
+    let completion: ReturnType<typeof waitForSessionCompletion> | undefined;
     const timeout = new PausableTurnTimeout(timeoutMs);
     turn.timeout = timeout;
-    timeout.start();
     let response: CopilotResponse | undefined;
     try {
+      if (modelSwitch !== undefined) {
+        await this.#switchChatModel(state, session, turn, modelSwitch);
+        if (turn.modelSwitchCancelled)
+          throw new Error("Turn cancelled before sending.");
+      }
+      completion = waitForSessionCompletion(session);
+      timeout.start();
       const send = session.send({
         prompt: finalPrompt,
         ...(agentMode === undefined ? {} : { agentMode }),
@@ -7096,7 +7247,7 @@ export class CopilotAgentService implements AgentService {
       turn.terminalRecorded = true;
       throw error;
     } finally {
-      completion.dispose();
+      completion?.dispose();
       timeout.dispose();
       turn.timeout = undefined;
       state.inFlightTurns -= 1;
@@ -7328,6 +7479,7 @@ export class CopilotAgentService implements AgentService {
     instanceId: string,
     prompt: string,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string> {
     const state = this.#requireManagedState(instanceId);
     let invocation: SkillInvocation | undefined;
@@ -7350,7 +7502,14 @@ export class CopilotAgentService implements AgentService {
           invocation === undefined
             ? prompt
             : await this.#prepareSkillInvocation(state, invocation);
-        return this.#sendNow(state, turnPrompt, "user", turn, agentMode);
+        return this.#sendNow(
+          state,
+          turnPrompt,
+          "user",
+          turn,
+          agentMode,
+          modelSwitch,
+        );
       },
       turn,
     );
@@ -7649,6 +7808,7 @@ export class CopilotAgentService implements AgentService {
     instanceId: string,
     invocation: string | SkillInvocation,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string> {
     const state = this.#requireManagedState(instanceId);
     const displayPrompt =
@@ -7669,6 +7829,7 @@ export class CopilotAgentService implements AgentService {
           "user",
           turn,
           agentMode,
+          modelSwitch,
         ),
       turn,
     );
@@ -7879,6 +8040,7 @@ export class HeadlessApplication {
       | "invokeManagedAgentSkill"
       | "cancelManagedAgent"
       | "getManagedAgentSessionId"
+      | "getManagedAgentModel"
       | "getManagedAgentHistory"
       | "resolveManagedAgentPlan"
       | "resolveManagedAgentArtifactReview"
@@ -8056,6 +8218,7 @@ export class HeadlessApplication {
     instanceId: string,
     prompt: string,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string> {
     if (this.#state !== "ready" && this.#state !== "degraded") {
       return Promise.reject(
@@ -8066,6 +8229,7 @@ export class HeadlessApplication {
       instanceId,
       prompt,
       agentMode,
+      ...(modelSwitch ? [modelSwitch] : []),
     );
   }
 
@@ -8135,6 +8299,7 @@ export class HeadlessApplication {
     instanceId: string,
     invocation: string | SkillInvocation,
     agentMode?: AgentMode,
+    modelSwitch?: ChatModelSwitch,
   ): Promise<string> {
     if (this.#state !== "ready" && this.#state !== "degraded") {
       return Promise.reject(
@@ -8145,11 +8310,16 @@ export class HeadlessApplication {
       instanceId,
       invocation,
       agentMode,
+      ...(modelSwitch ? [modelSwitch] : []),
     );
   }
 
   public cancelManagedAgent(instanceId: string): Promise<boolean> {
     return this.#requireManagedAgentMethod("cancelManagedAgent")(instanceId);
+  }
+
+  public getManagedAgentModel(instanceId: string): Promise<string | null> {
+    return this.#requireManagedAgentMethod("getManagedAgentModel")(instanceId);
   }
 
   public getManagedAgentHistory(

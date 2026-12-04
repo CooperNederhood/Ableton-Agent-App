@@ -149,7 +149,9 @@ export interface DesktopService {
     message: string,
     context?: ContextChip[],
     agentMode?: DesktopAgentMode,
+    targetModel?: string,
   ): Promise<{ accepted: true; messageId: string }>;
+  getActiveAgentModel(instanceId: string): Promise<string | null>;
   setActiveAgentMode(
     instanceId: string,
     mode: DesktopAgentMode,
@@ -187,6 +189,7 @@ export interface DesktopService {
     argumentsText: string,
     context?: ContextChip[],
     agentMode?: DesktopAgentMode,
+    targetModel?: string,
   ): Promise<{ accepted: true; messageId: string }>;
   cancelActiveAgent(
     instanceId: string,

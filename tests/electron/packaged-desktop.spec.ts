@@ -681,6 +681,130 @@ test("completes two pinned automation turns with the packaged Default agent", as
   }
 });
 
+test("switches the current chat model after compaction without changing the agent default", async () => {
+  test.skip(
+    process.env.ABLETON_AGENT_AUTH_SMOKE !== "1",
+    "Requires authenticated Copilot models",
+  );
+  test.setTimeout(180_000);
+  const profile = await mkdtemp(
+    join(process.cwd(), "ableton-agent-packaged-model-"),
+  );
+  let application: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  try {
+    application = await electron.launch({
+      executablePath: await packagedExecutable(),
+      cwd: process.cwd(),
+      args: [
+        "--automation",
+        "--automation-profile",
+        profile,
+        "--automation-agent",
+        "default",
+        "--automation-descriptor",
+        join(profile, "automation-endpoint.json"),
+      ],
+      env: finderLikeEnvironment({
+        ABLETON_AGENT_TOKEN: syntheticBridgeToken,
+        NODE_ENV: "production",
+      }),
+    });
+    const page = await application.firstWindow();
+    const prompt = page.getByLabel("Message the active agent");
+    await expect(prompt).toBeEnabled({ timeout: 60_000 });
+    const before = await page.evaluate(async () => {
+      const state = globalThis.window as AutomationTestWindow;
+      state.automationEvents = [];
+      state.desktop.events.subscribe((event) =>
+        state.automationEvents.push(event),
+      );
+      const [agent] = await state.desktop.agents.listActive();
+      if (!agent?.sdkSessionId) throw new Error("Missing isolated chat");
+      const current = await state.desktop.agents.getCurrentModel(agent.id);
+      const enabled = (await state.desktop.agents.listModels()).filter(
+        (model) => model.policyState === "enabled" && model.id !== current,
+      );
+      const next =
+        enabled.find(
+          (model) => model.id.includes("haiku") || model.id.includes("mini"),
+        ) ?? enabled[0];
+      if (!next) throw new Error("Need two available models to test switching");
+      return {
+        id: agent.id,
+        sdk: agent.sdkSessionId,
+        definition: agent.definitionName,
+        current,
+        next,
+      };
+    });
+    expect(before.current).toBeTruthy();
+    await expect(
+      page.getByRole("button", { name: /^Change chat model:/ }),
+    ).not.toHaveText(/SDK default|Choose model|Model unavailable/i);
+    const answer = () =>
+      page.evaluate(() =>
+        (globalThis.window as AutomationTestWindow).automationEvents
+          .filter((event) => event.type === "agent.message_complete")
+          .at(-1)
+          ?.content.trim(),
+      );
+    await prompt.fill(
+      "Remember that the drum track is named Violet. Reply only READY. Do not use any tools.",
+    );
+    await prompt.press("Enter");
+    await expect.poll(answer, { timeout: 60_000 }).toBe("READY");
+    await page.getByRole("button", { name: /^Change chat model:/ }).click();
+    await page
+      .getByLabel("Model for next message")
+      .selectOption(before.next.id);
+    await expect(page.getByText(/on next send/)).toBeVisible();
+    await page
+      .locator("footer.composer")
+      .screenshot({ path: test.info().outputPath("pending-chat-model.png") });
+    await prompt.fill(
+      "What did I name the drum track? Reply only with its name. Do not use any tools.",
+    );
+    await prompt.press("Enter");
+    await expect.poll(answer, { timeout: 90_000 }).toMatch(/^violet[.!]?$/i);
+    const result = await page.evaluate(async (before) => {
+      const { desktop, automationEvents } =
+        globalThis.window as AutomationTestWindow;
+      const steps = automationEvents.flatMap((event) =>
+        event.type === "agent.working_update" &&
+        event.update.kind === "model_step" &&
+        event.sdkSessionId === before.sdk
+          ? [event.update.content]
+          : [],
+      );
+      const current = await desktop.agents.getCurrentModel(before.id);
+      const fresh = await desktop.agents.create(before.definition);
+      return {
+        steps,
+        current,
+        fresh: await desktop.agents.getCurrentModel(fresh.id),
+        sdk: (await desktop.agents.listActive()).find(
+          (agent) => agent.id === before.id,
+        )?.sdkSessionId,
+      };
+    }, before);
+    expect(result).toEqual({
+      steps: [
+        "Compacting conversation…",
+        `Switched to ${before.next.displayName}`,
+      ],
+      current: before.next.id,
+      fresh: before.current,
+      sdk: before.sdk,
+    });
+  } finally {
+    if (application)
+      expect(
+        (await closeOwnedPackagedApplication(application)).successful,
+      ).toBe(true);
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test("reads the installed token on both packaged starts without an environment override or vault copy", async () => {
   test.setTimeout(90_000);
   const profile = await mkdtemp(

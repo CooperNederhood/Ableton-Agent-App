@@ -4366,6 +4366,34 @@ kbd {
   width: 14px;
   height: 14px;
 }
+.chat-model-picker {
+  position: relative;
+  min-width: 0;
+}
+.chat-model-picker > button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-left: none;
+  font-weight: normal;
+}
+.chat-model-options {
+  position: absolute;
+  z-index: 4;
+  bottom: 100%;
+  left: 0;
+  width: max-content;
+  max-width: min(20rem, 55vw);
+  white-space: normal;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+}
+.chat-model-options select {
+  display: block;
+  max-width: 100%;
+}
 .composer-action-button.primary {
   border-color: var(--border);
   color: var(--on-accent);

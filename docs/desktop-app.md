@@ -130,7 +130,13 @@ A few Workspace details worth knowing:
   switch on top (or `/plan`, or Shift+Tab) changes the selected agent's mode.
   Interactive is orange; Plan turns the composer blue and adds a "Plan mode"
   banner, because nothing in Live will change. Selected
-  tracks, clips and devices are attached as context chips.
+  tracks, clips and devices are attached as context chips. The model picker
+  beside the mode button shows the current model, including the SDK's preferred
+  model when the agent inherits its default. Changing it affects only this chat. On the next message or skill
+  request, the old model compacts any conversation history before the session
+  switches models and answers. Picking the current model cancels a pending
+  change. Reopening the chat keeps its applied model; new instances still
+  start with the definition's default from Agents.
 - **Inspector.** Modular tabs for the current Selection, the session Plan,
   pending Approvals, memory or skill drafts to review, and Context. You can
   reorder and split them. Context shows the selected conversation's latest

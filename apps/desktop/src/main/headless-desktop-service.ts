@@ -10,6 +10,8 @@ import {
 import {
   DEFAULT_SIGNAL_USAGE_INSTRUCTION,
   isMissingCopilotSessionError,
+  requireEnabledAgentModel,
+  type ChatModelSwitch,
   type AgentSessionConfiguration,
   type HeadlessApplication,
   type ListeningJob,
@@ -1443,17 +1445,7 @@ export class HeadlessDesktopService implements DesktopService {
           }
         } else {
           const available = await this.listAgentModels();
-          const selected = available.find(({ id }) => id === requested.model);
-          if (selected === undefined) {
-            throw new Error(
-              `Copilot model '${requested.model}' is unavailable`,
-            );
-          }
-          if (selected.policyState !== "enabled") {
-            throw new Error(
-              `Copilot model '${requested.model}' is ${selected.policyState} by policy`,
-            );
-          }
+          const selected = requireEnabledAgentModel(available, requested.model);
           if (
             requested.reasoningEffort !== undefined &&
             (!selected.capabilities.reasoningEffort ||
@@ -1471,6 +1463,7 @@ export class HeadlessDesktopService implements DesktopService {
           throw new Error(`Agent instance '${instanceId}' has no SDK session`);
         }
         const configured: DesktopActiveAgent = { ...original.instance };
+        delete configured.chatModel;
         delete configured.model;
         delete configured.reasoningEffort;
         if (requested.model !== undefined) configured.model = requested.model;
@@ -1682,11 +1675,36 @@ export class HeadlessDesktopService implements DesktopService {
     );
   }
 
+  public getActiveAgentModel(instanceId: string): Promise<string | null> {
+    this.#captureActiveAgentTarget(instanceId);
+    return this.#application.getManagedAgentModel(instanceId);
+  }
+
+  #chatModelSwitch(target: ActiveAgentTarget, model: string): ChatModelSwitch {
+    return {
+      model,
+      applied: (chatModel, sdkSessionId) =>
+        this.#queueActiveAgentAction(target, async ({ session, instance }) => {
+          if (instance.sdkSessionId !== sdkSessionId)
+            throw new Error("Chat changed while switching model.");
+          const updated = { ...instance, chatModel };
+          await this.#replaceAgent(session, updated);
+          await this.#recordAgentConfiguration(session, updated);
+          this.emit({
+            type: "agent.instance_changed",
+            instance: updated,
+            change: "chat-model-changed",
+          });
+        }),
+    };
+  }
+
   public async sendToActiveAgent(
     instanceId: string,
     message: string,
     context: ContextChip[] = [],
     agentMode: DesktopAgentMode = "interactive",
+    targetModel?: string,
   ): Promise<{ accepted: true; messageId: string }> {
     this.#assertSendAvailable();
     const messageId = randomUUID();
@@ -1697,10 +1715,18 @@ export class HeadlessDesktopService implements DesktopService {
         message,
         this.#withPinnedContext(context),
       );
+      const target = this.#captureActiveAgentTarget(instanceId);
       return this.#beginManagedTurn(
-        this.#captureActiveAgentTarget(instanceId),
+        target,
         () =>
-          this.#application.sendToManagedAgent(instanceId, prompt, agentMode),
+          this.#application.sendToManagedAgent(
+            instanceId,
+            prompt,
+            agentMode,
+            ...(targetModel
+              ? [this.#chatModelSwitch(target, targetModel)]
+              : []),
+          ),
         undefined,
         messageId,
       );
@@ -1813,14 +1839,16 @@ export class HeadlessDesktopService implements DesktopService {
     argumentsText: string,
     context: ContextChip[] = [],
     agentMode: DesktopAgentMode = "interactive",
+    targetModel?: string,
   ): Promise<{ accepted: true; messageId: string }> {
     skillNameSchema.parse(skillName);
     const request = composeAgentPrompt(
       argumentsText,
       this.#withPinnedContext(context),
     );
+    const target = this.#captureActiveAgentTarget(instanceId);
     return this.#beginManagedTurn(
-      this.#captureActiveAgentTarget(instanceId),
+      target,
       () =>
         this.#application.invokeManagedAgentSkill(
           instanceId,
@@ -1829,6 +1857,7 @@ export class HeadlessDesktopService implements DesktopService {
             request,
           },
           agentMode,
+          ...(targetModel ? [this.#chatModelSwitch(target, targetModel)] : []),
         ),
       () => {
         if (!(
@@ -3977,8 +4006,8 @@ export class HeadlessDesktopService implements DesktopService {
         values: {
           label: instance.label,
           definition: instance.definitionName,
-          model: instance.model,
-          reasoning_effort: instance.reasoningEffort,
+          model: (instance.chatModel ?? instance).model,
+          reasoning_effort: (instance.chatModel ?? instance).reasoningEffort,
           active_work_timeout_ms:
             this.#preferences.agentTurnTimeoutMinutes * 60_000,
           reasoning_summary: this.#preferences.agentReasoningVisibility,
@@ -4881,15 +4910,16 @@ export class HeadlessDesktopService implements DesktopService {
       throw new Error("No active App session");
     }
     const inheritedContext = this.#forkedHistoryContext(instance);
+    const settings = instance.chatModel ?? instance;
     return {
       instanceId: instance.id,
       productionSessionId,
       definitionName: instance.definitionName,
       label: instance.label,
-      ...(instance.model === undefined ? {} : { model: instance.model }),
-      ...(instance.reasoningEffort === undefined
+      ...(settings.model === undefined ? {} : { model: settings.model }),
+      ...(settings.reasoningEffort === undefined
         ? {}
-        : { reasoningEffort: instance.reasoningEffort }),
+        : { reasoningEffort: settings.reasoningEffort }),
       description: instance.config.description,
       systemPrompt:
         inheritedContext === ""

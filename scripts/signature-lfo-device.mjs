@@ -45,6 +45,30 @@ export async function buildSignatureLfo() {
     presentation: 1,
     presentation_rect: [x, y, w, h],
   });
+  add("lcd", null, {
+    maxclass: "panel",
+    background: 1,
+    ignoreclick: 1,
+    border: 0,
+    rounded: 0,
+    mode: 0,
+    saved_attribute_attributes: {
+      bgfillcolor: { expression: "themecolor.live_lcd_bg" },
+    },
+    ...present(4, 3, 202, 103),
+  });
+  add("divider", null, {
+    maxclass: "panel",
+    background: 1,
+    ignoreclick: 1,
+    border: 0,
+    rounded: 0,
+    mode: 0,
+    saved_attribute_attributes: {
+      bgfillcolor: { expression: "themecolor.live_lcd_frame" },
+    },
+    ...present(4, 88, 202, 1),
+  });
   const lcdLabel = (id, text, x, y, w) =>
     add(id, null, {
       maxclass: "live.comment",
@@ -70,20 +94,21 @@ export async function buildSignatureLfo() {
                 : "live.dial"
               : "live.numbox",
       ...(id === "shape" && { appearance: 1 }),
+      ...(ui?.number && { appearance: 4 }),
       ...(id === "sync" && { num_lines_presentation: 2 }),
       parameter_enable: 1,
       ...(ui && present(...ui.rect)),
       saved_attribute_attributes: {
+        ...(ui?.borderless && {
+          bordercolor: { expression: "themecolor.live_lcd_bg" },
+        }),
         valueof: {
           parameter_longname: name,
           parameter_shortname: ui?.label ?? name,
           parameter_type: choices ? 2 : integer ? 1 : 0,
           ...(ui && !choices && { parameter_unitstyle: id === "free" ? 3 : 1 }),
           ...(id === "free" && { parameter_exponent: lfoRateExponent }),
-          ...(ui?.percent && {
-            parameter_unitstyle: 9,
-            parameter_units: "%0.0f %%",
-          }),
+          ...(ui?.percent && { parameter_unitstyle: 5 }),
           ...(choices && { parameter_enum: choices, parameter_unitstyle: 9 }),
           parameter_mmin: min,
           parameter_mmax: max,
@@ -96,7 +121,8 @@ export async function buildSignatureLfo() {
   };
   parameter("shape", "Shape", 0, 6, 0, true, {
     choices: ["Sine", "Up", "Down", "Triangle", "Square", "Random", "Bin"],
-    rect: [4, 90, 62, 16],
+    borderless: true,
+    rect: [4, 90, 46, 16],
   });
   parameter("free", "Rate Hz", 0, lfoRateMaxHz, 0.6, false, {
     label: "Rate",
@@ -133,17 +159,19 @@ export async function buildSignatureLfo() {
     number: true,
     rect: [161, 3, 45, 16],
   });
-  lcdLabel("jitterLabel", "Jitter", 67, 90, 29);
+  lcdLabel("jitterLabel", "Jitter", 52, 90, 28);
   parameter("jitter", "Jitter", 0, 100, 0, false, {
     percent: true,
     number: true,
-    rect: [96, 90, 35, 16],
+    borderless: true,
+    rect: [80, 90, 44, 16],
   });
-  lcdLabel("smoothLabel", "Smooth", 132, 90, 40);
+  lcdLabel("smoothLabel", "Smooth", 126, 90, 36);
   parameter("smooth", "Smooth", 0, 100, 0, false, {
     percent: true,
     number: true,
-    rect: [172, 90, 34, 16],
+    borderless: true,
+    rect: [162, 90, 44, 16],
   });
   for (const [id, name, min, max, init] of [
     ["destination", "Target Device", 0, 4095, 0],
@@ -202,7 +230,7 @@ export async function buildSignatureLfo() {
   }
   add("scope", null, {
     maxclass: "live.scope~",
-    ...present(4, 19, 202, 71),
+    ...present(4, 19, 202, 68),
     mode: 0,
     range: [-1.12, 1.12],
     samples: 192000,

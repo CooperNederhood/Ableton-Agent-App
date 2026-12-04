@@ -60,6 +60,12 @@ export type AgentReasoningSummary = "none" | "concise" | "detailed";
 
 export type AgentWorkingUpdate =
   | {
+      readonly kind: "model_step";
+      readonly activityId: string;
+      readonly content: string;
+      readonly occurredAt: string;
+    }
+  | {
       readonly kind: "started";
       readonly activityId: string;
       readonly occurredAt: string;

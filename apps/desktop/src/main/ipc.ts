@@ -172,12 +172,15 @@ export function createIpcHandlers(
     },
     "agents:history": ({ instanceId }) =>
       service.hydrateActiveAgentHistory(instanceId),
-    "agents:send": ({ instanceId, message, context, agentMode }) =>
+    "agents:current-model": ({ instanceId }) =>
+      service.getActiveAgentModel(instanceId),
+    "agents:send": ({ instanceId, message, context, agentMode, targetModel }) =>
       service.sendToActiveAgent(
         instanceId,
         message,
         context,
         agentMode ?? "interactive",
+        ...(targetModel ? [targetModel] : []),
       ),
     "agents:set-mode": ({ instanceId, mode }) =>
       service.setActiveAgentMode(instanceId, mode),
@@ -237,6 +240,7 @@ export function createIpcHandlers(
       request,
       context,
       agentMode,
+      targetModel,
     }) =>
       service.invokeActiveAgentSkill(
         instanceId,
@@ -244,6 +248,7 @@ export function createIpcHandlers(
         request,
         context,
         agentMode ?? "interactive",
+        ...(targetModel ? [targetModel] : []),
       ),
     "agents:cancel": ({ instanceId, sessionId, trace }) =>
       sessionId === undefined

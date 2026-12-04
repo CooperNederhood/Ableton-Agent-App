@@ -458,6 +458,7 @@ export async function sendComposerMessage(
   state: DesktopState,
   message: string,
   dispatch: DesktopDispatch,
+  targetModel?: string,
 ): Promise<void> {
   if (message === "/plan") {
     const agent = selectedAgentInstance(state);
@@ -527,6 +528,7 @@ export async function sendComposerMessage(
       invocation.request,
       context,
       agentMode,
+      ...(targetModel ? [targetModel] : []),
     );
     dispatch({
       type: "user-message",
@@ -543,6 +545,7 @@ export async function sendComposerMessage(
     message,
     contextForSelection(state),
     agentMode,
+    ...(targetModel ? [targetModel] : []),
   );
   dispatch({
     type: "user-message",
@@ -6363,6 +6366,9 @@ export function WorkingDisclosure({
         <small role="status">{statusLabel}</small>
       </summary>
       <div className="working-details">
+        {working.modelSteps?.map((step) => (
+          <p key={step}>{step}</p>
+        ))}
         {working.summary ? (
           <AssistantMarkdown content={working.summary} />
         ) : (
@@ -8636,7 +8642,79 @@ export function DesktopComposer({
   planEditorOpen?: boolean;
   onPlanEditorClose?: (() => void) | undefined;
 }): React.JSX.Element {
-  const selectedInstanceId = selectedAgentInstance(state)?.id;
+  const instance = selectedAgentInstance(state);
+  const selectedInstanceId = instance?.id;
+  const chatKey = JSON.stringify([
+    state.activeSessionId,
+    selectedInstanceId,
+    instance?.sdkSessionId,
+  ]);
+  const [pendingModels, setPendingModels] = useState<Record<string, string>>(
+    {},
+  );
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    applied: string | undefined;
+    model: string | null;
+  }>();
+  const [modelReadError, setModelReadError] = useState("");
+  const appliedModel = instance?.chatModel?.model;
+  useEffect(() => {
+    let active = true;
+    setModelReadError("");
+    if (
+      selectedInstanceId &&
+      instance?.sdkSessionId &&
+      instance.lifecycle === "ready"
+    ) {
+      void window.desktop.agents
+        .getCurrentModel(selectedInstanceId)
+        .then((model) => {
+          if (active)
+            setSnapshot({ key: chatKey, applied: appliedModel, model });
+        })
+        .catch((error: unknown) => {
+          if (active)
+            setModelReadError(
+              error instanceof Error
+                ? error.message
+                : "Could not read the chat model",
+            );
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [
+    selectedInstanceId,
+    instance?.sdkSessionId,
+    instance?.lifecycle,
+    chatKey,
+    appliedModel,
+  ]);
+  const currentModel =
+    (snapshot?.key === chatKey && snapshot.applied === appliedModel
+      ? snapshot.model
+      : undefined) ??
+    appliedModel ??
+    instance?.model;
+  const pending = pendingModels[chatKey];
+  useEffect(() => {
+    if (pending && pending === currentModel) {
+      setPendingModels((previous) => {
+        const next = { ...previous };
+        delete next[chatKey];
+        return next;
+      });
+    }
+  }, [chatKey, currentModel, pending]);
+  const selectModel = (model: string | undefined) =>
+    setPendingModels((previous) => {
+      const next = { ...previous };
+      if (!model || model === currentModel) delete next[chatKey];
+      else next[chatKey] = model;
+      return next;
+    });
   const workspace = selectedAgentWorkspace(state);
   const [submitting, setSubmitting] = useState(false);
 
@@ -8688,7 +8766,13 @@ export function DesktopComposer({
     onErrorChange("");
     setSubmitting(true);
     try {
-      await sendComposerMessage(window.desktop, state, message, dispatch);
+      await sendComposerMessage(
+        window.desktop,
+        state,
+        message,
+        dispatch,
+        pending,
+      );
       onValueChange("");
     } catch (submitError) {
       const messageText =
@@ -8723,6 +8807,16 @@ export function DesktopComposer({
         onErrorChange("");
       }}
       onSubmit={submit}
+      modelPicker={(disabled) => (
+        <ChatModelPicker
+          key={chatKey}
+          current={currentModel}
+          pending={pending}
+          readError={modelReadError}
+          disabled={disabled}
+          onSelect={selectModel}
+        />
+      )}
       dispatch={dispatch}
     />
   );
@@ -9401,6 +9495,123 @@ function contextChipTrackColor(
   )?.color;
 }
 
+function ChatModelPicker({
+  current,
+  pending,
+  readError,
+  disabled,
+  onSelect,
+}: {
+  current: string | undefined;
+  pending: string | undefined;
+  readError: string;
+  disabled: boolean;
+  onSelect: (model: string | undefined) => void;
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const [models, setModels] = useState<DesktopAgentModel[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (models || (!open && !current)) return;
+    let active = true;
+    setError("");
+    void window.desktop.agents
+      .listModels()
+      .then((items) => {
+        if (active) setModels(items);
+      })
+      .catch((reason: unknown) => {
+        if (active)
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Models could not be loaded",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, current, models]);
+  const name = (id: string | undefined) =>
+    models?.find((model) => model.id === id)?.displayName ??
+    id ??
+    (readError ? "Model unavailable" : "Choose model");
+  return (
+    <div
+      className="chat-model-picker"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setOpen(false);
+          event.currentTarget.querySelector("button")?.focus();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="composer-mode-button"
+        aria-expanded={open}
+        aria-label={`Change chat model: ${name(current)}`}
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+      >
+        {name(current)}
+        {pending && ` → ${name(pending)} on next send`} ▾
+      </button>
+      {open && !disabled && (
+        <div className="chat-model-options">
+          {readError && <p role="alert">{readError}</p>}
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : !models ? (
+            <p role="status">Loading models…</p>
+          ) : (
+            <label>
+              Model for next message
+              <select
+                aria-label="Model for next message"
+                value={pending ?? current ?? ""}
+                onChange={(event) => {
+                  onSelect(event.target.value);
+                  setOpen(false);
+                }}
+              >
+                {!models.some((model) => model.id === current) && (
+                  <option value={current ?? ""}>{name(current)}</option>
+                )}
+                {models.map((model) => (
+                  <option
+                    key={model.id}
+                    value={model.id}
+                    disabled={
+                      model.policyState !== "enabled" && model.id !== current
+                    }
+                  >
+                    {model.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {pending && (
+            <button
+              type="button"
+              onClick={() => {
+                onSelect(undefined);
+                setOpen(false);
+              }}
+            >
+              Keep current model
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Composer({
   state,
   value,
@@ -9410,6 +9621,7 @@ export function Composer({
   composerRef,
   onChange,
   onSubmit,
+  modelPicker,
   dispatch,
 }: {
   state: DesktopState;
@@ -9420,6 +9632,7 @@ export function Composer({
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   onChange: (value: string) => void;
   onSubmit: (event: FormEvent) => Promise<void>;
+  modelPicker?: (disabled: boolean) => React.ReactNode;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
 }): React.JSX.Element {
   const [selectedSuggestion, setSelectedSuggestion] = useState(0);
@@ -9549,6 +9762,8 @@ export function Composer({
               {modeLabel}
             </button>
           )}
+          {activeAgent &&
+            modelPicker?.(unavailable || activeBusy || submitting)}
           {agentMode === "interactive" && activeAgent?.autoApprove && (
             <strong title="Edits run without asking. Use /yolo off to stop.">
               YOLO on

@@ -370,6 +370,10 @@ function createFakeSession(
   }> = [];
   const disconnect = vi.fn(async () => undefined);
   const abort = vi.fn(options.abort ?? (async () => undefined));
+  let modelId = "model-a";
+  const setModel = vi.fn(async (model: string) => {
+    modelId = model;
+  });
   const emit = (event: SessionEvent): void => {
     for (const listener of listeners) listener(event);
   };
@@ -417,7 +421,18 @@ function createFakeSession(
         listeners.delete(receivedListener);
       };
     },
-    ...(options.rpc === undefined ? {} : { rpc: options.rpc }),
+    setModel,
+    rpc: {
+      ...options.rpc,
+      model: {
+        getCurrent: async (): Promise<{ modelId?: string }> => ({ modelId }),
+        list: async () => ({ list: [{ id: "model-a" }] }),
+      },
+      history: {
+        compact: vi.fn(async () => ({ success: true })),
+        abortManualCompaction: vi.fn(async () => undefined),
+      },
+    },
     ...(options.getEvents === undefined && options.history === undefined
       ? {}
       : {
@@ -6397,6 +6412,105 @@ function automaticLiveEvent(
 }
 
 describe("CopilotAgentService model selection", () => {
+  it("shows the SDK's preferred model before its first turn without setting a model", async () => {
+    const session = createFakeSession("chat");
+    vi.spyOn(session.rpc.model, "getCurrent").mockResolvedValue({});
+    vi.spyOn(session.rpc.model, "list").mockResolvedValue({
+      list: [{ id: "preferred" }, { id: "other" }],
+    });
+    const service = new CopilotAgentService(
+      baseOptions({
+        clientFactory: () => ({
+          createSession: async () => session,
+          resumeSession: async () => session,
+          stop: async () => {},
+        }),
+      }),
+    );
+    await service.start();
+    await service.createManagedAgent(configuration("drums"));
+    expect(await service.getManagedAgentModel("drums")).toBe("preferred");
+    expect(session.setModel).not.toHaveBeenCalled();
+    expect(session.send).not.toHaveBeenCalled();
+    await service.stop();
+  });
+  it.each([
+    "success",
+    "empty",
+    "compaction failure",
+    "switch failure",
+    "cancel",
+  ] as const)("hands a chat to a new model: %s", async (outcome) => {
+    const session = createFakeSession("chat", {
+      history:
+        outcome === "empty"
+          ? []
+          : [
+              userMessage(
+                "previous",
+                "Remember the drum track.",
+                new Date().toISOString(),
+              ),
+            ],
+    });
+    const service = new CopilotAgentService(
+      baseOptions({
+        clientFactory: () => ({
+          createSession: async () => session,
+          resumeSession: async () => session,
+          listModels: async () => [modelInfo("model-b")],
+          stop: async () => {},
+        }),
+      }),
+    );
+    await service.start();
+    await service.createManagedAgent(configuration("drums"));
+    const { compact } = session.rpc.history;
+    if (outcome === "compaction failure")
+      compact.mockResolvedValueOnce({ success: false });
+    if (outcome === "switch failure")
+      session.setModel.mockRejectedValueOnce(new Error("not available"));
+    if (outcome === "cancel")
+      compact.mockImplementationOnce(async () => {
+        await service.cancelManagedAgent("drums");
+        return { success: true };
+      });
+    const applied = vi.fn(async () => {});
+    const send = () =>
+      service.sendToManagedAgent("drums", "Which track?", "interactive", {
+        model: "model-b",
+        applied,
+      });
+    if (outcome === "success" || outcome === "empty") {
+      await send();
+      if (outcome === "empty") expect(compact).not.toHaveBeenCalled();
+      else {
+        expect(compact).toHaveBeenCalledWith({ trigger: "model_switch" });
+        expect(compact.mock.invocationCallOrder[0]).toBeLessThan(
+          session.setModel.mock.invocationCallOrder[0]!,
+        );
+      }
+      expect(applied).toHaveBeenCalledWith({ model: "model-b" }, "chat");
+      expect(applied.mock.invocationCallOrder[0]).toBeLessThan(
+        session.send.mock.invocationCallOrder[0]!,
+      );
+      expect(await service.getManagedAgentModel("drums")).toBe("model-b");
+      await send();
+      expect(session.setModel).toHaveBeenCalledTimes(1);
+    } else {
+      await expect(send()).rejects.toThrow(
+        outcome === "compaction failure"
+          ? /compact/
+          : outcome === "cancel"
+            ? /cancelled/
+            : /switch/,
+      );
+      expect(applied).not.toHaveBeenCalled();
+      expect(session.send).not.toHaveBeenCalled();
+      expect(await service.getManagedAgentModel("drums")).toBe("model-a");
+    }
+    await service.stop();
+  });
   it("maps the live SDK model catalog and propagates discovery errors", async () => {
     const listModels = vi
       .fn()

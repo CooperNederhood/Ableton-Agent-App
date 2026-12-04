@@ -189,6 +189,7 @@ function desktopApi(
         authType: "gh-cli",
       }),
       listModels: vi.fn().mockResolvedValue(models),
+      getCurrentModel: vi.fn().mockResolvedValue("model-a"),
       saveDefinition: vi.fn(),
       createDefinition: vi.fn(),
       readPlan: vi.fn().mockResolvedValue({
@@ -2868,6 +2869,45 @@ describe("desktop component interactions", () => {
     expect(container.querySelector<HTMLTextAreaElement>("#prompt")?.value).toBe(
       "preserve this draft",
     );
+  });
+
+  it("stages the destination in the composer without sending or editing the definition", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValue({ accepted: true, messageId: "test-message" });
+    const saveDefinition = vi.fn();
+    const api = desktopApi({ send, saveDefinition });
+    Object.defineProperty(window, "desktop", {
+      configurable: true,
+      value: api,
+    });
+    const state = rendererState();
+    await act(async () =>
+      root.render(
+        <DesktopComposer
+          state={state}
+          value="Which track?"
+          composerRef={createRef()}
+          dispatch={vi.fn()}
+          error=""
+          onValueChange={vi.fn()}
+          onErrorChange={vi.fn()}
+        />,
+      ),
+    );
+    await clickAria(container, "Change chat model: Model A");
+    await choose(container, "Model for next message", "model-b");
+    expect(container.textContent).toContain("Model B on next send");
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(send).toHaveBeenCalledWith(
+      agentId,
+      "Which track?",
+      [],
+      "interactive",
+      "model-b",
+    );
+    expect(saveDefinition).not.toHaveBeenCalled();
   });
 
   it("shows submission waiting and preserves the draft when acceptance fails", async () => {

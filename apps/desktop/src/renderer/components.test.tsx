@@ -1008,6 +1008,7 @@ describe("desktop components", () => {
       state,
       "/mix-review preserve the vocal dynamics",
       dispatch,
+      "model-b",
     );
 
     expect(invokeSkill).toHaveBeenCalledWith(
@@ -1016,6 +1017,7 @@ describe("desktop components", () => {
       "preserve the vocal dynamics",
       state.context,
       "interactive",
+      "model-b",
     );
     expect(send).not.toHaveBeenCalled();
     expect(dispatch).toHaveBeenCalledWith(

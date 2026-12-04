@@ -53,6 +53,7 @@ export interface MessageView {
 }
 
 export interface WorkingView {
+  modelSteps?: string[];
   activityId: string;
   status: "running" | "completed" | "failed" | "cancelled";
   intent?: string;
@@ -1124,7 +1125,13 @@ function applyWorkingUpdate(
             startedAt: occurredAt,
             updatedAt: occurredAt,
           };
-    if (update.kind === "intent" && update.subagentId !== undefined) {
+    if (update.kind === "model_step") {
+      working = {
+        ...base,
+        modelSteps: [...(base.modelSteps ?? []), update.content],
+        updatedAt: occurredAt,
+      };
+    } else if (update.kind === "intent" && update.subagentId !== undefined) {
       const subagentId = update.subagentId;
       working = {
         ...base,
@@ -1277,6 +1284,7 @@ function reduceAgentInstanceChanged(
     | "lifecycle"
     | "session-rotated"
     | "conversation-settings-changed"
+    | "chat-model-changed"
     | "mode-changed",
 ): DesktopState {
   if (state.activeSessionId === undefined) return state;

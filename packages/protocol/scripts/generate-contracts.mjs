@@ -103,6 +103,7 @@ function sampleCommandParams(name, schema) {
   if (name === "special_devices.set_simpler_markers") {
     sample.end = 1;
   }
+  if (name === "clip_automation.write_ramp") sample.endBeat = 1;
 
   if (name === "listening.inspect_context") {
     sample.range.endBeat = 1;

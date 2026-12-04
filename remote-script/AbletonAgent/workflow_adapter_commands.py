@@ -169,6 +169,10 @@ def validate_browser_adapters(params):
 
 
 def validate_clip_automation(params):
+    if isinstance(params, dict) and params.get("action") == "write-ramp":
+        from .arrangement_automation import validate_write_ramp
+
+        return validate_write_ramp(params)
     return _strict_action(
         params,
         ("list-envelopes", "sample", "insert-step", "clear-envelope", "clear-all"),
@@ -1333,6 +1337,10 @@ def _envelope_parameter_summary(context, index, parameter):
 
 def execute_clip_automation(context, params):
     action = params["action"]
+    if action == "write-ramp":
+        from .arrangement_automation import execute_write_ramp
+
+        return execute_write_ramp(context, params)
     if action == "list-envelopes":
         clip = _resolve_clip(context, params["target"])
         if params["target"].get("view") != "session":
@@ -1812,6 +1820,7 @@ def register_workflow_adapter_commands(registry):
         ("clip_automation.insert_step", execute_clip_automation, validate_clip_automation, "insert-step", True, False),
         ("clip_automation.clear_envelope", execute_clip_automation, validate_clip_automation, "clear-envelope", True, False),
         ("clip_automation.clear_all", execute_clip_automation, validate_clip_automation, "clear-all", True, False),
+        ("clip_automation.write_ramp", execute_clip_automation, validate_clip_automation, "write-ramp", True, True),
         ("warp_markers.inspect", execute_warp_markers, validate_warp_markers, "inspect", False, False),
         ("warp_markers.add", execute_warp_markers, validate_warp_markers, "add", True, False),
         ("warp_markers.move", execute_warp_markers, validate_warp_markers, "move", True, False),

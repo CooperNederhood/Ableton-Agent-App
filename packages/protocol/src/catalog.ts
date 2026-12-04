@@ -456,6 +456,11 @@ export const commandCatalog = {
     clipAutomationOperationResultSchema.options[4],
     { mutates: true },
   ),
+  "clip_automation.write_ramp": command(
+    clipAutomationOperationParamsSchema.options[5],
+    clipAutomationOperationResultSchema.options[5],
+    { mutates: true, timeoutClass: "long" },
+  ),
   "warp_markers.inspect": command(
     warpMarkerOperationParamsSchema.options[0],
     warpMarkerOperationResultSchema.options[0],

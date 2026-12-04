@@ -385,6 +385,7 @@ const workflowOperationCommands = {
     "insert-step": "clip_automation.insert_step",
     "clear-envelope": "clip_automation.clear_envelope",
     "clear-all": "clip_automation.clear_all",
+    "write-ramp": "clip_automation.write_ramp",
   },
   warp_markers: {
     inspect: "warp_markers.inspect",

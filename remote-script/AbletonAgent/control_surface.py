@@ -6,6 +6,7 @@ import os
 
 from _Framework.ControlSurface import ControlSurface
 
+from .arrangement_automation import prepare_carriers
 from .capabilities import build_capability_document
 from .event_subscriptions import (
     LomSubscriptionManager,
@@ -53,6 +54,10 @@ class AbletonAgentControlSurface(ControlSurface):
             logger=self.log_message,
         )
         token = load_or_create_token(os.path.dirname(__file__))
+        try:
+            prepare_carriers()
+        except Exception as error:
+            self.log_message("Automation carrier preparation failed: %r" % (error,))
         capabilities = build_capability_document(
             context.application, context.song, registry
         )

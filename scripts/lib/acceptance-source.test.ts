@@ -245,6 +245,28 @@ describe("independent Desktop source evidence", () => {
     expect(sessionStructureFingerprint(after)).not.toBe(
       sessionStructureFingerprint(before),
     );
+    const arrangementClip = {
+      id: "arrangement-clip",
+      trackId: before.tracks[0]!.id,
+      trackIndex: 0,
+      name: "Drums",
+      kind: "audio" as const,
+      startTime: 64,
+      endTime: 80,
+      lengthBeats: 16,
+      noteCount: null,
+    };
+    const arranged = snapshot();
+    arranged.arrangementClips = [arrangementClip];
+    const restored = snapshot();
+    restored.arrangementClips = [{ ...arrangementClip, id: "restored-copy" }];
+    expect(sessionStructureFingerprint(restored)).toBe(
+      sessionStructureFingerprint(arranged),
+    );
+    restored.arrangementClips = [{ ...arrangementClip, startTime: 65 }];
+    expect(sessionStructureFingerprint(restored)).not.toBe(
+      sessionStructureFingerprint(arranged),
+    );
     const mixer = snapshot();
     mixer.tracks[0]!.volume = 0;
     expect(sessionStructureFingerprint(mixer)).not.toBe(

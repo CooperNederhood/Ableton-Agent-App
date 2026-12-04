@@ -2972,11 +2972,67 @@
         }
       }
     },
-    "warp_markers.inspect": {
+    "clip_automation.write_ramp": {
       "request": {
         "protocolVersion": 13,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001057",
+        "command": "clip_automation.write_ramp",
+        "params": {
+          "action": "write-ramp",
+          "view": "arrangement",
+          "track": {
+            "kind": "regular",
+            "index": 0,
+            "expectedReference": "00000000-0000-4000-8000-000000000099",
+            "expectedName": "x"
+          },
+          "parameter": "volume",
+          "startBeat": 0,
+          "endBeat": 1,
+          "startValue": 0,
+          "endValue": 0
+        }
+      },
+      "success": {
+        "protocolVersion": 13,
+        "kind": "response",
+        "requestId": "00000000-0000-4000-8000-000000001057",
+        "ok": true,
+        "result": {
+          "action": "write-ramp",
+          "view": "arrangement",
+          "trackReference": "00000000-0000-4000-8000-000000000099",
+          "parameter": "volume",
+          "startBeat": 0,
+          "endBeat": 0,
+          "startValue": 0,
+          "endValue": 0,
+          "restoredClips": [],
+          "automationState": 0,
+          "verified": true,
+          "warnings": []
+        },
+        "warnings": []
+      },
+      "failure": {
+        "protocolVersion": 13,
+        "kind": "response",
+        "requestId": "00000000-0000-4000-8000-000000001057",
+        "ok": false,
+        "error": {
+          "code": "lom_error",
+          "message": "Golden clip_automation.write_ramp failure",
+          "retryable": true,
+          "details": {}
+        }
+      }
+    },
+    "warp_markers.inspect": {
+      "request": {
+        "protocolVersion": 13,
+        "kind": "request",
+        "requestId": "00000000-0000-4000-8000-000000001058",
         "command": "warp_markers.inspect",
         "params": {
           "action": "inspect",
@@ -2999,7 +3055,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001057",
+        "requestId": "00000000-0000-4000-8000-000000001058",
         "ok": true,
         "result": {
           "action": "inspect",
@@ -3017,7 +3073,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001057",
+        "requestId": "00000000-0000-4000-8000-000000001058",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3031,7 +3087,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001058",
+        "requestId": "00000000-0000-4000-8000-000000001059",
         "command": "warp_markers.add",
         "params": {
           "action": "add",
@@ -3054,7 +3110,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001058",
+        "requestId": "00000000-0000-4000-8000-000000001059",
         "ok": true,
         "result": {
           "action": "add",
@@ -3076,7 +3132,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001058",
+        "requestId": "00000000-0000-4000-8000-000000001059",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3090,7 +3146,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001059",
+        "requestId": "00000000-0000-4000-8000-000000001060",
         "command": "warp_markers.move",
         "params": {
           "action": "move",
@@ -3114,7 +3170,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001059",
+        "requestId": "00000000-0000-4000-8000-000000001060",
         "ok": true,
         "result": {
           "action": "move",
@@ -3136,7 +3192,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001059",
+        "requestId": "00000000-0000-4000-8000-000000001060",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3150,7 +3206,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001060",
+        "requestId": "00000000-0000-4000-8000-000000001061",
         "command": "warp_markers.remove",
         "params": {
           "action": "remove",
@@ -3173,7 +3229,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001060",
+        "requestId": "00000000-0000-4000-8000-000000001061",
         "ok": true,
         "result": {
           "action": "remove",
@@ -3195,7 +3251,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001060",
+        "requestId": "00000000-0000-4000-8000-000000001061",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3209,7 +3265,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001061",
+        "requestId": "00000000-0000-4000-8000-000000001062",
         "command": "special_devices.inspect_simpler",
         "params": {
           "action": "inspect-simpler",
@@ -3230,7 +3286,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001061",
+        "requestId": "00000000-0000-4000-8000-000000001062",
         "ok": true,
         "result": { "action": "inspect-simpler", "state": {} },
         "warnings": []
@@ -3238,7 +3294,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001061",
+        "requestId": "00000000-0000-4000-8000-000000001062",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3252,7 +3308,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001062",
+        "requestId": "00000000-0000-4000-8000-000000001063",
         "command": "special_devices.set_simpler_markers",
         "params": {
           "action": "set-simpler-markers",
@@ -3276,7 +3332,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001062",
+        "requestId": "00000000-0000-4000-8000-000000001063",
         "ok": true,
         "result": {
           "action": "set-simpler-markers",
@@ -3289,7 +3345,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001062",
+        "requestId": "00000000-0000-4000-8000-000000001063",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3303,7 +3359,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001063",
+        "requestId": "00000000-0000-4000-8000-000000001064",
         "command": "special_devices.set_simpler_slices",
         "params": {
           "action": "set-simpler-slices",
@@ -3325,7 +3381,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001063",
+        "requestId": "00000000-0000-4000-8000-000000001064",
         "ok": true,
         "result": {
           "action": "set-simpler-slices",
@@ -3338,7 +3394,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001063",
+        "requestId": "00000000-0000-4000-8000-000000001064",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3352,7 +3408,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001064",
+        "requestId": "00000000-0000-4000-8000-000000001065",
         "command": "special_devices.inspect_looper",
         "params": {
           "action": "inspect-looper",
@@ -3373,7 +3429,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001064",
+        "requestId": "00000000-0000-4000-8000-000000001065",
         "ok": true,
         "result": { "action": "inspect-looper", "state": {} },
         "warnings": []
@@ -3381,7 +3437,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001064",
+        "requestId": "00000000-0000-4000-8000-000000001065",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3395,7 +3451,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001065",
+        "requestId": "00000000-0000-4000-8000-000000001066",
         "command": "special_devices.control_looper",
         "params": {
           "action": "control-looper",
@@ -3417,7 +3473,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001065",
+        "requestId": "00000000-0000-4000-8000-000000001066",
         "ok": true,
         "result": {
           "action": "control-looper",
@@ -3430,7 +3486,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001065",
+        "requestId": "00000000-0000-4000-8000-000000001066",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3444,7 +3500,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001066",
+        "requestId": "00000000-0000-4000-8000-000000001067",
         "command": "special_devices.export_looper",
         "params": {
           "action": "export-looper",
@@ -3485,7 +3541,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001066",
+        "requestId": "00000000-0000-4000-8000-000000001067",
         "ok": true,
         "result": {
           "action": "export-looper",
@@ -3506,7 +3562,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001066",
+        "requestId": "00000000-0000-4000-8000-000000001067",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3520,7 +3576,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001067",
+        "requestId": "00000000-0000-4000-8000-000000001068",
         "command": "special_devices.inspect_wavetable",
         "params": {
           "action": "inspect-wavetable",
@@ -3541,7 +3597,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001067",
+        "requestId": "00000000-0000-4000-8000-000000001068",
         "ok": true,
         "result": { "action": "inspect-wavetable", "state": {} },
         "warnings": []
@@ -3549,7 +3605,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001067",
+        "requestId": "00000000-0000-4000-8000-000000001068",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3563,7 +3619,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001068",
+        "requestId": "00000000-0000-4000-8000-000000001069",
         "command": "special_devices.set_wavetable_modulation",
         "params": {
           "action": "set-wavetable-modulation",
@@ -3587,7 +3643,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001068",
+        "requestId": "00000000-0000-4000-8000-000000001069",
         "ok": true,
         "result": {
           "action": "set-wavetable-modulation",
@@ -3600,7 +3656,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001068",
+        "requestId": "00000000-0000-4000-8000-000000001069",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3614,7 +3670,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001069",
+        "requestId": "00000000-0000-4000-8000-000000001070",
         "command": "workflow_jobs.get",
         "params": {
           "action": "get",
@@ -3624,7 +3680,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001069",
+        "requestId": "00000000-0000-4000-8000-000000001070",
         "ok": true,
         "result": {
           "action": "get",
@@ -3645,7 +3701,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001069",
+        "requestId": "00000000-0000-4000-8000-000000001070",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3659,14 +3715,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001070",
+        "requestId": "00000000-0000-4000-8000-000000001071",
         "command": "workflow_jobs.list",
         "params": { "action": "list", "offset": 0, "limit": 64 }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001070",
+        "requestId": "00000000-0000-4000-8000-000000001071",
         "ok": true,
         "result": {
           "action": "list",
@@ -3680,7 +3736,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001070",
+        "requestId": "00000000-0000-4000-8000-000000001071",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3694,7 +3750,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001071",
+        "requestId": "00000000-0000-4000-8000-000000001072",
         "command": "workflow_jobs.cancel",
         "params": {
           "action": "cancel",
@@ -3705,7 +3761,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001071",
+        "requestId": "00000000-0000-4000-8000-000000001072",
         "ok": true,
         "result": {
           "action": "cancel",
@@ -3727,7 +3783,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001071",
+        "requestId": "00000000-0000-4000-8000-000000001072",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3741,14 +3797,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001072",
+        "requestId": "00000000-0000-4000-8000-000000001073",
         "command": "events.inspect_selection",
         "params": {}
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001072",
+        "requestId": "00000000-0000-4000-8000-000000001073",
         "ok": true,
         "result": {
           "track": {
@@ -3773,7 +3829,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001072",
+        "requestId": "00000000-0000-4000-8000-000000001073",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3787,14 +3843,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001073",
+        "requestId": "00000000-0000-4000-8000-000000001074",
         "command": "events.inspect_curated_state",
         "params": {}
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001073",
+        "requestId": "00000000-0000-4000-8000-000000001074",
         "ok": true,
         "result": { "states": [] },
         "warnings": []
@@ -3802,7 +3858,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001073",
+        "requestId": "00000000-0000-4000-8000-000000001074",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3816,7 +3872,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001074",
+        "requestId": "00000000-0000-4000-8000-000000001075",
         "command": "events.subscribe",
         "params": {
           "index": 0,
@@ -3837,7 +3893,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001074",
+        "requestId": "00000000-0000-4000-8000-000000001075",
         "ok": true,
         "result": {
           "eventId": "live-event.00000000-0000-4000-8000-000000000099",
@@ -3867,7 +3923,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001074",
+        "requestId": "00000000-0000-4000-8000-000000001075",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3881,7 +3937,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001075",
+        "requestId": "00000000-0000-4000-8000-000000001076",
         "command": "events.unsubscribe",
         "params": {
           "eventId": "live-event.00000000-0000-4000-8000-000000000099"
@@ -3890,7 +3946,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001075",
+        "requestId": "00000000-0000-4000-8000-000000001076",
         "ok": true,
         "result": {
           "eventId": "live-event.00000000-0000-4000-8000-000000000099",
@@ -3901,7 +3957,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001075",
+        "requestId": "00000000-0000-4000-8000-000000001076",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3915,14 +3971,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001076",
+        "requestId": "00000000-0000-4000-8000-000000001077",
         "command": "events.list_subscriptions",
         "params": {}
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001076",
+        "requestId": "00000000-0000-4000-8000-000000001077",
         "ok": true,
         "result": { "subscriptions": [] },
         "warnings": []
@@ -3930,7 +3986,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001076",
+        "requestId": "00000000-0000-4000-8000-000000001077",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3944,14 +4000,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001077",
+        "requestId": "00000000-0000-4000-8000-000000001078",
         "command": "events.clear_subscriptions",
         "params": {}
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001077",
+        "requestId": "00000000-0000-4000-8000-000000001078",
         "ok": true,
         "result": { "clearedEventIds": [] },
         "warnings": []
@@ -3959,7 +4015,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001077",
+        "requestId": "00000000-0000-4000-8000-000000001078",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -3973,14 +4029,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001078",
+        "requestId": "00000000-0000-4000-8000-000000001079",
         "command": "transport.set_tempo",
         "params": { "tempo": 20 }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001078",
+        "requestId": "00000000-0000-4000-8000-000000001079",
         "ok": true,
         "result": { "beforeTempo": 1, "afterTempo": 1, "verified": false },
         "warnings": []
@@ -3988,7 +4044,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001078",
+        "requestId": "00000000-0000-4000-8000-000000001079",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4002,14 +4058,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001079",
+        "requestId": "00000000-0000-4000-8000-000000001080",
         "command": "transport.set_playing",
         "params": { "isPlaying": false }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001079",
+        "requestId": "00000000-0000-4000-8000-000000001080",
         "ok": true,
         "result": {
           "beforeIsPlaying": false,
@@ -4021,7 +4077,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001079",
+        "requestId": "00000000-0000-4000-8000-000000001080",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4035,14 +4091,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001080",
+        "requestId": "00000000-0000-4000-8000-000000001081",
         "command": "transport.inspect_arrangement",
         "params": { "offset": 0, "limit": 100 }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001080",
+        "requestId": "00000000-0000-4000-8000-000000001081",
         "ok": true,
         "result": {
           "loop": { "enabled": false, "start": 0, "length": 1 },
@@ -4056,7 +4112,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001080",
+        "requestId": "00000000-0000-4000-8000-000000001081",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4070,14 +4126,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001081",
+        "requestId": "00000000-0000-4000-8000-000000001082",
         "command": "transport.set_arrangement_loop",
         "params": { "enabled": false }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001081",
+        "requestId": "00000000-0000-4000-8000-000000001082",
         "ok": true,
         "result": {
           "before": { "enabled": false, "start": 0, "length": 1 },
@@ -4089,7 +4145,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001081",
+        "requestId": "00000000-0000-4000-8000-000000001082",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4103,14 +4159,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001082",
+        "requestId": "00000000-0000-4000-8000-000000001083",
         "command": "transport.create_cue_point",
         "params": { "time": 0, "name": "x" }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001082",
+        "requestId": "00000000-0000-4000-8000-000000001083",
         "ok": true,
         "result": {
           "cuePoint": {
@@ -4127,7 +4183,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001082",
+        "requestId": "00000000-0000-4000-8000-000000001083",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4141,7 +4197,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001083",
+        "requestId": "00000000-0000-4000-8000-000000001084",
         "command": "transport.delete_cue_point",
         "params": {
           "expectedReference": "00000000-0000-4000-8000-000000000099",
@@ -4152,7 +4208,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001083",
+        "requestId": "00000000-0000-4000-8000-000000001084",
         "ok": true,
         "result": {
           "cuePoint": {
@@ -4169,7 +4225,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001083",
+        "requestId": "00000000-0000-4000-8000-000000001084",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4183,14 +4239,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001084",
+        "requestId": "00000000-0000-4000-8000-000000001085",
         "command": "tracks.create",
         "params": { "kind": "midi", "name": "x" }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001084",
+        "requestId": "00000000-0000-4000-8000-000000001085",
         "ok": true,
         "result": {
           "beforeTrackCount": 0,
@@ -4208,7 +4264,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001084",
+        "requestId": "00000000-0000-4000-8000-000000001085",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4222,7 +4278,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001085",
+        "requestId": "00000000-0000-4000-8000-000000001086",
         "command": "tracks.delete",
         "params": {
           "index": 0,
@@ -4234,7 +4290,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001085",
+        "requestId": "00000000-0000-4000-8000-000000001086",
         "ok": true,
         "result": {
           "beforeTrackCount": 0,
@@ -4252,7 +4308,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001085",
+        "requestId": "00000000-0000-4000-8000-000000001086",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4266,7 +4322,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001086",
+        "requestId": "00000000-0000-4000-8000-000000001087",
         "command": "tracks.rename",
         "params": {
           "index": 0,
@@ -4278,7 +4334,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001086",
+        "requestId": "00000000-0000-4000-8000-000000001087",
         "ok": true,
         "result": {
           "reference": "00000000-0000-4000-8000-000000000099",
@@ -4292,7 +4348,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001086",
+        "requestId": "00000000-0000-4000-8000-000000001087",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4306,7 +4362,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001087",
+        "requestId": "00000000-0000-4000-8000-000000001088",
         "command": "tracks.set_mixer",
         "params": {
           "index": 0,
@@ -4318,7 +4374,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001087",
+        "requestId": "00000000-0000-4000-8000-000000001088",
         "ok": true,
         "result": {
           "reference": "00000000-0000-4000-8000-000000000099",
@@ -4344,7 +4400,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001087",
+        "requestId": "00000000-0000-4000-8000-000000001088",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4358,7 +4414,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001088",
+        "requestId": "00000000-0000-4000-8000-000000001089",
         "command": "devices.inspect",
         "params": {
           "index": 0,
@@ -4372,7 +4428,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001088",
+        "requestId": "00000000-0000-4000-8000-000000001089",
         "ok": true,
         "result": {
           "devices": [
@@ -4422,7 +4478,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001088",
+        "requestId": "00000000-0000-4000-8000-000000001089",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4436,7 +4492,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001089",
+        "requestId": "00000000-0000-4000-8000-000000001090",
         "command": "devices.inspect_parameters",
         "params": {
           "index": 0,
@@ -4452,7 +4508,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001089",
+        "requestId": "00000000-0000-4000-8000-000000001090",
         "ok": true,
         "result": {
           "device": {
@@ -4479,7 +4535,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001089",
+        "requestId": "00000000-0000-4000-8000-000000001090",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4493,7 +4549,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001090",
+        "requestId": "00000000-0000-4000-8000-000000001091",
         "command": "devices.inspect_rack_chains",
         "params": {
           "index": 0,
@@ -4509,7 +4565,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001090",
+        "requestId": "00000000-0000-4000-8000-000000001091",
         "ok": true,
         "result": {
           "rack": {
@@ -4536,7 +4592,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001090",
+        "requestId": "00000000-0000-4000-8000-000000001091",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4550,7 +4606,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001091",
+        "requestId": "00000000-0000-4000-8000-000000001092",
         "command": "devices.inspect_rack_chain_devices",
         "params": {
           "index": 0,
@@ -4569,7 +4625,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001091",
+        "requestId": "00000000-0000-4000-8000-000000001092",
         "ok": true,
         "result": {
           "rack": {
@@ -4604,7 +4660,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001091",
+        "requestId": "00000000-0000-4000-8000-000000001092",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4618,7 +4674,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001092",
+        "requestId": "00000000-0000-4000-8000-000000001093",
         "command": "devices.inspect_drum_rack_pads",
         "params": {
           "index": 0,
@@ -4634,7 +4690,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001092",
+        "requestId": "00000000-0000-4000-8000-000000001093",
         "ok": true,
         "result": {
           "rack": {
@@ -4661,7 +4717,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001092",
+        "requestId": "00000000-0000-4000-8000-000000001093",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4675,7 +4731,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001093",
+        "requestId": "00000000-0000-4000-8000-000000001094",
         "command": "devices.inspect_drum_pad_chains",
         "params": {
           "index": 0,
@@ -4695,7 +4751,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001093",
+        "requestId": "00000000-0000-4000-8000-000000001094",
         "ok": true,
         "result": {
           "rack": {
@@ -4732,7 +4788,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001093",
+        "requestId": "00000000-0000-4000-8000-000000001094",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4746,7 +4802,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001094",
+        "requestId": "00000000-0000-4000-8000-000000001095",
         "command": "devices.inspect_drum_pad_chain_devices",
         "params": {
           "index": 0,
@@ -4769,7 +4825,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001094",
+        "requestId": "00000000-0000-4000-8000-000000001095",
         "ok": true,
         "result": {
           "rack": {
@@ -4816,7 +4872,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001094",
+        "requestId": "00000000-0000-4000-8000-000000001095",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4830,7 +4886,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001095",
+        "requestId": "00000000-0000-4000-8000-000000001096",
         "command": "devices.find_position",
         "params": {
           "source": {
@@ -4860,7 +4916,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001095",
+        "requestId": "00000000-0000-4000-8000-000000001096",
         "ok": true,
         "result": {
           "source": {
@@ -4898,7 +4954,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001095",
+        "requestId": "00000000-0000-4000-8000-000000001096",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4912,7 +4968,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001096",
+        "requestId": "00000000-0000-4000-8000-000000001097",
         "command": "devices.move",
         "params": {
           "source": {
@@ -4942,7 +4998,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001096",
+        "requestId": "00000000-0000-4000-8000-000000001097",
         "ok": true,
         "result": {
           "deviceReference": "00000000-0000-4000-8000-000000000099",
@@ -4985,7 +5041,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001096",
+        "requestId": "00000000-0000-4000-8000-000000001097",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -4999,7 +5055,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001097",
+        "requestId": "00000000-0000-4000-8000-000000001098",
         "command": "devices.delete",
         "params": {
           "source": {
@@ -5020,7 +5076,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001097",
+        "requestId": "00000000-0000-4000-8000-000000001098",
         "ok": true,
         "result": {
           "deleted": {
@@ -5046,7 +5102,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001097",
+        "requestId": "00000000-0000-4000-8000-000000001098",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5060,7 +5116,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001098",
+        "requestId": "00000000-0000-4000-8000-000000001099",
         "command": "devices.set_chain_properties",
         "params": {
           "target": {
@@ -5087,7 +5143,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001098",
+        "requestId": "00000000-0000-4000-8000-000000001099",
         "ok": true,
         "result": {
           "chainReference": "00000000-0000-4000-8000-000000000099",
@@ -5100,7 +5156,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001098",
+        "requestId": "00000000-0000-4000-8000-000000001099",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5114,7 +5170,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001099",
+        "requestId": "00000000-0000-4000-8000-000000001100",
         "command": "devices.set_chain_mixer",
         "params": {
           "target": {
@@ -5141,7 +5197,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001099",
+        "requestId": "00000000-0000-4000-8000-000000001100",
         "ok": true,
         "result": {
           "chainReference": "00000000-0000-4000-8000-000000000099",
@@ -5198,7 +5254,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001099",
+        "requestId": "00000000-0000-4000-8000-000000001100",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5212,7 +5268,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001100",
+        "requestId": "00000000-0000-4000-8000-000000001101",
         "command": "devices.inspect_chain_mixer",
         "params": {
           "target": {
@@ -5238,7 +5294,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001100",
+        "requestId": "00000000-0000-4000-8000-000000001101",
         "ok": true,
         "result": {
           "chainReference": "00000000-0000-4000-8000-000000000099",
@@ -5271,7 +5327,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001100",
+        "requestId": "00000000-0000-4000-8000-000000001101",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5285,7 +5341,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001101",
+        "requestId": "00000000-0000-4000-8000-000000001102",
         "command": "devices.set_enabled",
         "params": {
           "index": 0,
@@ -5300,7 +5356,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001101",
+        "requestId": "00000000-0000-4000-8000-000000001102",
         "ok": true,
         "result": {
           "device": {
@@ -5326,7 +5382,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001101",
+        "requestId": "00000000-0000-4000-8000-000000001102",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5340,7 +5396,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001102",
+        "requestId": "00000000-0000-4000-8000-000000001103",
         "command": "devices.set_parameter",
         "params": {
           "index": 0,
@@ -5358,7 +5414,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001102",
+        "requestId": "00000000-0000-4000-8000-000000001103",
         "ok": true,
         "result": {
           "device": {
@@ -5411,7 +5467,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001102",
+        "requestId": "00000000-0000-4000-8000-000000001103",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5425,14 +5481,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001103",
+        "requestId": "00000000-0000-4000-8000-000000001104",
         "command": "browser.inspect_roots",
         "params": {}
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001103",
+        "requestId": "00000000-0000-4000-8000-000000001104",
         "ok": true,
         "result": { "roots": [], "cacheLimit": 1 },
         "warnings": []
@@ -5440,7 +5496,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001103",
+        "requestId": "00000000-0000-4000-8000-000000001104",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5454,7 +5510,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001104",
+        "requestId": "00000000-0000-4000-8000-000000001105",
         "command": "browser.inspect_children",
         "params": {
           "expectedItemReference": "00000000-0000-4000-8000-000000000099",
@@ -5469,7 +5525,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001104",
+        "requestId": "00000000-0000-4000-8000-000000001105",
         "ok": true,
         "result": {
           "parent": {
@@ -5496,7 +5552,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001104",
+        "requestId": "00000000-0000-4000-8000-000000001105",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5510,7 +5566,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001105",
+        "requestId": "00000000-0000-4000-8000-000000001106",
         "command": "browser.search",
         "params": {
           "query": "x",
@@ -5524,7 +5580,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001105",
+        "requestId": "00000000-0000-4000-8000-000000001106",
         "ok": true,
         "result": {
           "query": "x",
@@ -5544,7 +5600,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001105",
+        "requestId": "00000000-0000-4000-8000-000000001106",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5558,7 +5614,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001106",
+        "requestId": "00000000-0000-4000-8000-000000001107",
         "command": "browser.load_item",
         "params": {
           "index": 0,
@@ -5574,7 +5630,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001106",
+        "requestId": "00000000-0000-4000-8000-000000001107",
         "ok": true,
         "result": {
           "track": {
@@ -5627,7 +5683,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001106",
+        "requestId": "00000000-0000-4000-8000-000000001107",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5641,7 +5697,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001107",
+        "requestId": "00000000-0000-4000-8000-000000001108",
         "command": "clips.create_midi",
         "params": {
           "index": 0,
@@ -5655,7 +5711,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001107",
+        "requestId": "00000000-0000-4000-8000-000000001108",
         "ok": true,
         "result": {
           "clip": {
@@ -5674,7 +5730,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001107",
+        "requestId": "00000000-0000-4000-8000-000000001108",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5688,7 +5744,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001108",
+        "requestId": "00000000-0000-4000-8000-000000001109",
         "command": "clips.inspect_notes",
         "params": {
           "index": 0,
@@ -5703,7 +5759,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001108",
+        "requestId": "00000000-0000-4000-8000-000000001109",
         "ok": true,
         "result": {
           "clip": {
@@ -5726,7 +5782,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001108",
+        "requestId": "00000000-0000-4000-8000-000000001109",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5740,7 +5796,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001109",
+        "requestId": "00000000-0000-4000-8000-000000001110",
         "command": "clips.replace_notes",
         "params": {
           "index": 0,
@@ -5755,7 +5811,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001109",
+        "requestId": "00000000-0000-4000-8000-000000001110",
         "ok": true,
         "result": {
           "clip": {
@@ -5776,7 +5832,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001109",
+        "requestId": "00000000-0000-4000-8000-000000001110",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5790,7 +5846,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001110",
+        "requestId": "00000000-0000-4000-8000-000000001111",
         "command": "clips.launch",
         "params": {
           "index": 0,
@@ -5803,7 +5859,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001110",
+        "requestId": "00000000-0000-4000-8000-000000001111",
         "ok": true,
         "result": {
           "clip": {
@@ -5836,7 +5892,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001110",
+        "requestId": "00000000-0000-4000-8000-000000001111",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5850,7 +5906,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001111",
+        "requestId": "00000000-0000-4000-8000-000000001112",
         "command": "clips.duplicate",
         "params": {
           "index": 0,
@@ -5867,7 +5923,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001111",
+        "requestId": "00000000-0000-4000-8000-000000001112",
         "ok": true,
         "result": {
           "sourceClip": {
@@ -5899,7 +5955,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001111",
+        "requestId": "00000000-0000-4000-8000-000000001112",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5913,7 +5969,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001112",
+        "requestId": "00000000-0000-4000-8000-000000001113",
         "command": "clips.delete",
         "params": {
           "index": 0,
@@ -5926,7 +5982,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001112",
+        "requestId": "00000000-0000-4000-8000-000000001113",
         "ok": true,
         "result": {
           "clip": {
@@ -5949,7 +6005,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001112",
+        "requestId": "00000000-0000-4000-8000-000000001113",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -5963,7 +6019,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001113",
+        "requestId": "00000000-0000-4000-8000-000000001114",
         "command": "clips.set_properties",
         "params": {
           "index": 0,
@@ -5977,7 +6033,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001113",
+        "requestId": "00000000-0000-4000-8000-000000001114",
         "ok": true,
         "result": {
           "clip": {
@@ -6000,7 +6056,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001113",
+        "requestId": "00000000-0000-4000-8000-000000001114",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6014,7 +6070,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001114",
+        "requestId": "00000000-0000-4000-8000-000000001115",
         "command": "arrangement.create_midi_clip",
         "params": {
           "index": 0,
@@ -6028,7 +6084,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001114",
+        "requestId": "00000000-0000-4000-8000-000000001115",
         "ok": true,
         "result": {
           "clip": {
@@ -6050,7 +6106,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001114",
+        "requestId": "00000000-0000-4000-8000-000000001115",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6064,14 +6120,14 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001115",
+        "requestId": "00000000-0000-4000-8000-000000001116",
         "command": "arrangement.inspect",
         "params": { "offset": 0, "limit": 100 }
       },
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001115",
+        "requestId": "00000000-0000-4000-8000-000000001116",
         "ok": true,
         "result": { "clips": [], "total": 0, "offset": 0, "limit": 1 },
         "warnings": []
@@ -6079,7 +6135,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001115",
+        "requestId": "00000000-0000-4000-8000-000000001116",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6093,7 +6149,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001116",
+        "requestId": "00000000-0000-4000-8000-000000001117",
         "command": "arrangement.inspect_notes",
         "params": {
           "index": 0,
@@ -6108,7 +6164,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001116",
+        "requestId": "00000000-0000-4000-8000-000000001117",
         "ok": true,
         "result": {
           "clip": {
@@ -6134,7 +6190,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001116",
+        "requestId": "00000000-0000-4000-8000-000000001117",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6148,7 +6204,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001117",
+        "requestId": "00000000-0000-4000-8000-000000001118",
         "command": "arrangement.delete_clip",
         "params": {
           "index": 0,
@@ -6161,7 +6217,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001117",
+        "requestId": "00000000-0000-4000-8000-000000001118",
         "ok": true,
         "result": {
           "clip": {
@@ -6185,7 +6241,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001117",
+        "requestId": "00000000-0000-4000-8000-000000001118",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6199,7 +6255,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001118",
+        "requestId": "00000000-0000-4000-8000-000000001119",
         "command": "arrangement.replace_notes",
         "params": {
           "index": 0,
@@ -6214,7 +6270,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001118",
+        "requestId": "00000000-0000-4000-8000-000000001119",
         "ok": true,
         "result": {
           "clip": {
@@ -6238,7 +6294,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001118",
+        "requestId": "00000000-0000-4000-8000-000000001119",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6252,7 +6308,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001119",
+        "requestId": "00000000-0000-4000-8000-000000001120",
         "command": "arrangement.duplicate_clip",
         "params": {
           "index": 0,
@@ -6266,7 +6322,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001119",
+        "requestId": "00000000-0000-4000-8000-000000001120",
         "ok": true,
         "result": {
           "sourceClip": {
@@ -6301,7 +6357,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001119",
+        "requestId": "00000000-0000-4000-8000-000000001120",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6315,7 +6371,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001120",
+        "requestId": "00000000-0000-4000-8000-000000001121",
         "command": "arrangement.fill_region",
         "params": {
           "index": 0,
@@ -6330,7 +6386,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001120",
+        "requestId": "00000000-0000-4000-8000-000000001121",
         "ok": true,
         "result": {
           "sourceClip": {
@@ -6373,7 +6429,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001120",
+        "requestId": "00000000-0000-4000-8000-000000001121",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6387,7 +6443,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001121",
+        "requestId": "00000000-0000-4000-8000-000000001122",
         "command": "arrangement.set_clip_properties",
         "params": {
           "index": 0,
@@ -6401,7 +6457,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001121",
+        "requestId": "00000000-0000-4000-8000-000000001122",
         "ok": true,
         "result": {
           "clip": {
@@ -6425,7 +6481,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001121",
+        "requestId": "00000000-0000-4000-8000-000000001122",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6439,7 +6495,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001122",
+        "requestId": "00000000-0000-4000-8000-000000001123",
         "command": "listening.inspect_context",
         "params": {
           "schemaVersion": 1,
@@ -6466,7 +6522,7 @@
       "canonicalPathRequest": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001122",
+        "requestId": "00000000-0000-4000-8000-000000001123",
         "command": "listening.inspect_context",
         "params": {
           "schemaVersion": 1,
@@ -6480,7 +6536,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001122",
+        "requestId": "00000000-0000-4000-8000-000000001123",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6549,7 +6605,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001122",
+        "requestId": "00000000-0000-4000-8000-000000001123",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6563,7 +6619,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001123",
+        "requestId": "00000000-0000-4000-8000-000000001124",
         "command": "listening.inspect_arrangement_source",
         "params": {
           "schemaVersion": 1,
@@ -6580,7 +6636,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001123",
+        "requestId": "00000000-0000-4000-8000-000000001124",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6634,7 +6690,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001123",
+        "requestId": "00000000-0000-4000-8000-000000001124",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6648,7 +6704,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001124",
+        "requestId": "00000000-0000-4000-8000-000000001125",
         "command": "listening.inspect_session_source",
         "params": {
           "schemaVersion": 1,
@@ -6670,7 +6726,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001124",
+        "requestId": "00000000-0000-4000-8000-000000001125",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6739,7 +6795,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001124",
+        "requestId": "00000000-0000-4000-8000-000000001125",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6753,7 +6809,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001125",
+        "requestId": "00000000-0000-4000-8000-000000001126",
         "command": "listening.prepare_session_pass",
         "params": {
           "schemaVersion": 1,
@@ -6792,7 +6848,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001125",
+        "requestId": "00000000-0000-4000-8000-000000001126",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6830,7 +6886,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001125",
+        "requestId": "00000000-0000-4000-8000-000000001126",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6844,7 +6900,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001126",
+        "requestId": "00000000-0000-4000-8000-000000001127",
         "command": "listening.launch_session_pass",
         "params": {
           "schemaVersion": 1,
@@ -6856,7 +6912,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001126",
+        "requestId": "00000000-0000-4000-8000-000000001127",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6898,7 +6954,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001126",
+        "requestId": "00000000-0000-4000-8000-000000001127",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6912,7 +6968,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001127",
+        "requestId": "00000000-0000-4000-8000-000000001128",
         "command": "listening.inspect_session_pass",
         "params": {
           "schemaVersion": 1,
@@ -6924,7 +6980,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001127",
+        "requestId": "00000000-0000-4000-8000-000000001128",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -6966,7 +7022,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001127",
+        "requestId": "00000000-0000-4000-8000-000000001128",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -6980,7 +7036,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001128",
+        "requestId": "00000000-0000-4000-8000-000000001129",
         "command": "listening.release_session_pass",
         "params": {
           "schemaVersion": 1,
@@ -6993,7 +7049,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001128",
+        "requestId": "00000000-0000-4000-8000-000000001129",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -7031,7 +7087,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001128",
+        "requestId": "00000000-0000-4000-8000-000000001129",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -7045,7 +7101,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001129",
+        "requestId": "00000000-0000-4000-8000-000000001130",
         "command": "listening.position_playback",
         "params": {
           "schemaVersion": 1,
@@ -7074,7 +7130,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001129",
+        "requestId": "00000000-0000-4000-8000-000000001130",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -7092,7 +7148,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001129",
+        "requestId": "00000000-0000-4000-8000-000000001130",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -7106,7 +7162,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001130",
+        "requestId": "00000000-0000-4000-8000-000000001131",
         "command": "listening.start_playback",
         "params": {
           "schemaVersion": 1,
@@ -7135,7 +7191,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001130",
+        "requestId": "00000000-0000-4000-8000-000000001131",
         "ok": true,
         "result": {
           "schemaVersion": 1,
@@ -7149,7 +7205,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001130",
+        "requestId": "00000000-0000-4000-8000-000000001131",
         "ok": false,
         "error": {
           "code": "lom_error",
@@ -7163,7 +7219,7 @@
       "request": {
         "protocolVersion": 13,
         "kind": "request",
-        "requestId": "00000000-0000-4000-8000-000000001131",
+        "requestId": "00000000-0000-4000-8000-000000001132",
         "command": "listening.stop_playback",
         "params": {
           "schemaVersion": 1,
@@ -7178,7 +7234,7 @@
       "success": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001131",
+        "requestId": "00000000-0000-4000-8000-000000001132",
         "ok": true,
         "result": { "schemaVersion": 1, "ownership": "owned", "stopped": true },
         "warnings": []
@@ -7186,7 +7242,7 @@
       "failure": {
         "protocolVersion": 13,
         "kind": "response",
-        "requestId": "00000000-0000-4000-8000-000000001131",
+        "requestId": "00000000-0000-4000-8000-000000001132",
         "ok": false,
         "error": {
           "code": "lom_error",

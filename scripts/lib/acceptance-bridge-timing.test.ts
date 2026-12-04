@@ -230,6 +230,29 @@ async function waitFor(check: () => void): Promise<void> {
 }
 
 describe("AcceptanceBridgeTimingProxy", () => {
+  it("counts even transient transport changes and rejects incomplete observation", async () => {
+    const { proxy, client, upstream, messages } = await harness(0);
+    expect(() => proxy.observeStoppedEdit()).toThrow("subscribed");
+    const hello = request("system.hello", {
+      eventSubscriptions: ["live_set.changed"],
+    });
+    client.write(rawFrame(hello));
+    await waitFor(() => expect(messages).toHaveLength(1));
+    upstream.write(rawFrame(response(hello.requestId)));
+    await waitFor(() => expect(proxy.observeStoppedEdit()()).toBe(0));
+    const changes = proxy.observeStoppedEdit();
+    for (const sequence of [1, 2]) {
+      upstream.write(
+        rawFrame({
+          ...event(sequence, { reason: "transport" }),
+          event: "live_set.changed",
+        }),
+      );
+    }
+    await waitFor(() => expect(changes()).toBe(2));
+    upstream.write(rawFrame(event(4)));
+    await waitFor(() => expect(changes).toThrow("interrupted"));
+  });
   it("reproduces the real single-client handshake timeout masked as unavailable STOP capability", async () => {
     const port = await simulatorPort();
     const desktop = realBridge(port);

@@ -133,6 +133,45 @@ function checkContext(input: AssertionInput, afterRestart = false) {
   );
 }
 
+describe("pan ramp goal evidence", () => {
+  const registry = createDefaultAssertions();
+  const input = scenario([0]);
+  const edit = { name: "pan-ramp-edit", parameters: {} };
+  const saved = { name: "pan-ramp-saved", parameters: {} };
+  const facts = {
+    panRampApprovals: 1,
+    panRampTransportChanges: 0,
+    "arrangement.transportPlaying": false,
+    panRampClipsUnchanged: true,
+  };
+  it("does not accept a completed reply, a temporary transport change, replacement clips or a missing approval", () => {
+    const check = (observed: TurnEvidence["facts"]) =>
+      registry.evaluate(edit, {
+        ...input,
+        turn: { ...input.turn!, facts: observed },
+      }).passed;
+    expect(check(facts)).toBe(true);
+    for (const observed of [
+      {},
+      { ...facts, panRampApprovals: 0 },
+      { ...facts, panRampTransportChanges: 2 },
+      { ...facts, panRampClipsUnchanged: false },
+    ])
+      expect(check(observed)).toBe(false);
+  });
+  it("requires independent saved and reopened evidence", () => {
+    const check = (observed: TurnEvidence["facts"]) =>
+      registry.evaluate(saved, {
+        ...input,
+        evidence: { ...input.evidence!, facts: observed },
+      }).passed;
+    expect(check({ panRampReopened: true })).toBe(false);
+    const digest = { panRampResultSha256: "a".repeat(64) };
+    expect(check(digest)).toBe(false);
+    expect(check({ ...digest, panRampReopened: true })).toBe(true);
+  });
+});
+
 describe.each(["flatness", "spread", "rolloff"] as const)(
   "%s smoke assertion ownership and persistence",
   (kind) => {

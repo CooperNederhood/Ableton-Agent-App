@@ -106,8 +106,26 @@ export function resolveSessionSource(
   });
 }
 
+// Clips restored by an Arrangement edit are identical copies with new references.
+export function withoutClipIdentity<T extends object>(
+  clips: readonly T[],
+  identityKey: "id" | "clipId",
+): Omit<T, typeof identityKey>[] {
+  return clips
+    .map(
+      (clip) =>
+        Object.fromEntries(
+          Object.entries(clip).filter(([key]) => key !== identityKey),
+        ) as Omit<T, typeof identityKey>,
+    )
+    .sort((left, right) =>
+      JSON.stringify(left).localeCompare(JSON.stringify(right)),
+    );
+}
+
 export function sessionStructureFingerprint(
   snapshot: DesktopLiveSetSnapshot,
+  editablePanTrackId?: string,
 ): string {
   if (snapshot.sessionClips === undefined)
     throw new Error("Cannot verify Session structure without clip evidence");
@@ -131,7 +149,7 @@ export function sessionStructureFingerprint(
       soloed: track.soloed,
       armed: track.armed,
       volume: track.volume,
-      pan: track.pan,
+      pan: track.id === editablePanTrackId ? undefined : track.pan,
       inputRouting: track.inputRouting,
       outputRouting: track.outputRouting,
       groupTrackId: track.groupTrackId,
@@ -148,7 +166,9 @@ export function sessionStructureFingerprint(
         Object.entries(clip).filter(([key]) => key !== "status"),
       ),
     ),
-    arrangementClips: snapshot.arrangementClips,
+    arrangementClips:
+      snapshot.arrangementClips &&
+      withoutClipIdentity(snapshot.arrangementClips, "id"),
     cuePoints: snapshot.cuePoints,
     devices: snapshot.devices,
     completeness: snapshot.completeness,

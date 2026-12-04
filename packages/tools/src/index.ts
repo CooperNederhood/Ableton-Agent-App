@@ -1172,7 +1172,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const clipAutomationTool = defineTool("ableton_clip_automation", {
     description:
-      "Discovers, samples, inserts bounded steps into, or explicitly clears Session clip automation envelopes. Arrangement automation is unavailable.",
+      "Discovers, samples, inserts bounded steps into, or explicitly clears Session clip automation envelopes. write-ramp writes a linear Arrangement automation ramp for a regular track's mixer volume or pan from startBeat to endBeat (beats are quarter notes from song start; bar N in 4/4 starts at beat (N-1)*4). Pan runs -1 (100% left) to 1 (100% right); volume uses Live's 0..1 fader scale. Playback and Arrangement recording must be stopped; clips under the ramp keep their content and placement but get new clip references.",
     parameters: clipAutomationOperationParamsSchema,
     handler: async (params) =>
       verifyOperationResultAction(

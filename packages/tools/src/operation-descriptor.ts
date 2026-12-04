@@ -1583,7 +1583,7 @@ export const abletonOperationDescriptors = [
   ...domainOperationDescriptors(clipAutomationOperationParamsSchema.options, {
     domain: "clip_automation",
     toolName: "ableton_clip_automation",
-    title: "Session clip automation operation",
+    title: "Clip and Arrangement automation operation",
     resultSchemas: clipAutomationOperationResultSchema.options,
     handlerBinding: "executeClipAutomationOperation",
     actions: [
@@ -1592,10 +1592,17 @@ export const abletonOperationDescriptors = [
       "insert-step",
       "clear-envelope",
       "clear-all",
+      "write-ramp",
     ],
     readActions: new Set(["list-envelopes", "sample"]),
     destructiveActions: new Set(["clear-envelope", "clear-all"]),
-    trackActions: new Set(["insert-step", "clear-envelope", "clear-all"]),
+    trackActions: new Set([
+      "insert-step",
+      "clear-envelope",
+      "clear-all",
+      "write-ramp",
+    ]),
+    longActions: new Set(["write-ramp"]),
     granularProtocol: true,
   }),
   ...domainOperationDescriptors(warpMarkerOperationParamsSchema.options, {

@@ -816,6 +816,25 @@ export const clipAutomationOperationParamsSchema = z.discriminatedUnion(
         confirmation: z.literal("clear-all-session-clip-envelopes"),
       })
       .strict(),
+    z
+      .object({
+        action: z.literal("write-ramp"),
+        view: z.literal("arrangement"),
+        track: workflowTrackTargetSchema.refine(
+          (track) => track.kind === "regular",
+          "Arrangement ramps require a regular track",
+        ),
+        parameter: z.enum(["volume", "pan"]),
+        startBeat: finiteBeatSchema,
+        endBeat: finiteBeatSchema,
+        startValue: z.number().finite(),
+        endValue: z.number().finite(),
+      })
+      .strict()
+      .refine(
+        (v) => v.endBeat > v.startBeat && v.endBeat - v.startBeat <= 16_384,
+        "endBeat must be after startBeat and within 16384 beats",
+      ),
   ],
 );
 const envelopeSampleSchema = z
@@ -859,6 +878,33 @@ export const clipAutomationOperationResultSchema = z.discriminatedUnion(
         action: z.literal("clear-all"),
         cleared: z.literal(true),
         verified: z.literal(true),
+      })
+      .strict(),
+    z
+      .object({
+        action: z.literal("write-ramp"),
+        view: z.literal("arrangement"),
+        trackReference: referenceSchema,
+        parameter: z.enum(["volume", "pan"]),
+        startBeat: finiteBeatSchema,
+        endBeat: finiteBeatSchema,
+        startValue: z.number().finite(),
+        endValue: z.number().finite(),
+        restoredClips: z
+          .array(
+            z
+              .object({
+                clipId: referenceSchema,
+                name: z.string(),
+                startBeat: finiteBeatSchema,
+                endBeat: finiteBeatSchema,
+              })
+              .strict(),
+          )
+          .max(512),
+        automationState: z.number().int().min(0).max(2),
+        verified: z.literal(true),
+        warnings: z.array(z.string()).max(8),
       })
       .strict(),
   ],

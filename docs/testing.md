@@ -92,7 +92,7 @@ pnpm desktop:dist                               # build the app under test
 pnpm test:acceptance:list                       # list scenarios
 pnpm test:acceptance:validate --scenario <id>   # check scenario + fixture files
 pnpm live:acceptance --scenario <id>            # run one
-pnpm live:acceptance:suite                      # run every registered scenario
+pnpm live:acceptance:suite                      # run the qualification suite
 ```
 
 ### How a scenario is built
@@ -101,6 +101,16 @@ Scenarios live in `integration/acceptance-scenarios/` and are registered in
 `suite.json`. Each points at a fixture in `integration/fixtures/<id>/`: a saved
 Live project (`project.als`, its media) plus `fixture.json`, which records file
 hashes, the named sources (track, clip, scene) and where listener devices sit.
+
+The optional `goals` list in `suite.json` is for explicitly selected acceptance
+targets, not qualification-suite members or advertised product capabilities.
+For example, `arrangement-pan-ramp` asks for a pan sweep on the existing
+Drums-audio fixture and approves exactly one `ableton_clip_automation`
+`write-ramp` call.
+Validate it offline with `pnpm test:acceptance:validate --scenario arrangement-pan-ramp`.
+An explicit run compares the prepared baseline and runner-saved result with
+`scripts/lib/assert-arrangement-pan-ramp.py`; a response claiming success is
+not evidence of an edit.
 
 A scenario file has four main parts (see
 `integration/acceptance-scenarios/session-clip-identify.json`):

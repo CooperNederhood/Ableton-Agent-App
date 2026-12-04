@@ -101,13 +101,17 @@ function id(value) {
     p = -1;
   if (Number(value)) {
     var target = new LiveAPI("id " + value);
-    if (changed) scaleTarget(target);
+    if (changed) {
+      scaleTarget(target);
+      var device = new LiveAPI(target.unquotedpath + " canonical_parent");
+      control("targetName").message("set", String(device.get("name")) + " / " + String(target.get("name")));
+    }
     var match = targetPattern.exec(target.unquotedpath);
     d = -2; // The binding exists but its owner moved out of this track.
     if (match && match[1] === owner().path) {
       d = Number(match[2]);
       p = Number(match[3]);
-    }
+    } else if (changed) control("targetName").message("set", "Unmapped");
   }
   setValue("boundDevice", d);
   setValue("boundParameter", p);

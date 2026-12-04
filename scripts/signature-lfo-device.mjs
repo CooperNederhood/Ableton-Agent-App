@@ -36,18 +36,30 @@ export async function buildSignatureLfo() {
   };
   const connect = (a, b, inlet = 0, outlet = 0) =>
     lines.push({ patchline: { source: [a, outlet], destination: [b, inlet] } });
-  const dial = (id, name, min, max, initial, integer = false, x) => {
+  const present = (x, y, w, h) => ({
+    presentation: 1,
+    presentation_rect: [x, y, w, h],
+  });
+  const label = (id, text, x, y, w) =>
     add(id, null, {
-      maxclass: "live.numbox",
+      maxclass: "live.comment",
+      text,
+      ignoreclick: 1,
+      ...present(x, y, w, 16),
+    });
+  const parameter = (id, name, min, max, initial, integer = false, ui) => {
+    const choices = ui?.choices;
+    add(id, null, {
+      maxclass: choices ? "live.tab" : ui ? "live.dial" : "live.numbox",
       parameter_enable: 1,
-      ...(x === undefined
-        ? {}
-        : { presentation: 1, presentation_rect: [x, 38, 55, 18] }),
+      ...(ui && present(...ui.rect)),
       saved_attribute_attributes: {
         valueof: {
           parameter_longname: name,
           parameter_shortname: name,
-          parameter_type: integer ? 1 : 0,
+          parameter_type: choices ? 2 : integer ? 1 : 0,
+          ...(ui && !choices && { parameter_unitstyle: id === "free" ? 3 : 1 }),
+          ...(choices && { parameter_enum: choices, parameter_unitstyle: 9 }),
           parameter_mmin: min,
           parameter_mmax: max,
           parameter_initial_enable: 1,
@@ -56,20 +68,26 @@ export async function buildSignatureLfo() {
       },
     });
     parameters[id] = [name, name, 0];
-    if (x !== undefined)
-      add(`${id}Label`, null, {
-        maxclass: "comment",
-        text: name,
-        presentation: 1,
-        presentation_rect: [x, 16, 70, 18],
-      });
   };
-  dial("shape", "Random", 0, 1, 1, true, 2);
-  dial("free", "Rate Hz", 0.01, 30, 0.6, false, 64);
-  dial("sync", "Sync", 0, 1, 0, true, 126);
-  dial("beats", "Beats", 0.0625, 16, 2, false, 188);
-  dial("low", "Low", 0, 1, 0.6, false, 250);
-  dial("high", "High", 0, 1, 0.9, false, 312);
+  label("waveLabel", "Wave", 4, 3, 35);
+  parameter("shape", "Random", 0, 1, 1, true, {
+    choices: ["Sine", "Smooth Random"],
+    rect: [43, 3, 176, 17],
+  });
+  parameter("free", "Rate Hz", 0.01, 30, 0.6, false, {
+    rect: [230, 28, 60, 50],
+  });
+  parameter("sync", "Sync", 0, 1, 0, true, {
+    choices: ["Hz", "Sync"],
+    rect: [228, 3, 130, 17],
+  });
+  parameter("beats", "Beats", 0.0625, 16, 2, false, {
+    rect: [296, 28, 60, 50],
+  });
+  parameter("low", "Low", 0, 1, 0.6, false, { rect: [230, 86, 60, 50] });
+  parameter("high", "High", 0, 1, 0.9, false, { rect: [296, 86, 60, 50] });
+  label("targetLabel", "Target", 4, 140, 38);
+  label("targetName", "Unmapped", 43, 140, 315);
   for (const [id, name, min, max, init] of [
     ["destination", "Target Device", 0, 4095, 0],
     ["parameter", "Target Parameter", 0, 4095, 0],
@@ -78,7 +96,7 @@ export async function buildSignatureLfo() {
     ["boundDevice", "Bound Device", -2, 4095, -2],
     ["boundParameter", "Bound Parameter", -1, 4095, -1],
   ])
-    dial(id, name, min, max, init, true);
+    parameter(id, name, min, max, init, true);
   add("in", "plugin~");
   add("out", "plugout~");
   connect("in", "out");
@@ -106,6 +124,20 @@ export async function buildSignatureLfo() {
   connect("wave", "scale");
   connect("low", "scale", 3);
   connect("high", "scale", 4);
+  add("scope", null, {
+    maxclass: "live.scope~",
+    ...present(6, 25, 213, 108),
+    mode: 0,
+    range: [0, 1],
+    samples: 96000,
+    interval: 40,
+    grid: 3,
+    horizontal_divisions: 4,
+    vertical_divisions: 2,
+    line_width: 1.5,
+    ignoreclick: 1,
+  });
+  connect("scale", "scope");
   add("remote", "live.remote~", {
     saved_object_attributes: { _persistence: 1 },
   });
@@ -155,7 +187,7 @@ export async function buildSignatureLfo() {
       classnamespace: "box",
       rect: [0, 0, 800, 400],
       openinpresentation: 1,
-      devicewidth: 380,
+      devicewidth: 364,
       boxes,
       lines,
       parameters,

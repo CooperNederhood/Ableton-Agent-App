@@ -13,8 +13,10 @@ import {
   duplicateSessionClipResultSchema,
   fillArrangementRegionResultSchema,
   findDevicePositionResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  arrangementAutomationOperationParamsSchema,
+  arrangementAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -186,7 +188,8 @@ export interface AbletonOperationDescriptor {
     | "executeSelectionViewOperation"
     | "executeLiveHistoryOperation"
     | "executeBrowserAdapterOperation"
-    | "executeClipAutomationOperation"
+    | "executeSessionAutomationOperation"
+    | "executeArrangementAutomationOperation"
     | "executeWarpMarkerOperation"
     | "executeSpecializedDeviceOperation"
     | "executeWorkflowJobOperation"
@@ -1580,31 +1583,49 @@ export const abletonOperationDescriptors = [
     ]),
     granularProtocol: true,
   }),
-  ...domainOperationDescriptors(clipAutomationOperationParamsSchema.options, {
-    domain: "clip_automation",
-    toolName: "ableton_clip_automation",
-    title: "Clip and Arrangement automation operation",
-    resultSchemas: clipAutomationOperationResultSchema.options,
-    handlerBinding: "executeClipAutomationOperation",
-    actions: [
-      "list-envelopes",
-      "sample",
-      "insert-step",
-      "clear-envelope",
-      "clear-all",
-      "write-ramp",
-    ],
-    readActions: new Set(["list-envelopes", "sample"]),
-    destructiveActions: new Set(["clear-envelope", "clear-all"]),
-    trackActions: new Set([
-      "insert-step",
-      "clear-envelope",
-      "clear-all",
-      "write-ramp",
-    ]),
-    longActions: new Set(["write-ramp"]),
-    granularProtocol: true,
-  }),
+  ...domainOperationDescriptors(
+    sessionAutomationOperationParamsSchema.options,
+    {
+      domain: "session_automation",
+      toolName: "ableton_session_automation",
+      title: "Session clip automation operation",
+      resultSchemas: sessionAutomationOperationResultSchema.options,
+      handlerBinding: "executeSessionAutomationOperation",
+      actions: [
+        "list-envelopes",
+        "sample",
+        "insert-step",
+        "clear-envelope",
+        "clear-all",
+        "write-ramp",
+      ],
+      readActions: new Set(["list-envelopes", "sample"]),
+      destructiveActions: new Set(["clear-envelope", "clear-all"]),
+      trackActions: new Set([
+        "insert-step",
+        "clear-envelope",
+        "clear-all",
+        "write-ramp",
+      ]),
+      granularProtocol: true,
+    },
+  ),
+  ...domainOperationDescriptors(
+    arrangementAutomationOperationParamsSchema.options,
+    {
+      domain: "arrangement_automation",
+      toolName: "ableton_arrangement_automation",
+      title: "Arrangement automation operation",
+      resultSchemas: arrangementAutomationOperationResultSchema.options,
+      handlerBinding: "executeArrangementAutomationOperation",
+      actions: ["write-ramp"],
+      readActions: new Set(),
+      destructiveActions: new Set(),
+      trackActions: new Set(["write-ramp"]),
+      longActions: new Set(["write-ramp"]),
+      granularProtocol: true,
+    },
+  ),
   ...domainOperationDescriptors(warpMarkerOperationParamsSchema.options, {
     domain: "warp_markers",
     toolName: "ableton_warp_markers",

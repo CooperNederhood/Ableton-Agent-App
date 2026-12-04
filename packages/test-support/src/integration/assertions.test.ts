@@ -136,13 +136,13 @@ function checkContext(input: AssertionInput, afterRestart = false) {
 describe("pan ramp goal evidence", () => {
   const registry = createDefaultAssertions();
   const input = scenario([0]);
-  const edit = { name: "pan-ramp-edit", parameters: {} };
-  const saved = { name: "pan-ramp-saved", parameters: {} };
+  const edit = { name: "arrangement-ramp-edit", parameters: {} };
+  const saved = { name: "arrangement-ramp-saved", parameters: {} };
   const facts = {
-    panRampApprovals: 1,
-    panRampTransportChanges: 0,
+    rampApprovals: 1,
+    rampTransportChanges: 0,
     "arrangement.transportPlaying": false,
-    panRampClipsUnchanged: true,
+    rampClipsUnchanged: true,
   };
   it("does not accept a completed reply, a temporary transport change, replacement clips or a missing approval", () => {
     const check = (observed: TurnEvidence["facts"]) =>
@@ -153,9 +153,9 @@ describe("pan ramp goal evidence", () => {
     expect(check(facts)).toBe(true);
     for (const observed of [
       {},
-      { ...facts, panRampApprovals: 0 },
-      { ...facts, panRampTransportChanges: 2 },
-      { ...facts, panRampClipsUnchanged: false },
+      { ...facts, rampApprovals: 0 },
+      { ...facts, rampTransportChanges: 2 },
+      { ...facts, rampClipsUnchanged: false },
     ])
       expect(check(observed)).toBe(false);
   });
@@ -165,10 +165,10 @@ describe("pan ramp goal evidence", () => {
         ...input,
         evidence: { ...input.evidence!, facts: observed },
       }).passed;
-    expect(check({ panRampReopened: true })).toBe(false);
-    const digest = { panRampResultSha256: "a".repeat(64) };
+    expect(check({ rampReopened: true })).toBe(false);
+    const digest = { rampResultSha256: "a".repeat(64) };
     expect(check(digest)).toBe(false);
-    expect(check({ ...digest, panRampReopened: true })).toBe(true);
+    expect(check({ ...digest, rampReopened: true })).toBe(true);
   });
 });
 

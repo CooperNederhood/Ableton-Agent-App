@@ -211,27 +211,27 @@ function registerSmokeAssertions(
 export function createDefaultAssertions(): AssertionRegistry {
   return registerSmokeAssertions(new AssertionRegistry())
     .register(
-      "pan-ramp-edit",
+      "arrangement-ramp-edit",
       ({ turn }) =>
         result(
           turn?.status === "completed" &&
-            turn.facts.panRampApprovals === 1 &&
-            turn.facts.panRampTransportChanges === 0 &&
+            turn.facts.rampApprovals === 1 &&
+            turn.facts.rampTransportChanges === 0 &&
             turn.facts["arrangement.transportPlaying"] === false &&
-            turn.facts.panRampClipsUnchanged === true,
-          "pan-ramp-edit-invalid",
+            turn.facts.rampClipsUnchanged === true,
+          "arrangement-ramp-edit-invalid",
           "Require one approved edit, original clip identities and uninterrupted stopped transport with recording off",
         ),
       (parameters) => rejectUnknownFields(parameters, []),
     )
     .register(
-      "pan-ramp-saved",
+      "arrangement-ramp-saved",
       ({ evidence }) =>
         result(
-          evidence?.facts.panRampReopened === true &&
-            typeof evidence.facts.panRampResultSha256 === "string" &&
-            /^[a-f0-9]{64}$/u.test(evidence.facts.panRampResultSha256),
-          "pan-ramp-saved-invalid",
+          evidence?.facts.rampReopened === true &&
+            typeof evidence.facts.rampResultSha256 === "string" &&
+            /^[a-f0-9]{64}$/u.test(evidence.facts.rampResultSha256),
+          "arrangement-ramp-saved-invalid",
           "Require the independently verified saved pan envelope in the reopened owned Set",
         ),
       (parameters) => rejectUnknownFields(parameters, []),

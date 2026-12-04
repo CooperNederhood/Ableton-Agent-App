@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "goals": ["arrangement-pan-ramp"],
+  "goals": ["arrangement-pan-ramp", "arrangement-send-ramp"],
   "scenarios": [
     "session-clip-identify",
     "session-listening-feature-search",

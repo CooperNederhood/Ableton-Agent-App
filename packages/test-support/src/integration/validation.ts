@@ -513,6 +513,11 @@ export function validatePermission(
       !keys.some((other) => other.startsWith(`${key}.`)),
       "Colliding permission argument paths",
     );
+    if (typeof argument === "string" && argument.startsWith("$"))
+      requireCondition(
+        argument === LIVE_REFERENCE_ARGUMENT || argument.startsWith("$source."),
+        "Unknown permission placeholder",
+      );
     if (typeof argument === "string" && argument.startsWith("$source"))
       requireCondition(
         [
@@ -529,6 +534,13 @@ export function validatePermission(
       );
   }
 }
+/**
+ * Matches any Live runtime reference the runner cannot know before the turn,
+ * such as a send parameter. Use it only beside exact name/index arguments;
+ * the Remote Script rejects stale references.
+ */
+export const LIVE_REFERENCE_ARGUMENT = "$liveReference";
+
 export function resolvePermissionArguments(
   permission: ScenarioPermission,
   actualSource?: SessionSourceEvidence | ArrangementSourceEvidence,

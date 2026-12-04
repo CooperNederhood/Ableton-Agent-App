@@ -8,9 +8,9 @@ import unittest
 import xml.etree.ElementTree as ET
 
 
-SCRIPT = Path(__file__).with_name("assert-arrangement-pan-ramp.py")
+SCRIPT = Path(__file__).with_name("assert-arrangement-ramp.py")
 FIXTURE = SCRIPT.parents[2] / "integration/fixtures/arrangement-long-form-listening/project.als"
-spec = importlib.util.spec_from_file_location("pan_ramp", SCRIPT)
+spec = importlib.util.spec_from_file_location("arrangement_ramp", SCRIPT)
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
 
@@ -146,6 +146,8 @@ class PanRampTests(unittest.TestCase):
         reference.find("RelativePath").set("Value", "")
         reference.find("Path").set("Value", "/moved/project/Samples/" + name)
         clip.find("SampleRef/LastModDate").set("Value", "1")
+        for selected in result.iter("IsContentSelectedInDocument"):
+            selected.set("Value", "false" if selected.get("Value") == "true" else "true")
         verifier.verify(self.before, result)
         reference.find("Path").set("Value", "/moved/project/Samples/other.aif")
         with self.assertRaisesRegex(ValueError, "Unexpected XML change"):
@@ -164,10 +166,56 @@ class PanRampTests(unittest.TestCase):
             slot.set("Value", "-1")
         with self.assertRaisesRegex(ValueError, "Unexpected XML change"):
             verifier.verify(self.before, result)
-        verifier.verify(self.before, result, after_back_to_arrangement=True)
+        verifier.verify(self.before, result, "pan", after_back_to_arrangement=True)
         slots[0].set("Value", "0")
         with self.assertRaisesRegex(ValueError, "Unexpected XML change"):
-            verifier.verify(self.before, result, after_back_to_arrangement=True)
+            verifier.verify(self.before, result, "pan", after_back_to_arrangement=True)
+
+OFF = verifier.SEND_OFF
+SEND = "Sends/TrackSendHolder/Send"
+
+
+def staircase(steps=512):
+    # Shape Live saves for a pasted rising staircase: the leading step merges
+    # into the value already in effect, then a guard returns to the manual value.
+    width = (96 - 64) / steps
+    values = [OFF + (1 - OFF) * i / (steps - 1) for i in range(steps)]
+    points = [(-63072000, OFF), (64 + width, OFF)]
+    for i in range(1, steps):
+        beat = 64 + (i + 1) * width if i < steps - 1 else 96
+        points += [(64 + i * width, values[i]), (beat, values[i])]
+    return points[:-1] + [(96, 1), (96, OFF)]
+
+
+class SendRampTests(unittest.TestCase):
+    def setUp(self):
+        with gzip.open(FIXTURE) as source:
+            self.before = ET.parse(source).getroot()
+        self.after = copy.deepcopy(self.before)
+
+    def test_live_shaped_staircase(self):
+        inject(self.after, staircase(), parameter=SEND)
+        verifier.verify(self.before, self.after, "send0")
+
+    def test_pan_check_rejects_send_ramp(self):
+        inject(self.after, staircase(), parameter=SEND)
+        with self.assertRaisesRegex(ValueError, "Missing Drums-audio Arrangement pan"):
+            verifier.verify(self.before, self.after, "pan")
+
+    def test_wrong_staircase(self):
+        good = staircase()
+        for points, reason in [
+                (staircase(64), "Too few"),
+                (good[:300] + [(good[300][0], 0.9)] + good[301:], "Non-monotonic"),
+                ([(b, OFF + (v - OFF) / 2) for b, v in good], "end at 1.0"),
+                ([good[0]] + [(b, v) for b, v in good if b > 66], "start at"),
+                (good[:-1] + [(96, 0.5)], "Outside send A")]:
+            with self.subTest(reason=reason):
+                result = copy.deepcopy(self.before)
+                inject(result, points, parameter=SEND)
+                with self.assertRaisesRegex(ValueError, reason):
+                    verifier.verify(self.before, result, "send0")
+
 
 if __name__ == "__main__":
     unittest.main()

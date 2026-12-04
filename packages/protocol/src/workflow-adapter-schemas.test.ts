@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION } from "./constants.js";
 import {
   browserAdapterOperationParamsSchema,
-  clipAutomationOperationParamsSchema,
+  sessionAutomationOperationParamsSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -147,7 +147,7 @@ describe("workflow adapter schemas", () => {
 
   it("rejects direct Arrangement automation", () => {
     expect(
-      clipAutomationOperationParamsSchema.safeParse({
+      sessionAutomationOperationParamsSchema.safeParse({
         action: "list-envelopes",
         target: { ...clip, view: "arrangement", expectedStartTime: 0 },
       }).success,

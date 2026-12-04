@@ -168,15 +168,17 @@ def validate_browser_adapters(params):
     )
 
 
-def validate_clip_automation(params):
-    if isinstance(params, dict) and params.get("action") == "write-ramp":
-        from .arrangement_automation import validate_write_ramp
-
-        return validate_write_ramp(params)
+def validate_session_automation(params):
     return _strict_action(
         params,
-        ("list-envelopes", "sample", "insert-step", "clear-envelope", "clear-all"),
+        ("list-envelopes", "sample", "insert-step", "write-ramp", "clear-envelope", "clear-all"),
     )
+
+
+def validate_arrangement_automation(params):
+    from .arrangement_automation import validate_write_ramp
+
+    return validate_write_ramp(params)
 
 
 def validate_warp_markers(params):
@@ -1299,70 +1301,55 @@ def execute_browser_adapters(context, params):
     }
 
 
-def _resolve_envelope(context, target):
-    clip = _resolve_clip(context, target["clip"])
-    if target["clip"].get("view") != "session":
+def _session_clip_track(context, target):
+    if target.get("view") != "session":
         raise ProtocolFailure(
             "unsupported_capability",
-            "Direct Arrangement automation is intentionally unavailable",
+            "Use ableton_arrangement_automation for Arrangement automation",
         )
-    parameters = list(_safe_lom_getattr(clip, "available_envelope_parameters", ()) or ())
-    identity = target["parameter"]
-    index = identity["index"]
-    if index < 0 or index >= len(parameters):
-        raise ProtocolFailure("not_found", "Envelope parameter no longer exists")
-    parameter = parameters[index]
-    if (
-        _parameter_reference(context, parameter) != identity["expectedReference"]
-        or (_safe_lom_getattr(parameter, "name", "") or "")
-        != identity["expectedName"]
-    ):
-        raise ProtocolFailure("stale_reference", "Envelope parameter identity changed")
+    return _resolve_clip(context, target), _resolve_track(context, target["track"])
+
+
+def _resolve_envelope(context, target, create=False):
+    from .arrangement_automation import resolve_parameter
+
+    clip, track = _session_clip_track(context, target["clip"])
+    parameter = resolve_parameter(context, track, target["parameter"])
     envelope = clip.automation_envelope(parameter)
+    if envelope is None and create:
+        envelope = clip.create_automation_envelope(parameter)
     if envelope is None:
         raise ProtocolFailure("not_found", "Clip has no envelope for the parameter")
     return clip, parameter, envelope
 
 
-def _envelope_parameter_summary(context, index, parameter):
-    return {
-        "index": index,
-        "reference": _parameter_reference(context, parameter),
-        "name": _safe_lom_getattr(parameter, "name", "") or "",
-        "min": float(_safe_lom_getattr(parameter, "min", 0.0)),
-        "max": float(_safe_lom_getattr(parameter, "max", 1.0)),
-        "isQuantized": bool(_safe_lom_getattr(parameter, "is_quantized", False)),
-    }
-
-
-def execute_clip_automation(context, params):
+def execute_session_automation(context, params):
     action = params["action"]
-    if action == "write-ramp":
-        from .arrangement_automation import execute_write_ramp
-
-        return execute_write_ramp(context, params)
     if action == "list-envelopes":
-        clip = _resolve_clip(context, params["target"])
-        if params["target"].get("view") != "session":
-            _unsupported("Direct Arrangement automation is intentionally unavailable")
-        parameters = list(
-            _safe_lom_getattr(clip, "available_envelope_parameters", ()) or ()
-        )
+        from .arrangement_automation import automation_parameters
+
+        clip, track = _session_clip_track(context, params["target"])
+        parameters = automation_parameters(context, track)
         offset, limit = params.get("offset", 0), params.get("limit", 64)
         return {
             "action": action,
             "parameters": [
-                _envelope_parameter_summary(context, index, parameter)
-                for index, parameter in enumerate(
-                    parameters[offset : offset + limit], offset
-                )
+                {
+                    "parameter": selector,
+                    "name": _safe_lom_getattr(parameter, "name", "") or "",
+                    "min": float(_safe_lom_getattr(parameter, "min", 0.0)),
+                    "max": float(_safe_lom_getattr(parameter, "max", 1.0)),
+                    "isQuantized": bool(_safe_lom_getattr(parameter, "is_quantized", False)),
+                    "hasEnvelope": clip.automation_envelope(parameter) is not None,
+                }
+                for selector, parameter in parameters[offset : offset + limit]
             ],
             "total": len(parameters),
             "offset": offset,
             "limit": limit,
         }
     if action == "clear-all":
-        clip = _resolve_clip(context, params["target"])
+        clip = _session_clip_track(context, params["target"])[0]
         if params.get("confirmation") != "clear-all-session-clip-envelopes":
             raise ProtocolFailure("invalid_params", "Clear-all confirmation is required")
         clear = _safe_lom_getattr(clip, "clear_all_envelopes")
@@ -1370,7 +1357,9 @@ def execute_clip_automation(context, params):
             _unsupported("Live 11 does not expose clear-all clip envelopes")
         clear()
         return {"action": action, "cleared": True, "verified": True}
-    clip, parameter, envelope = _resolve_envelope(context, params["target"])
+    clip, parameter, envelope = _resolve_envelope(
+        context, params["target"], create=action in ("insert-step", "write-ramp")
+    )
     value_at_time = _safe_lom_getattr(envelope, "value_at_time")
     if not callable(value_at_time):
         _unsupported("Live 11 does not expose clip envelope sampling")
@@ -1387,18 +1376,41 @@ def execute_clip_automation(context, params):
         maximum = float(_safe_lom_getattr(parameter, "max", 1.0))
         if params["value"] < minimum or params["value"] > maximum:
             raise ProtocolFailure("invalid_params", "Envelope value is out of range")
-        before = float(value_at_time(params["time"]))
+        from .arrangement_automation import step_midpoint
+
+        middle = step_midpoint(params["time"], params["duration"])
+        before = float(value_at_time(middle))
         insert = _safe_lom_getattr(envelope, "insert_step")
         if not callable(insert):
             _unsupported("Live 11 does not expose clip envelope step insertion")
         insert(params["time"], params["duration"], params["value"])
-        after = float(value_at_time(params["time"]))
+        after = float(value_at_time(middle))
         if abs(after - params["value"]) > 1e-5:
             raise ProtocolFailure("conflict", "Envelope step readback failed")
         return {
             "action": action,
             "beforeValue": before,
             "afterValue": after,
+            "verified": True,
+        }
+    if action == "write-ramp":
+        from .arrangement_automation import write_ramp_steps
+
+        minimum = float(_safe_lom_getattr(parameter, "min", 0.0))
+        maximum = float(_safe_lom_getattr(parameter, "max", 1.0))
+        values = (params["startValue"], params["endValue"])
+        if any(value < minimum or value > maximum for value in values):
+            raise ProtocolFailure("invalid_params", "Envelope value is out of range")
+        count, start_value, end_value = write_ramp_steps(
+            envelope, params["startTime"], params["endTime"], *values
+        )
+        if abs(start_value - values[0]) > 1e-5 or abs(end_value - values[1]) > 1e-5:
+            raise ProtocolFailure("conflict", "Envelope ramp readback failed")
+        return {
+            "action": action,
+            "stepCount": count,
+            "startValue": start_value,
+            "endValue": end_value,
             "verified": True,
         }
     if params.get("confirmation") != "clear-session-clip-envelope":
@@ -1408,6 +1420,12 @@ def execute_clip_automation(context, params):
         _unsupported("Live 11 does not expose clip envelope clearing")
     clear(parameter)
     return {"action": action, "cleared": True, "verified": True}
+
+
+def _execute_arrangement_automation(context, params):
+    from .arrangement_automation import execute_write_ramp
+
+    return execute_write_ramp(context, params)
 
 
 def _warp_markers(clip):
@@ -1815,12 +1833,13 @@ def register_workflow_adapter_commands(registry):
         ("browser_adapters.hot_swap", execute_browser_adapters, validate_browser_adapters, "hot-swap", True, True),
         ("browser_adapters.insert_adjacent", execute_browser_adapters, validate_browser_adapters, "insert-adjacent", True, True),
         ("browser_adapters.load_empty_drum_pad", execute_browser_adapters, validate_browser_adapters, "load-empty-drum-pad", True, True),
-        ("clip_automation.list_envelopes", execute_clip_automation, validate_clip_automation, "list-envelopes", False, False),
-        ("clip_automation.sample", execute_clip_automation, validate_clip_automation, "sample", False, False),
-        ("clip_automation.insert_step", execute_clip_automation, validate_clip_automation, "insert-step", True, False),
-        ("clip_automation.clear_envelope", execute_clip_automation, validate_clip_automation, "clear-envelope", True, False),
-        ("clip_automation.clear_all", execute_clip_automation, validate_clip_automation, "clear-all", True, False),
-        ("clip_automation.write_ramp", execute_clip_automation, validate_clip_automation, "write-ramp", True, True),
+        ("session_automation.list_envelopes", execute_session_automation, validate_session_automation, "list-envelopes", False, False),
+        ("session_automation.sample", execute_session_automation, validate_session_automation, "sample", False, False),
+        ("session_automation.insert_step", execute_session_automation, validate_session_automation, "insert-step", True, False),
+        ("session_automation.clear_envelope", execute_session_automation, validate_session_automation, "clear-envelope", True, False),
+        ("session_automation.clear_all", execute_session_automation, validate_session_automation, "clear-all", True, False),
+        ("session_automation.write_ramp", execute_session_automation, validate_session_automation, "write-ramp", True, False),
+        ("arrangement_automation.write_ramp", _execute_arrangement_automation, validate_arrangement_automation, "write-ramp", True, True),
         ("warp_markers.inspect", execute_warp_markers, validate_warp_markers, "inspect", False, False),
         ("warp_markers.add", execute_warp_markers, validate_warp_markers, "add", True, False),
         ("warp_markers.move", execute_warp_markers, validate_warp_markers, "move", True, False),

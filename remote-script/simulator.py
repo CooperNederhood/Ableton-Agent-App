@@ -45,8 +45,9 @@ from AbletonAgent.core_domain_commands import (
 )
 from AbletonAgent.workflow_adapter_commands import (
     GLOBAL_HISTORY_WARNING,
+    validate_arrangement_automation,
     validate_browser_adapters,
-    validate_clip_automation,
+    validate_session_automation,
     validate_grooves,
     validate_history,
     validate_jobs,
@@ -2608,7 +2609,8 @@ def _handle_sim_workflow(request, command, params, state):
     if entry is None:
         validators = {
             "browser_adapters": validate_browser_adapters,
-            "clip_automation": validate_clip_automation,
+            "session_automation": validate_session_automation,
+            "arrangement_automation": validate_arrangement_automation,
             "warp_markers": validate_warp_markers,
             "special_devices": validate_special_devices,
         }
@@ -2873,11 +2875,13 @@ def handle(request, token, state):
                     "browser_adapters.hot_swap": False,
                     "browser_adapters.insert_adjacent": False,
                     "browser_adapters.load_empty_drum_pad": False,
-                    "clip_automation.list_envelopes": False,
-                    "clip_automation.sample": False,
-                    "clip_automation.insert_step": False,
-                    "clip_automation.clear_envelope": False,
-                    "clip_automation.clear_all": False,
+                    "session_automation.list_envelopes": False,
+                    "session_automation.sample": False,
+                    "session_automation.insert_step": False,
+                    "session_automation.clear_envelope": False,
+                    "session_automation.clear_all": False,
+                    "session_automation.write_ramp": False,
+                    "arrangement_automation.write_ramp": False,
                     "warp_markers.inspect": False,
                     "warp_markers.add": False,
                     "warp_markers.move": False,

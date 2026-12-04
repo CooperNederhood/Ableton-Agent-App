@@ -72,9 +72,12 @@ export interface AbletonService {
   executeBrowserAdapterOperation?(
     params: Protocol.BrowserAdapterOperationParams,
   ): Promise<Protocol.BrowserAdapterOperationResult>;
-  executeClipAutomationOperation?(
-    params: Protocol.ClipAutomationOperationParams,
-  ): Promise<Protocol.ClipAutomationOperationResult>;
+  executeSessionAutomationOperation?(
+    params: Protocol.SessionAutomationOperationParams,
+  ): Promise<Protocol.SessionAutomationOperationResult>;
+  executeArrangementAutomationOperation?(
+    params: Protocol.ArrangementAutomationOperationParams,
+  ): Promise<Protocol.ArrangementAutomationOperationResult>;
   executeWarpMarkerOperation?(
     params: Protocol.WarpMarkerOperationParams,
   ): Promise<Protocol.WarpMarkerOperationResult>;

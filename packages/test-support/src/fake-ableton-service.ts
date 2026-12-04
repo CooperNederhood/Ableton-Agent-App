@@ -244,9 +244,15 @@ export class FakeAbletonService implements AbletonService {
     );
   }
 
-  public executeClipAutomationOperation(): Promise<Protocol.ClipAutomationOperationResult> {
+  public executeSessionAutomationOperation(): Promise<Protocol.SessionAutomationOperationResult> {
     return Promise.reject(
-      new UnsupportedByFakeError("executeClipAutomationOperation"),
+      new UnsupportedByFakeError("executeSessionAutomationOperation"),
+    );
+  }
+
+  public executeArrangementAutomationOperation(): Promise<Protocol.ArrangementAutomationOperationResult> {
+    return Promise.reject(
+      new UnsupportedByFakeError("executeArrangementAutomationOperation"),
     );
   }
 

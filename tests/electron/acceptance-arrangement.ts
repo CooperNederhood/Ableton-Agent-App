@@ -33,7 +33,7 @@ import { metricChunkPageSchema } from "@ableton-agent/project-state";
 
 const execute = promisify(execFile);
 
-export async function readPanRampSet(path: string): Promise<Buffer> {
+export async function readRampSet(path: string): Promise<Buffer> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
@@ -53,9 +53,17 @@ export async function readPanRampSet(path: string): Promise<Buffer> {
   }
 }
 
-export async function verifySavedPanRamp(
+/** Arrangement ramp scenarios and the saved-Set check each one needs. */
+export const arrangementRampScenarios: ReadonlyMap<string, "pan" | "send0"> =
+  new Map([
+    ["arrangement-pan-ramp", "pan"],
+    ["arrangement-send-ramp", "send0"],
+  ]);
+
+export async function verifySavedArrangementRamp(
   baseline: string,
   result: string,
+  parameter: "pan" | "send0",
   afterBackToArrangement: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -64,12 +72,14 @@ export async function verifySavedPanRamp(
     [
       fileURLToPath(
         new URL(
-          "../../scripts/lib/assert-arrangement-pan-ramp.py",
+          "../../scripts/lib/assert-arrangement-ramp.py",
           import.meta.url,
         ),
       ),
       baseline,
       result,
+      "--parameter",
+      parameter,
       ...(afterBackToArrangement ? ["--after-back-to-arrangement"] : []),
     ],
     { signal, timeout: 15000, maxBuffer: 32768 },
@@ -77,7 +87,7 @@ export async function verifySavedPanRamp(
 }
 
 /** AX menu click addressed to the verified process, never a global keystroke. */
-export async function saveOwnedPanRampSet(
+export async function saveOwnedRampSet(
   pid: number,
   signal: AbortSignal,
 ): Promise<void> {

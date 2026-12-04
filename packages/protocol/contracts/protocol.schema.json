@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "protocolVersion": 13,
+  "protocolVersion": 14,
   "envelopes": {
     "message": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -8,7 +8,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 13 },
+            "protocolVersion": { "type": "number", "const": 14 },
             "kind": { "type": "string", "const": "request" },
             "requestId": {
               "type": "string",
@@ -39,7 +39,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 13 },
+            "protocolVersion": { "type": "number", "const": 14 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -72,7 +72,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 13 },
+            "protocolVersion": { "type": "number", "const": 14 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -122,7 +122,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 13 },
+            "protocolVersion": { "type": "number", "const": 14 },
             "kind": { "type": "string", "const": "event" },
             "event": { "type": "string", "minLength": 1 },
             "sequence": {
@@ -152,7 +152,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 13 },
+        "protocolVersion": { "type": "number", "const": 14 },
         "kind": { "type": "string", "const": "request" },
         "requestId": {
           "type": "string",
@@ -178,7 +178,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 13 },
+        "protocolVersion": { "type": "number", "const": 14 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -212,7 +212,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 13 },
+        "protocolVersion": { "type": "number", "const": 14 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -263,7 +263,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 13 },
+        "protocolVersion": { "type": "number", "const": 14 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "minLength": 1 },
         "sequence": {
@@ -285,7 +285,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 13 },
+        "protocolVersion": { "type": "number", "const": 14 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "const": "live_set.save_observed" },
         "sequence": {
@@ -402,7 +402,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "selectedProtocolVersion": { "type": "number", "const": 13 },
+          "selectedProtocolVersion": { "type": "number", "const": 14 },
           "liveVersion": { "type": "string", "minLength": 1 },
           "remoteScriptVersion": { "type": "string", "minLength": 1 },
           "liveSetId": { "type": "string", "minLength": 1 },
@@ -23526,7 +23526,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.list_envelopes": {
+    "session_automation.list_envelopes": {
       "mutates": false,
       "timeoutClass": "normal",
       "params": {
@@ -23608,28 +23608,103 @@
             "items": {
               "type": "object",
               "properties": {
-                "index": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "maximum": 9007199254740991
-                },
-                "reference": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                "parameter": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "mixer" },
+                        "name": { "type": "string", "enum": ["volume", "pan"] }
+                      },
+                      "required": ["kind", "name"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "send" },
+                        "sendIndex": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "expectedParameterReference": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "expectedParameterName": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sendIndex",
+                        "expectedParameterReference",
+                        "expectedParameterName"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": { "type": "string", "const": "device" },
+                        "deviceIndex": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "expectedDeviceReference": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "expectedDeviceName": {
+                          "type": "string",
+                          "maxLength": 128
+                        },
+                        "parameterIndex": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "expectedParameterReference": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "expectedParameterName": {
+                          "type": "string",
+                          "maxLength": 128
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "deviceIndex",
+                        "expectedDeviceReference",
+                        "expectedDeviceName",
+                        "parameterIndex",
+                        "expectedParameterReference",
+                        "expectedParameterName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
                 },
                 "name": { "type": "string", "maxLength": 128 },
                 "min": { "type": "number" },
                 "max": { "type": "number" },
-                "isQuantized": { "type": "boolean" }
+                "isQuantized": { "type": "boolean" },
+                "hasEnvelope": { "type": "boolean" }
               },
               "required": [
-                "index",
-                "reference",
+                "parameter",
                 "name",
                 "min",
                 "max",
-                "isQuantized"
+                "isQuantized",
+                "hasEnvelope"
               ],
               "additionalProperties": false
             }
@@ -23654,7 +23729,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.sample": {
+    "session_automation.sample": {
       "mutates": false,
       "timeoutClass": "normal",
       "params": {
@@ -23713,22 +23788,88 @@
                 "additionalProperties": false
               },
               "parameter": {
-                "type": "object",
-                "properties": {
-                  "index": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "mixer" },
+                      "name": { "type": "string", "enum": ["volume", "pan"] }
+                    },
+                    "required": ["kind", "name"],
+                    "additionalProperties": false
                   },
-                  "expectedReference": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "send" },
+                      "sendIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sendIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
                   },
-                  "expectedName": { "type": "string", "maxLength": 128 }
-                },
-                "required": ["index", "expectedReference", "expectedName"],
-                "additionalProperties": false
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "device" },
+                      "deviceIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedDeviceReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedDeviceName": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "parameterIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "deviceIndex",
+                      "expectedDeviceReference",
+                      "expectedDeviceName",
+                      "parameterIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             },
             "required": ["clip", "parameter"],
@@ -23764,7 +23905,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.insert_step": {
+    "session_automation.insert_step": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -23823,22 +23964,88 @@
                 "additionalProperties": false
               },
               "parameter": {
-                "type": "object",
-                "properties": {
-                  "index": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "mixer" },
+                      "name": { "type": "string", "enum": ["volume", "pan"] }
+                    },
+                    "required": ["kind", "name"],
+                    "additionalProperties": false
                   },
-                  "expectedReference": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "send" },
+                      "sendIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sendIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
                   },
-                  "expectedName": { "type": "string", "maxLength": 128 }
-                },
-                "required": ["index", "expectedReference", "expectedName"],
-                "additionalProperties": false
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "device" },
+                      "deviceIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedDeviceReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedDeviceName": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "parameterIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "deviceIndex",
+                      "expectedDeviceReference",
+                      "expectedDeviceName",
+                      "parameterIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             },
             "required": ["clip", "parameter"],
@@ -23868,7 +24075,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.clear_envelope": {
+    "session_automation.clear_envelope": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -23927,22 +24134,88 @@
                 "additionalProperties": false
               },
               "parameter": {
-                "type": "object",
-                "properties": {
-                  "index": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "mixer" },
+                      "name": { "type": "string", "enum": ["volume", "pan"] }
+                    },
+                    "required": ["kind", "name"],
+                    "additionalProperties": false
                   },
-                  "expectedReference": {
-                    "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "send" },
+                      "sendIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sendIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
                   },
-                  "expectedName": { "type": "string", "maxLength": 128 }
-                },
-                "required": ["index", "expectedReference", "expectedName"],
-                "additionalProperties": false
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "device" },
+                      "deviceIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedDeviceReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedDeviceName": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "parameterIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "deviceIndex",
+                      "expectedDeviceReference",
+                      "expectedDeviceName",
+                      "parameterIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             },
             "required": ["clip", "parameter"],
@@ -23968,7 +24241,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.clear_all": {
+    "session_automation.clear_all": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -24043,7 +24316,188 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.write_ramp": {
+    "session_automation.write_ramp": {
+      "mutates": true,
+      "timeoutClass": "normal",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "const": "write-ramp" },
+          "target": {
+            "type": "object",
+            "properties": {
+              "clip": {
+                "type": "object",
+                "properties": {
+                  "view": { "type": "string", "const": "session" },
+                  "track": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": ["regular", "return", "master"]
+                      },
+                      "index": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedName": { "type": "string", "maxLength": 128 }
+                    },
+                    "required": ["kind", "expectedReference", "expectedName"],
+                    "additionalProperties": false
+                  },
+                  "sceneIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedClipReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedClipName": { "type": "string", "maxLength": 128 }
+                },
+                "required": [
+                  "view",
+                  "track",
+                  "sceneIndex",
+                  "expectedClipReference",
+                  "expectedClipName"
+                ],
+                "additionalProperties": false
+              },
+              "parameter": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "mixer" },
+                      "name": { "type": "string", "enum": ["volume", "pan"] }
+                    },
+                    "required": ["kind", "name"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "send" },
+                      "sendIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "sendIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": { "type": "string", "const": "device" },
+                      "deviceIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedDeviceReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedDeviceName": {
+                        "type": "string",
+                        "maxLength": 128
+                      },
+                      "parameterIndex": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "expectedParameterReference": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "expectedParameterName": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "deviceIndex",
+                      "expectedDeviceReference",
+                      "expectedDeviceName",
+                      "parameterIndex",
+                      "expectedParameterReference",
+                      "expectedParameterName"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["clip", "parameter"],
+            "additionalProperties": false
+          },
+          "startTime": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "endTime": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "startValue": { "type": "number" },
+          "endValue": { "type": "number" }
+        },
+        "required": [
+          "action",
+          "target",
+          "startTime",
+          "endTime",
+          "startValue",
+          "endValue"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "const": "write-ramp" },
+          "stepCount": { "type": "integer", "minimum": 2, "maximum": 1024 },
+          "startValue": { "type": "number" },
+          "endValue": { "type": "number" },
+          "verified": { "type": "boolean", "const": true }
+        },
+        "required": [
+          "action",
+          "stepCount",
+          "startValue",
+          "endValue",
+          "verified"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "arrangement_automation.write_ramp": {
       "mutates": true,
       "timeoutClass": "long",
       "params": {
@@ -24051,7 +24505,6 @@
         "type": "object",
         "properties": {
           "action": { "type": "string", "const": "write-ramp" },
-          "view": { "type": "string", "const": "arrangement" },
           "track": {
             "type": "object",
             "properties": {
@@ -24074,7 +24527,87 @@
             "required": ["kind", "expectedReference", "expectedName"],
             "additionalProperties": false
           },
-          "parameter": { "type": "string", "enum": ["volume", "pan"] },
+          "parameter": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "mixer" },
+                  "name": { "type": "string", "enum": ["volume", "pan"] }
+                },
+                "required": ["kind", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "send" },
+                  "sendIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedParameterReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedParameterName": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "sendIndex",
+                  "expectedParameterReference",
+                  "expectedParameterName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "device" },
+                  "deviceIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedDeviceReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedDeviceName": { "type": "string", "maxLength": 128 },
+                  "parameterIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedParameterReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedParameterName": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "deviceIndex",
+                  "expectedDeviceReference",
+                  "expectedDeviceName",
+                  "parameterIndex",
+                  "expectedParameterReference",
+                  "expectedParameterName"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
           "startBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
           "endBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
           "startValue": { "type": "number" },
@@ -24082,7 +24615,6 @@
         },
         "required": [
           "action",
-          "view",
           "track",
           "parameter",
           "startBeat",
@@ -24097,13 +24629,93 @@
         "type": "object",
         "properties": {
           "action": { "type": "string", "const": "write-ramp" },
-          "view": { "type": "string", "const": "arrangement" },
           "trackReference": {
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
-          "parameter": { "type": "string", "enum": ["volume", "pan"] },
+          "parameter": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "mixer" },
+                  "name": { "type": "string", "enum": ["volume", "pan"] }
+                },
+                "required": ["kind", "name"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "send" },
+                  "sendIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedParameterReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedParameterName": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "sendIndex",
+                  "expectedParameterReference",
+                  "expectedParameterName"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": { "type": "string", "const": "device" },
+                  "deviceIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedDeviceReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedDeviceName": { "type": "string", "maxLength": 128 },
+                  "parameterIndex": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedParameterReference": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedParameterName": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "kind",
+                  "deviceIndex",
+                  "expectedDeviceReference",
+                  "expectedDeviceName",
+                  "parameterIndex",
+                  "expectedParameterReference",
+                  "expectedParameterName"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "shape": { "type": "string", "enum": ["line", "steps"] },
           "startBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
           "endBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
           "startValue": { "type": "number" },
@@ -24135,7 +24747,6 @@
               "additionalProperties": false
             }
           },
-          "automationState": { "type": "integer", "minimum": 0, "maximum": 2 },
           "verified": { "type": "boolean", "const": true },
           "warnings": {
             "maxItems": 8,
@@ -24145,15 +24756,14 @@
         },
         "required": [
           "action",
-          "view",
           "trackReference",
           "parameter",
+          "shape",
           "startBeat",
           "endBeat",
           "startValue",
           "endValue",
           "restoredClips",
-          "automationState",
           "verified",
           "warnings"
         ],

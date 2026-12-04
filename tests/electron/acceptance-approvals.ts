@@ -1,4 +1,5 @@
 import {
+  LIVE_REFERENCE_ARGUMENT,
   resolvePermissionArguments,
   validatePermission,
   type Facts,
@@ -212,7 +213,13 @@ export class ScopedApprovalPolicy {
         Object.keys(resolved).length === Object.keys(normalized).length &&
         Object.entries(resolved).every(
           ([key, expected]) =>
-            Object.hasOwn(normalized, key) && normalized[key] === expected,
+            Object.hasOwn(normalized, key) &&
+            (normalized[key] === expected ||
+              (expected === LIVE_REFERENCE_ARGUMENT &&
+                typeof normalized[key] === "string" &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
+                  normalized[key],
+                ))),
         );
       return exact ? [index] : [];
     });

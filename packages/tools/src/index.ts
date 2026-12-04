@@ -7,8 +7,10 @@ import type {
   CreateTrackParams,
   CreateMidiClipParams,
   CreateMidiClipResult,
-  ClipAutomationOperationParams,
-  ClipAutomationOperationResult,
+  ArrangementAutomationOperationParams,
+  ArrangementAutomationOperationResult,
+  SessionAutomationOperationParams,
+  SessionAutomationOperationResult,
   CreateArrangementMidiClipParams,
   CreateArrangementMidiClipResult,
   CreateCuePointParams,
@@ -116,8 +118,10 @@ import {
   audioClipsOperationResultSchema,
   browserAdapterOperationParamsSchema,
   browserAdapterOperationResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  arrangementAutomationOperationParamsSchema,
+  arrangementAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -267,9 +271,12 @@ export interface AbletonToolServices {
   executeBrowserAdapterOperation?(
     params: BrowserAdapterOperationParams,
   ): Promise<BrowserAdapterOperationResult>;
-  executeClipAutomationOperation?(
-    params: ClipAutomationOperationParams,
-  ): Promise<ClipAutomationOperationResult>;
+  executeSessionAutomationOperation?(
+    params: SessionAutomationOperationParams,
+  ): Promise<SessionAutomationOperationResult>;
+  executeArrangementAutomationOperation?(
+    params: ArrangementAutomationOperationParams,
+  ): Promise<ArrangementAutomationOperationResult>;
   executeWarpMarkerOperation?(
     params: WarpMarkerOperationParams,
   ): Promise<WarpMarkerOperationResult>;
@@ -567,7 +574,8 @@ export interface AbletonToolSet {
     Tool<SelectionViewOperationParams>,
     Tool<LiveHistoryOperationParams>,
     Tool<BrowserAdapterOperationParams>,
-    Tool<ClipAutomationOperationParams>,
+    Tool<SessionAutomationOperationParams>,
+    Tool<ArrangementAutomationOperationParams>,
     Tool<WarpMarkerOperationParams>,
     Tool<SpecializedDeviceOperationParams>,
     Tool<WorkflowJobOperationParams>,
@@ -1170,18 +1178,33 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
         ),
       ),
   });
-  const clipAutomationTool = defineTool("ableton_clip_automation", {
+  const sessionAutomationTool = defineTool("ableton_session_automation", {
     description:
-      "Discovers, samples, inserts bounded steps into, or explicitly clears Session clip automation envelopes. write-ramp writes a linear Arrangement automation ramp for a regular track's mixer volume or pan from startBeat to endBeat (beats are quarter notes from song start; bar N in 4/4 starts at beat (N-1)*4). Pan runs -1 (100% left) to 1 (100% right); volume uses Live's 0..1 fader scale. Playback and Arrangement recording must be stopped; clips under the ramp keep their content and placement but get new clip references.",
-    parameters: clipAutomationOperationParamsSchema,
+      "Reads and writes Session clip automation envelopes. list-envelopes lists the track's automatable parameters (mixer volume/pan, sends, device parameters) with their min..max and whether the clip already has an envelope; pass the returned parameter selector to the other actions. insert-step and write-ramp create the envelope when the clip has none. write-ramp fills startTime..endTime (clip beats) with a fine staircase from startValue to endValue in the parameter's own min..max units. For automation on the Arrangement timeline use ableton_arrangement_automation.",
+    parameters: sessionAutomationOperationParamsSchema,
     handler: async (params) =>
       verifyOperationResultAction(
         params.action,
-        clipAutomationOperationResultSchema.parse(
-          await services.executeClipAutomationOperation!(params),
+        sessionAutomationOperationResultSchema.parse(
+          await services.executeSessionAutomationOperation!(params),
         ),
       ),
   });
+  const arrangementAutomationTool = defineTool(
+    "ableton_arrangement_automation",
+    {
+      description:
+        "Writes Arrangement automation ramps on a regular track from startBeat to endBeat (beats are quarter notes from song start; bar N in 4/4 starts at beat (N-1)*4). parameter selects mixer volume/pan (exact straight line), a send by index, or a device parameter by device and parameter index (fine 1/16-beat staircase). Values use the parameter's own min..max: pan -1..1, volume and sends 0..1 (0 is off). Send and device references come from mixer and device inspection. Return and master tracks are not supported. Playback and Arrangement recording must be stopped; clips under the ramp keep their content and placement but get new clip references.",
+      parameters: arrangementAutomationOperationParamsSchema,
+      handler: async (params) =>
+        verifyOperationResultAction(
+          params.action,
+          arrangementAutomationOperationResultSchema.parse(
+            await services.executeArrangementAutomationOperation!(params),
+          ),
+        ),
+    },
+  );
   const warpMarkersTool = defineTool("ableton_warp_markers", {
     description:
       "Inspects or mutates identity-bound audio clip warp markers using an exact marker snapshot revision, ordered coordinates, bounded BPM, verified readback, and safe compensation when possible.",
@@ -1433,7 +1456,8 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
       requireConnectedTool(selectionViewTool, services),
       requireConnectedTool(liveHistoryTool, services),
       requireConnectedTool(browserAdaptersTool, services),
-      requireConnectedTool(clipAutomationTool, services),
+      requireConnectedTool(sessionAutomationTool, services),
+      requireConnectedTool(arrangementAutomationTool, services),
       requireConnectedTool(warpMarkersTool, services),
       requireConnectedTool(specializedDevicesTool, services),
       requireConnectedTool(workflowJobsTool, services),

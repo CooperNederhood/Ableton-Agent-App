@@ -79,8 +79,9 @@ def build_capability_document(
         "live_history.inspect",
         "live_history.mutate",
         "browser_adapters.mutate",
-        "clip_automation.inspect",
-        "clip_automation.mutate",
+        "session_automation.inspect",
+        "session_automation.mutate",
+        "arrangement_automation.mutate",
         "warp_markers.inspect",
         "warp_markers.mutate",
         "special_devices.inspect",
@@ -704,14 +705,15 @@ def build_capability_document(
         and any(_lom_exposes(device, "drum_pads") for device in devices),
     }
     automation_support = {
-        "clip_automation.list_envelopes": clip_api_exposes(
-            "available_envelope_parameters"
-        ),
-        "clip_automation.sample": clip_api_callable("automation_envelope"),
-        "clip_automation.insert_step": clip_api_callable("automation_envelope"),
-        "clip_automation.clear_envelope": clip_api_callable("clear_envelope"),
-        "clip_automation.clear_all": clip_api_callable("clear_all_envelopes"),
-        "clip_automation.write_ramp": _lom_callable(browser, "load_item")
+        "session_automation.list_envelopes": clip_api_callable("automation_envelope"),
+        "session_automation.sample": clip_api_callable("automation_envelope"),
+        "session_automation.insert_step": clip_api_callable("create_automation_envelope"),
+        "session_automation.write_ramp": clip_api_callable("create_automation_envelope"),
+        "session_automation.clear_envelope": clip_api_callable("clear_envelope"),
+        "session_automation.clear_all": clip_api_callable("clear_all_envelopes"),
+        "arrangement_automation.write_ramp": _lom_callable(browser, "load_item")
+        and _lom_callable(song, "duplicate_track")
+        and clip_api_callable("create_automation_envelope")
         and any(_lom_callable(track, "duplicate_clip_to_arrangement") for track in tracks),
     }
     warp_support = {
@@ -770,11 +772,23 @@ def build_capability_document(
         capabilities.update(support)
     private_prefixes = (
         "browser_adapters.",
-        "clip_automation.",
+        "session_automation.",
+        "arrangement_automation.",
         "warp_markers.",
         "special_devices.",
     )
-    tested_private_live_versions = {"clip_automation.write_ramp": ("11.3.43",)}
+    tested_private_live_versions = {
+        name: ("11.3.43",)
+        for name in (
+            "session_automation.list_envelopes",
+            "session_automation.sample",
+            "session_automation.insert_step",
+            "session_automation.write_ramp",
+            "session_automation.clear_envelope",
+            "session_automation.clear_all",
+            "arrangement_automation.write_ramp",
+        )
+    }
     from .listening_playback import (
         OWNERSHIP_LIMITATION, PLAYBACK_CAPABILITIES, POSITION_LIMITATION,
         START_LIMITATION, guarded_arrangement_start_supported,

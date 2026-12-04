@@ -43,8 +43,10 @@ import type {
   CreateMidiClipParams,
   CreateMidiClipResult,
   CreateTrackParams,
-  ClipAutomationOperationParams,
-  ClipAutomationOperationResult,
+  ArrangementAutomationOperationParams,
+  ArrangementAutomationOperationResult,
+  SessionAutomationOperationParams,
+  SessionAutomationOperationResult,
   DeleteTrackParams,
   DeleteSessionClipParams,
   DeleteSessionClipResult,
@@ -817,9 +819,12 @@ export interface CopilotAgentServiceOptions {
   executeBrowserAdapterOperation?: (
     params: BrowserAdapterOperationParams,
   ) => Promise<BrowserAdapterOperationResult>;
-  executeClipAutomationOperation?: (
-    params: ClipAutomationOperationParams,
-  ) => Promise<ClipAutomationOperationResult>;
+  executeSessionAutomationOperation?: (
+    params: SessionAutomationOperationParams,
+  ) => Promise<SessionAutomationOperationResult>;
+  executeArrangementAutomationOperation?: (
+    params: ArrangementAutomationOperationParams,
+  ) => Promise<ArrangementAutomationOperationResult>;
   executeWarpMarkerOperation?: (
     params: WarpMarkerOperationParams,
   ) => Promise<WarpMarkerOperationResult>;
@@ -2499,11 +2504,17 @@ export class CopilotAgentService implements AgentService {
           Promise.reject(
             new Error("Browser adapter operations are unavailable"),
           )),
-      executeClipAutomationOperation:
-        this.options.executeClipAutomationOperation ??
+      executeSessionAutomationOperation:
+        this.options.executeSessionAutomationOperation ??
         (() =>
           Promise.reject(
-            new Error("Clip automation operations are unavailable"),
+            new Error("Session automation operations are unavailable"),
+          )),
+      executeArrangementAutomationOperation:
+        this.options.executeArrangementAutomationOperation ??
+        (() =>
+          Promise.reject(
+            new Error("Arrangement automation operations are unavailable"),
           )),
       executeWarpMarkerOperation:
         this.options.executeWarpMarkerOperation ??
@@ -8268,10 +8279,16 @@ export class HeadlessApplication {
     return this.services.ableton.executeBrowserAdapterOperation!(params);
   }
 
-  public executeClipAutomationOperation(
-    params: ClipAutomationOperationParams,
-  ): Promise<ClipAutomationOperationResult> {
-    return this.services.ableton.executeClipAutomationOperation!(params);
+  public executeSessionAutomationOperation(
+    params: SessionAutomationOperationParams,
+  ): Promise<SessionAutomationOperationResult> {
+    return this.services.ableton.executeSessionAutomationOperation!(params);
+  }
+
+  public executeArrangementAutomationOperation(
+    params: ArrangementAutomationOperationParams,
+  ): Promise<ArrangementAutomationOperationResult> {
+    return this.services.ableton.executeArrangementAutomationOperation!(params);
   }
 
   public executeWarpMarkerOperation(

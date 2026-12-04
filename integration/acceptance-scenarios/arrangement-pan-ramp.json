@@ -5,7 +5,7 @@
   "requiredCapabilities": ["automation", "arrangement-audio"],
   "permissions": [
     {
-      "tool": "ableton_clip_automation",
+      "tool": "ableton_arrangement_automation",
       "action": "write-ramp",
       "risk": "medium",
       "maxUses": 1,
@@ -13,12 +13,12 @@
       "sourceId": "arrangement-source",
       "arguments": {
         "action": "write-ramp",
-        "view": "arrangement",
         "track.kind": "regular",
         "track.index": "$source.trackIndex",
         "track.expectedReference": "$source.trackId",
         "track.expectedName": "Drums-audio",
-        "parameter": "pan",
+        "parameter.kind": "mixer",
+        "parameter.name": "pan",
         "startBeat": 64,
         "endBeat": 96,
         "startValue": -0.5,
@@ -26,7 +26,11 @@
       }
     }
   ],
-  "budget": { "runMs": 480000, "cleanupMs": 60000, "persistenceMs": 60000 },
+  "budget": {
+    "runMs": 480000,
+    "cleanupMs": 60000,
+    "persistenceMs": 60000
+  },
   "steps": [
     {
       "id": "sweep",
@@ -34,11 +38,19 @@
       "setupActions": ["back-to-arrangement"],
       "message": "On Drums-audio, sweep the pan evenly from 50% left at bar 17 to 50% right at bar 25. Leave playback stopped and don't change the clips.",
       "timeoutMs": 180000,
-      "assertions": [{ "name": "pan-ramp-edit", "parameters": {} }]
+      "assertions": [
+        {
+          "name": "arrangement-ramp-edit",
+          "parameters": {}
+        }
+      ]
     }
   ],
   "assertions": [
-    { "name": "pan-ramp-saved", "parameters": {} },
+    {
+      "name": "arrangement-ramp-saved",
+      "parameters": {}
+    },
     {
       "name": "unchanged",
       "parameters": {

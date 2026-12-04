@@ -137,6 +137,7 @@ import {
   unrelatedPlaybackFingerprint,
   sourceStoppedAtZero,
   sourceStoppedAtPosition,
+  withoutClipIdentity,
 } from "./acceptance-source.js";
 import {
   captureCleanupConfirmed,
@@ -152,6 +153,9 @@ import { ScopedApprovalPolicy } from "./acceptance-approvals.js";
 import { AcceptanceBridgeTimingProxy } from "./acceptance-bridge-timing.js";
 import {
   readSavedArrangementSource,
+  readPanRampSet,
+  saveOwnedPanRampSet,
+  verifySavedPanRamp,
   handoffArrangementSource,
   arrangementOwnerReleased,
   arrangementSourceStateAllowed,
@@ -292,6 +296,16 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
   #listenerIdentities = new Map<string, string>();
   #dependencies: Readonly<Record<string, string>> = {};
   #preparedProject: string | undefined;
+  #panRamp:
+    | {
+        baseline: string;
+        sha256: string;
+        trackId: string;
+        approvals: number;
+        transportChanges?: () => number;
+        savedResult?: boolean;
+      }
+    | undefined;
   #candidateInventory: DependencyInventory | undefined;
   #executable: string | undefined;
   #profile: string | undefined;
@@ -1211,7 +1225,9 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         context.scenario,
       );
       const loaded = await this.#readArrangementSource(context, snapshot);
-      this.#arrangementSourceFingerprint = hash(loaded.clips);
+      this.#arrangementSourceFingerprint = hash(
+        withoutClipIdentity(loaded.clips, "clipId"),
+      );
       const staged = required(context.stagedFixture, "staged fixture");
       const preparedPath = join(staged.workingDirectory, "prepared.als");
       if (
@@ -1357,6 +1373,19 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         ),
       };
       verifyArrangementSource(context.fixture, definition, evidence);
+      if (context.scenario.id === "arrangement-pan-ramp") {
+        const baseline = join(
+          this.options.runDirectory,
+          "pan-ramp-baseline.als",
+        );
+        await writeFile(baseline, bytes, { flag: "wx", mode: 0o600 });
+        this.#panRamp = {
+          baseline,
+          sha256: evidence.savedProjectSha256,
+          trackId: evidence.source.trackId,
+          approvals: 0,
+        };
+      }
       this.#arrangementSources[definition.id] = evidence;
       if (!context.fixture.sources?.length)
         return {
@@ -2362,8 +2391,11 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         window.desktop.ableton.requestSnapshot(),
       );
       if (
-        sessionStructureFingerprint(snapshot) !==
-        sessionStructureFingerprint(required(this.#snapshot, "baseline"))
+        sessionStructureFingerprint(snapshot, this.#panRamp?.trackId) !==
+        sessionStructureFingerprint(
+          required(this.#snapshot, "baseline"),
+          this.#panRamp?.trackId,
+        )
       )
         throw new Error(
           "Protected Arrangement Set structure/routing/settings changed",
@@ -2377,13 +2409,23 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       )
         throw new Error("Unrelated Session playback changed");
       const read = await this.#readArrangementSource(context, snapshot);
+      if (
+        this.#panRamp &&
+        (!read.projectPath ||
+          resolve(read.projectPath) !== this.#preparedProject ||
+          read.track.expectedReference !== this.#panRamp.trackId)
+      )
+        throw new Error("Pan edit left the admitted Set or track");
       const admitted = required(
         this.#arrangementSources[
           scenarioArrangementSource(context.fixture, context.scenario).id
         ],
         "admitted Arrangement source",
       );
-      if (hash(read.clips) !== this.#arrangementSourceFingerprint)
+      if (
+        hash(withoutClipIdentity(read.clips, "clipId")) !==
+        this.#arrangementSourceFingerprint
+      )
         throw new Error("Arrangement source content/settings changed");
       for (const state of [read.before, read.after]) {
         if (
@@ -2424,6 +2466,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
           );
       }
       arrangementFacts = {
+        ...(this.#panRamp ? { panRampClipsUnchanged: true } : {}),
         "arrangement.transportPlaying": read.after.transportPlaying,
         "arrangement.currentBeat": read.after.currentBeat,
       };
@@ -2576,7 +2619,15 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         );
       if (!step.sourceId || !this.#arrangementSources[step.sourceId])
         throw new Error("Arrangement capture turn requires an admitted source");
-      await this.#verifyWorld(context, step.sourceId);
+      if (this.#panRamp) {
+        this.#panRamp.transportChanges = required(
+          this.#bridgeTiming,
+          "transport observer",
+        ).observeStoppedEdit();
+      }
+      const state = await this.#verifyWorld(context, step.sourceId);
+      if (this.#panRamp && state["arrangement.transportPlaying"] !== false)
+        throw new Error("Pan edit requires stopped transport");
     }
     const identity = required(this.#identity, "session identity");
     const priorPasses = new Set(
@@ -3167,6 +3218,15 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
               link.step.sourceId,
               captures.length > 0,
             )),
+            ...(this.#panRamp
+              ? {
+                  panRampApprovals: this.#panRamp.approvals,
+                  panRampTransportChanges: required(
+                    this.#panRamp.transportChanges,
+                    "edit observer",
+                  )(),
+                }
+              : {}),
           },
         };
       }
@@ -3402,6 +3462,12 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       if (invalidArguments) throw invalidArguments;
       if (!permitted)
         throw new Error("Unexpected approval: no reviewed scoped rule matched");
+      if (
+        this.#panRamp &&
+        tool?.name === "ableton_clip_automation" &&
+        tool.action === "write-ramp"
+      )
+        this.#panRamp.approvals++;
     }
   }
 
@@ -3416,8 +3482,12 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         scope: "session-structure",
         beforeSha256: sessionStructureFingerprint(
           required(this.#snapshot, "baseline"),
+          this.#panRamp?.trackId,
         ),
-        afterSha256: sessionStructureFingerprint(snapshot),
+        afterSha256: sessionStructureFingerprint(
+          snapshot,
+          this.#panRamp?.trackId,
+        ),
       },
       {
         scope: "unrelated-playback",
@@ -3458,7 +3528,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       beforeSources.push(
         required(this.#arrangementSourceFingerprint, "Arrangement settings"),
       );
-      afterSources.push(hash(loaded.clips));
+      afterSources.push(hash(withoutClipIdentity(loaded.clips, "clipId")));
     }
     if (beforeSources.length)
       unchanged.push({
@@ -3583,10 +3653,17 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       await this.#readTrace(context, traceId);
     this.#historyCollected = true;
     this.#assertBridgeTimingHealthy();
+    const savedPanRamp = this.#panRamp
+      ? await this.#saveAndReopenPanRamp(context, this.#panRamp)
+      : {};
     return {
       schemaVersion: 1,
       capturePassIds: [...this.#observedCapturePassIds],
-      facts: { ...this.#provenance, persistedContexts: contexts.length },
+      facts: {
+        ...this.#provenance,
+        ...savedPanRamp,
+        persistedContexts: contexts.length,
+      },
       contexts,
       ...(context.scenario.assertions.some(
         ({ name }) => name === "storage-shape",
@@ -3616,6 +3693,72 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       ...(melSmoke.length ? { melSmoke } : {}),
       unchanged,
     };
+  }
+
+  async #saveAndReopenPanRamp(
+    context: DriverContext,
+    edit: { baseline: string; sha256: string; savedResult?: boolean },
+  ): Promise<Facts> {
+    const project = required(this.#preparedProject, "prepared Set");
+    const staged = required(context.stagedFixture, "staged fixture");
+    const digest = (bytes: Buffer) =>
+      createHash("sha256").update(bytes).digest("hex");
+    if (
+      project !== join(staged.workingDirectory, "prepared.als") ||
+      digest(await readPanRampSet(project)) !== edit.sha256 ||
+      digest(await readPanRampSet(edit.baseline)) !== edit.sha256 ||
+      !(await this.#live.hasLoadedFixture(project))
+    )
+      throw new Error(
+        "Expected unmodified prepared Set on disk before runner save",
+      );
+    const { pid } = await this.#live.validateOwnership();
+    await saveOwnedPanRampSet(pid, context.signal);
+    // Live saves by replacing the file, so it can be briefly absent.
+    const readSaved = () =>
+      readPanRampSet(project).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+    let bytes = await readSaved();
+    const deadline = Math.min(Date.now() + 15000, context.deadlineAt);
+    while ((!bytes || digest(bytes) === edit.sha256) && Date.now() < deadline) {
+      await pause(context);
+      bytes = await readSaved();
+    }
+    if (!bytes) throw new Error("Saved Pan ramp Set did not reappear");
+    const result = join(this.options.runDirectory, "pan-ramp-result.als");
+    await writeFile(result, bytes, { flag: "wx", mode: 0o600 });
+    await verifySavedPanRamp(
+      edit.baseline,
+      result,
+      this.#setupExecuted.has("back-to-arrangement"),
+      context.signal,
+    );
+    edit.savedResult = true;
+    // Runtime identities were checked before save. Reopen this exact document,
+    // not the receipt copy (which is outside the staged media directory).
+    await required(this.#bridgeTiming, "bridge proxy").close();
+    await this.#closeDesktop();
+    const application = required(
+      this.#live.publicRecord(),
+      "owned Live",
+    ).applicationPath;
+    await this.#live.gracefulStop();
+    await this.#live.launch(application, 30000, {
+      fixturePath: project,
+      signal: context.signal,
+    });
+    await waitForRunnerOwnedLiveReady(this.#live, {
+      fixturePath: project,
+      discardRecovery: false,
+      signal: context.signal,
+      timeoutMs: Math.max(1, Math.min(120000, context.deadlineAt - Date.now())),
+    });
+    const sha256 = digest(bytes);
+    if (digest(await readPanRampSet(project)) !== sha256)
+      throw new Error("Reopened Set differs from verified saved result");
+    return { panRampResultSha256: sha256, panRampReopened: true };
   }
 
   async #closeDesktop(): Promise<void> {
@@ -3739,6 +3882,15 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       () => this.#live.close(),
     );
     if (!hostReservationClosed) liveStopped = false;
+    const panRamp = this.#panRamp;
+    if (liveStopped && panRamp?.savedResult && this.#preparedProject) {
+      const prepared = this.#preparedProject;
+      // The saved edit is preserved in pan-ramp-result.als; put the staged
+      // prepared Set back so dependency integrity checks what was staged.
+      await cleanup.attempt("pan-ramp-prepared-restore", async () =>
+        writeFile(prepared, await readPanRampSet(panRamp.baseline)),
+      );
+    }
     let profileRemoved = this.#profile === undefined;
     if (!this.#application && liveStopped && this.#profile) {
       const profile = this.#profile;

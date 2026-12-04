@@ -1,5 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type {
   DriverContext,
@@ -20,6 +21,7 @@ import {
   arrangementCaptureToolCausation,
   readArrangementAcceptanceSource,
   readSavedArrangementSource,
+  verifySavedPanRamp,
   type ArrangementEvidenceReads,
 } from "../../tests/electron/acceptance-arrangement.js";
 import { ScopedApprovalPolicy } from "../../tests/electron/acceptance-approvals.js";
@@ -31,6 +33,81 @@ import {
   transportOperationResultSchema,
 } from "@ableton-agent/protocol";
 import { appEventSchema } from "../../apps/desktop/src/contracts.js";
+import { acceptanceCatalog, acceptanceDefinition } from "./acceptance-cli.js";
+
+describe("Arrangement pan ramp goal", () => {
+  it("is explicitly selectable without requiring pan editing in the qualification suite", async () => {
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    const id = "arrangement-pan-ramp";
+    expect(await acceptanceCatalog(root)).not.toContain(id);
+    const { scenario, fixture } = await acceptanceDefinition(root, id);
+    expect(fixture.id).toBe("arrangement-long-form-listening");
+    expect(scenario.steps.map((step) => step.message)).toEqual([
+      "On Drums-audio, sweep the pan evenly from 50% left at bar 17 to 50% right at bar 25. Leave playback stopped and don't change the clips.",
+    ]);
+  });
+
+  it("approves exactly the reviewed write-ramp call for the admitted track", async () => {
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    const { scenario } = await acceptanceDefinition(
+      root,
+      "arrangement-pan-ramp",
+    );
+    const source = harness().baseline;
+    const owner = {
+      operationId: "operation-1",
+      appSessionId: "app-1",
+      agentId: "agent-1",
+      conversationId: "conversation-1",
+    };
+    const request = (track: Record<string, unknown>) => ({
+      ...owner,
+      tool: "ableton_clip_automation",
+      action: "write-ramp",
+      risk: "medium",
+      destructive: false,
+      arguments: {
+        action: "write-ramp",
+        view: "arrangement",
+        track: {
+          kind: "regular",
+          index: source.source.trackIndex,
+          expectedReference: source.source.trackId,
+          expectedName: "Drums-audio",
+          ...track,
+        },
+        parameter: "pan",
+        startBeat: 64,
+        endBeat: 96,
+        startValue: -0.5,
+        endValue: 0.5,
+      },
+    });
+    const decide = (track: Record<string, unknown>) =>
+      new ScopedApprovalPolicy(scenario.permissions).decide(
+        request(track),
+        owner,
+        undefined,
+        "sweep",
+        { "arrangement-source": source },
+      );
+    expect(decide({})).toBe(true);
+    expect(decide({ expectedName: "Drums-midi" })).toBe(false);
+    expect(decide({ index: source.source.trackIndex + 1 })).toBe(false);
+  });
+
+  it("rejects the unchanged fixture with the independent positional-file verifier", async () => {
+    const path = fileURLToPath(
+      new URL(
+        "../../integration/fixtures/arrangement-long-form-listening/project.als",
+        import.meta.url,
+      ),
+    );
+    await expect(verifySavedPanRamp(path, path, true)).rejects.toThrow(
+      /missing.*pan/i,
+    );
+  });
+});
 
 describe("Arrangement capture tool attribution", () => {
   it("scopes shared-fixture Arrangement admission and independently reads saved audio/MIDI identities", () => {

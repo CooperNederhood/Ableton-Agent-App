@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import {
   verifyArrangementSource,
@@ -25,6 +30,76 @@ import type {
   MetricChunkPage,
 } from "@ableton-agent/project-state";
 import { metricChunkPageSchema } from "@ableton-agent/project-state";
+
+const execute = promisify(execFile);
+
+export async function readPanRampSet(path: string): Promise<Buffer> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = await file.stat();
+    if (
+      !info.isFile() ||
+      info.nlink !== 1 ||
+      info.size < 1 ||
+      info.size > 8 * 1024 * 1024
+    )
+      throw new Error("Expected bounded runner-owned Set");
+    const bytes = Buffer.alloc(info.size + 1);
+    if ((await file.read(bytes)).bytesRead !== info.size)
+      throw new Error("Runner-owned Set changed while reading");
+    return bytes.subarray(0, info.size);
+  } finally {
+    await file.close();
+  }
+}
+
+export async function verifySavedPanRamp(
+  baseline: string,
+  result: string,
+  afterBackToArrangement: boolean,
+  signal?: AbortSignal,
+): Promise<void> {
+  await execute(
+    "python3",
+    [
+      fileURLToPath(
+        new URL(
+          "../../scripts/lib/assert-arrangement-pan-ramp.py",
+          import.meta.url,
+        ),
+      ),
+      baseline,
+      result,
+      ...(afterBackToArrangement ? ["--after-back-to-arrangement"] : []),
+    ],
+    { signal, timeout: 15000, maxBuffer: 32768 },
+  );
+}
+
+/** AX menu click addressed to the verified process, never a global keystroke. */
+export async function saveOwnedPanRampSet(
+  pid: number,
+  signal: AbortSignal,
+): Promise<void> {
+  await execute(
+    "/usr/bin/osascript",
+    [
+      "-e",
+      `on run argv
+    set ownedPID to (item 1 of argv) as integer
+    tell application "System Events"
+      tell (first application process whose unix id is ownedPID)
+        if not (exists window 1) then error "Missing owned Live window"
+        if exists sheet 1 of window 1 then error "Unexpected Live dialog"
+        click menu item "Save Live Set" of menu "File" of menu bar item "File" of menu bar 1
+      end tell
+    end tell
+  end run`,
+      String(pid),
+    ],
+    { signal, timeout: 10000 },
+  );
+}
 
 /** Public typed read-only Desktop context boundary; no renderer filesystem or SQL access. */
 export interface ArrangementContextReadApi {

@@ -126,9 +126,7 @@ export async function readAcceptanceJson(
     await file.close();
   }
 }
-export async function acceptanceCatalog(
-  root: string,
-): Promise<readonly string[]> {
+async function readCatalog(root: string) {
   const value = await readAcceptanceJson(
     join(root, "integration/acceptance-scenarios/suite.json"),
   );
@@ -136,20 +134,33 @@ export async function acceptanceCatalog(
   if (
     value.schemaVersion !== 1 ||
     !Array.isArray(value.scenarios) ||
-    value.scenarios.length > 256 ||
+    (value.goals !== undefined && !Array.isArray(value.goals)) ||
     Object.keys(value).some(
-      (key) => !["schemaVersion", "scenarios"].includes(key),
+      (key) => !["schemaVersion", "scenarios", "goals"].includes(key),
     )
   )
     throw new Error("Invalid acceptance catalog");
   const entries: string[] = [];
-  for (const entry of value.scenarios) {
+  const scenarios: readonly unknown[] = value.scenarios;
+  const goals: readonly unknown[] = value.goals ?? [];
+  for (const entry of [...scenarios, ...goals]) {
     id(entry);
     entries.push(entry);
   }
+  if (entries.length > 256) throw new Error("Invalid acceptance catalog");
   if (new Set(entries).size !== entries.length)
     throw new Error("Duplicate scenario registration");
-  return entries;
+  return {
+    scenarios: entries.slice(0, value.scenarios.length),
+    goals: entries.slice(value.scenarios.length),
+  };
+}
+export async function acceptanceCatalog(
+  root: string,
+  includeGoals = false,
+): Promise<readonly string[]> {
+  const { scenarios, goals } = await readCatalog(root);
+  return includeGoals ? [...scenarios, ...goals] : scenarios;
 }
 export async function acceptanceDefinition(
   root: string,
@@ -160,7 +171,7 @@ export async function acceptanceDefinition(
   fixtureRoot: string;
 }> {
   id(selected);
-  if (!(await acceptanceCatalog(root)).includes(selected))
+  if (!(await acceptanceCatalog(root, true)).includes(selected))
     throw new Error(`Scenario is not registered: ${selected}`);
   const scenario = await readAcceptanceJson(
     join(root, "integration/acceptance-scenarios", `${selected}.json`),
@@ -530,11 +541,12 @@ export async function acceptanceCli(
   try {
     const { command, options } = argumentsFor(argv);
     if (command === "list") {
-      const entries = await acceptanceCatalog(root);
+      const { scenarios: entries, goals } = await readCatalog(root);
       output(
         JSON.stringify({
           kind: "acceptance-catalog",
           scenarios: entries,
+          ...(goals.length ? { goals } : {}),
           count: entries.length,
           ...(entries.length === 0
             ? { state: "awaiting-joint-fixture-onboarding" }
@@ -591,7 +603,7 @@ export async function acceptanceCli(
     if (command === "validate") {
       const entries = options.has("--scenario")
         ? [options.get("--scenario")!]
-        : await acceptanceCatalog(root);
+        : await acceptanceCatalog(root, true);
       for (const selected of entries) {
         const { scenario, fixture, fixtureRoot } = await acceptanceDefinition(
           root,

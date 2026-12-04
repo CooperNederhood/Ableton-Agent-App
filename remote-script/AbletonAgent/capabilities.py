@@ -701,6 +701,8 @@ def build_capability_document(
         "clip_automation.insert_step": clip_api_callable("automation_envelope"),
         "clip_automation.clear_envelope": clip_api_callable("clear_envelope"),
         "clip_automation.clear_all": clip_api_callable("clear_all_envelopes"),
+        "clip_automation.write_ramp": _lom_callable(browser, "load_item")
+        and any(_lom_callable(track, "duplicate_clip_to_arrangement") for track in tracks),
     }
     warp_support = {
         "warp_markers.inspect": clip_api_exposes("warp_markers"),
@@ -762,7 +764,7 @@ def build_capability_document(
         "warp_markers.",
         "special_devices.",
     )
-    tested_private_live_versions = ()
+    tested_private_live_versions = {"clip_automation.write_ramp": ("11.3.43",)}
     from .listening_playback import (
         OWNERSHIP_LIMITATION, PLAYBACK_CAPABILITIES, POSITION_LIMITATION,
         START_LIMITATION, guarded_arrangement_start_supported,
@@ -805,7 +807,7 @@ def build_capability_document(
             }[name])
         tested_versions = [live_version] if supported and not private else []
         if private and detected:
-            if live_version in tested_private_live_versions:
+            if live_version in tested_private_live_versions.get(name, ()):
                 evidence = "private_tested"
                 tested_versions = [live_version]
             else:

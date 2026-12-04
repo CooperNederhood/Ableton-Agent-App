@@ -140,7 +140,7 @@ limited by edit scope. Everything else is a write.
 | MIDI notes                | `ableton_midi_notes`                                 | query, add, update, remove, quantize individual notes                    |
 | Arrangement               | `ableton_arrangement`                                | inspect, create MIDI clip, copy a clip to the timeline, fill a region   |
 | Audio clips               | `ableton_audio_clips`, `ableton_warp_markers`        | gain, pitch, warp mode, warp markers                                     |
-| Clip automation           | `ableton_clip_automation`                            | list and sample envelopes, insert a step, clear (Session clips only)     |
+| Clip automation           | `ableton_clip_automation`                            | Session clip envelopes; linear Arrangement volume/pan ramps (`write-ramp`) |
 | Devices                   | `ableton_devices`                                    | inspect devices, parameters, racks and Drum Rack pads; set, move, enable |
 | Special devices           | `ableton_special_devices`                            | Simpler markers/slices, Looper, Wavetable modulation                    |
 | Browser                   | `ableton_browser`, `ableton_browser_adapters`        | search, load an item, preview, Hot-Swap                                  |
@@ -154,6 +154,20 @@ limited by edit scope. Everything else is a write.
 Some families are only offered when Live reports the needed capability. Private
 or untested Live APIs (for example the Browser adapters) fail closed with
 `unsupported_capability`.
+
+### Arrangement automation ramps
+
+Live 11's Python API cannot edit an Arrangement automation lane and can only
+add flat steps to clip envelopes. Live does copy a Session clip's mixer
+envelope into the track's lane when the clip is duplicated into the
+Arrangement. `write-ramp` (`remote-script/AbletonAgent/arrangement_automation.py`)
+uses that: it writes a carrier `.alc` with the exact ramp into the User Library
+folder `Signature Automation`, loads it through the Browser (Session view must
+be shown for that), parks the clips under the range on the carrier track,
+stamps the carrier over the range, puts the clips back, and deletes the carrier
+track, all inside one Live undo step. Restored clips keep content and placement
+but get new clip references. It is enabled only on Live builds where it has
+been validated in real Live (see `capabilities.py`).
 
 Besides Ableton tools, the agent also gets a few application tools (`skill`,
 `read_plan`, `write_plan`) and approved SDK built-ins such as `ask_user`; see

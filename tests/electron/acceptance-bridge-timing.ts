@@ -77,6 +77,11 @@ interface PendingFrame {
 
 interface Tunnel {
   record: AcceptanceBridgeTimingRecord;
+  transportHello?: string;
+  observesTransport?: boolean;
+  transportChanges: number;
+  lastSequence?: number;
+  eventGaps: number;
   client: Socket;
   upstream: Socket;
   requests: Map<string, AcceptanceBridgeTimingRecord>;
@@ -272,6 +277,8 @@ export class AcceptanceBridgeTimingProxy {
       record,
       client,
       upstream,
+      transportChanges: 0,
+      eventGaps: 0,
       requests: new Map(),
       queue: [],
       pendingBytes: 0,
@@ -293,6 +300,14 @@ export class AcceptanceBridgeTimingProxy {
           if (tunnel.stopped) return;
           if (message.kind !== "request")
             throw new Error("invalid_client_message");
+          if (message.command === "system.hello") {
+            tunnel.observesTransport = false;
+            if (
+              Array.isArray(message.params.eventSubscriptions) &&
+              message.params.eventSubscriptions.includes("live_set.changed")
+            )
+              tunnel.transportHello = message.requestId;
+          }
           if (tunnel.requests.has(message.requestId)) {
             this.#fail("duplicate_request_id");
             return;
@@ -337,6 +352,8 @@ export class AcceptanceBridgeTimingProxy {
           if (tunnel.stopped) return;
           let receipt: AcceptanceBridgeTimingRecord | undefined;
           if (message.kind === "response") {
+            if (message.requestId === tunnel.transportHello)
+              tunnel.observesTransport = message.ok;
             receipt = tunnel.requests.get(message.requestId);
             if (!receipt || receipt.observedResponseMs !== undefined) {
               this.#fail("unmatched_response");
@@ -345,7 +362,24 @@ export class AcceptanceBridgeTimingProxy {
             receipt.observedResponseMs = this.#now() - receipt.queuedMs;
             receipt.responseOk = message.ok;
             this.#emit(receipt, "progress");
-          } else if (message.kind !== "event") {
+          } else if (message.kind === "event") {
+            if (
+              tunnel.lastSequence !== undefined &&
+              message.sequence !== tunnel.lastSequence + 1
+            )
+              tunnel.eventGaps++;
+            tunnel.lastSequence = message.sequence;
+            // The Remote Script emits this from its is_playing, record_mode
+            // and session_record listeners (not a periodic state sample).
+            if (
+              message.event === "live_set.changed" &&
+              typeof message.payload === "object" &&
+              message.payload !== null &&
+              "reason" in message.payload &&
+              message.payload.reason === "transport"
+            )
+              tunnel.transportChanges++;
+          } else {
             this.#fail("invalid_upstream_message");
             return;
           }
@@ -449,6 +483,24 @@ export class AcceptanceBridgeTimingProxy {
     tunnel.pendingBytes = 0;
     this.#tunnels.delete(tunnel);
     this.#transition(tunnel.record, state, this.#failure);
+  }
+
+  observeStoppedEdit(): () => number {
+    const [tunnel] = this.#tunnels;
+    if (!tunnel?.observesTransport || this.#tunnels.size !== 1)
+      throw new Error("No exclusive subscribed transport event stream");
+    const before = tunnel.transportChanges;
+    const gaps = tunnel.eventGaps;
+    return () => {
+      if (
+        this.#failure ||
+        tunnel.stopped ||
+        !tunnel.observesTransport ||
+        tunnel.eventGaps !== gaps
+      )
+        throw new Error("Transport observation interrupted during edit");
+      return tunnel.transportChanges - before;
+    };
   }
 
   /** Release the single-client Remote Script socket only between completed turns. */

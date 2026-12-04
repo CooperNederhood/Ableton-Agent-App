@@ -93,6 +93,10 @@ Notes:
 - `credentials/` files are plain files with `0600` permissions, not encrypted
   blobs. The **bridge token** is not stored here at all: it lives next to the
   installed Remote Script (`.ableton-agent-token`) so Live can read it.
+- The Remote Script keeps Arrangement automation carriers (`audio.alc`,
+  `midi.alc`, `silence.wav`) in the Ableton User Library folder
+  `Signature Automation`, because Live can only load them through its
+  Browser. They are scratch files, rewritten for every ramp.
 - GitHub sign-in is owned by the `gh` CLI and `~/.copilot`. The app never
   copies that token into the profile.
 - The journal is profile-wide on purpose: one database makes cross-session

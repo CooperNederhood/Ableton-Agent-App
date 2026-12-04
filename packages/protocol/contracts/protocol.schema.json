@@ -21832,6 +21832,123 @@
         "additionalProperties": false
       }
     },
+    "clip_automation.write_ramp": {
+      "mutates": true,
+      "timeoutClass": "long",
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "const": "write-ramp" },
+          "view": { "type": "string", "const": "arrangement" },
+          "track": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["regular", "return", "master"]
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "expectedReference": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              "expectedName": { "type": "string", "maxLength": 128 }
+            },
+            "required": ["kind", "expectedReference", "expectedName"],
+            "additionalProperties": false
+          },
+          "parameter": { "type": "string", "enum": ["volume", "pan"] },
+          "startBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "endBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "startValue": { "type": "number" },
+          "endValue": { "type": "number" }
+        },
+        "required": [
+          "action",
+          "view",
+          "track",
+          "parameter",
+          "startBeat",
+          "endBeat",
+          "startValue",
+          "endValue"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "action": { "type": "string", "const": "write-ramp" },
+          "view": { "type": "string", "const": "arrangement" },
+          "trackReference": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "parameter": { "type": "string", "enum": ["volume", "pan"] },
+          "startBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "endBeat": { "type": "number", "minimum": 0, "maximum": 1576800 },
+          "startValue": { "type": "number" },
+          "endValue": { "type": "number" },
+          "restoredClips": {
+            "maxItems": 512,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "clipId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "name": { "type": "string" },
+                "startBeat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1576800
+                },
+                "endBeat": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1576800
+                }
+              },
+              "required": ["clipId", "name", "startBeat", "endBeat"],
+              "additionalProperties": false
+            }
+          },
+          "automationState": { "type": "integer", "minimum": 0, "maximum": 2 },
+          "verified": { "type": "boolean", "const": true },
+          "warnings": {
+            "maxItems": 8,
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "required": [
+          "action",
+          "view",
+          "trackReference",
+          "parameter",
+          "startBeat",
+          "endBeat",
+          "startValue",
+          "endValue",
+          "restoredClips",
+          "automationState",
+          "verified",
+          "warnings"
+        ],
+        "additionalProperties": false
+      }
+    },
     "warp_markers.inspect": {
       "mutates": false,
       "timeoutClass": "normal",

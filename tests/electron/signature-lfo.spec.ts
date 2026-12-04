@@ -451,6 +451,20 @@ test(title, async () => {
     assert.ok(Math.abs(rate(applied.clock) - rate(approved.clock)) < 0.001);
     assert.ok(Math.abs(applied.low - approved.low) < 0.001);
     assert.ok(Math.abs(applied.high - approved.high) < 0.001);
+    for (const key of [
+      "depth",
+      "offset",
+      "phase",
+      "jitter",
+      "smooth",
+    ] as const) {
+      assert.ok(
+        Math.abs(
+          applied[key]! - (approved[key] ?? (key === "depth" ? 100 : 0)),
+        ) < 0.001,
+        `${key} differs from approved settings`,
+      );
+    }
     const path = info.outputPath("live-readback.json");
     await writeFile(
       path,

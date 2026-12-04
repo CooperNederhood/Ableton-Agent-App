@@ -3,6 +3,7 @@ import type {
   SetDeviceParameterParams,
 } from "@ableton-agent/protocol";
 import type { AbletonToolServices } from "./index.js";
+import { lfoWaveforms } from "./grouped-tool-schemas.js";
 import type {
   ModulationParams,
   ModulationResult,
@@ -193,18 +194,20 @@ export async function runModulation(
     await prepareModulationTarget(live, target, request.settings);
     await write("Target Device", target.deviceIndex);
     await write("Target Parameter", target.parameterIndex);
-    await write(
-      "Random",
-      request.settings.waveform === "smooth-random" ? 1 : 0,
-    );
+    await write("Shape", lfoWaveforms.indexOf(request.settings.waveform));
+    await write("Depth", request.settings.depth ?? 100);
+    await write("Offset", request.settings.offset ?? 0);
+    await write("Phase", request.settings.phase ?? 0);
+    await write("Jitter", request.settings.jitter ?? 0);
+    await write("Smooth", request.settings.smooth ?? 0);
     const clock = request.settings.clock;
     await write("Sync", clock.mode === "sync" ? 1 : 0);
     await write(
       clock.mode === "sync" ? "Beats" : "Rate Hz",
       clock.mode === "sync" ? clock.beats : clock.hz,
     );
-    await write("Low", request.settings.low);
-    await write("High", request.settings.high);
+    await write("Low", request.settings.low * 100);
+    await write("High", request.settings.high * 100);
     await send(base + 1);
     // The device has captured a Max ID but has not bound it. Check the bridge
     // identity again so a reorder during preparation cannot select a sibling.
@@ -232,13 +235,20 @@ export async function runModulation(
         );
     }
   }
+  const waveform = lfoWaveforms[get("Shape").value];
+  if (!waveform) throw new Error("Signature LFO reported an unknown shape");
   const settings: ModulationSettings = {
-    waveform: get("Random").value ? "smooth-random" : "sine",
+    waveform,
+    depth: get("Depth").value,
+    offset: get("Offset").value,
+    phase: get("Phase").value,
+    jitter: get("Jitter").value,
+    smooth: get("Smooth").value,
     clock: get("Sync").value
       ? { mode: "sync", beats: get("Beats").value }
       : { mode: "free", hz: get("Rate Hz").value },
-    low: get("Low").value,
-    high: get("High").value,
+    low: get("Low").value / 100,
+    high: get("High").value / 100,
   };
   const binding = await resolveBound();
   let target = null;

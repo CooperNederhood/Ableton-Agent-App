@@ -178,11 +178,11 @@ describe("identified integration payload reuse", () => {
     expect(cords).toEqual(
       expect.arrayContaining([
         [
-          ["low", 0],
+          ["lowRatio", 0],
           ["scale", 3],
         ],
         [
-          ["high", 0],
+          ["highRatio", 0],
           ["scale", 4],
         ],
         [

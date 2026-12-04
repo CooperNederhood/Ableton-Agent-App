@@ -13,6 +13,10 @@ var targetPattern = /^(.*) devices (\d+) parameters (\d+)$/;
 function control(name) {
   return this.patcher.getnamed(name);
 }
+function clockmode(sync) {
+  control("free").hidden = Number(sync) !== 0;
+  control("beats").hidden = Number(sync) === 0;
+}
 function setValue(name, value) {
   var box = control(name);
   if (Number(box.getvalueof()) !== value) box.message(value);

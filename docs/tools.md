@@ -177,11 +177,17 @@ that instead of loading a substitute. Inspect the track's devices, then use
 `inspect-parameters` on the destination. For `ableton_devices map-modulation`,
 pass the inspected **LFO** track and device identity at the top level and
 the **destination** device and parameter identity in `target`. Both devices
-must be at the top level of the same track. Choose `sine` or `smooth-random`
+must be at the top level of the same track. Choose `sine`, `up`, `down`,
+`triangle`, `square`, `random` (sample-and-hold), or `bin` (random high/low)
 and a free clock (0.01–30 Hz) or synced clock (0.0625–16 beats); `low` and
 `high` are normalized bounds with `0 <= low < high <= 1`.
-The device display shows the mapped target and the oscillator waveform before
-range scaling. The controls beneath it set the clock and output bounds.
+On the device these bounds are the two percentages beside the destination.
+Depth scales the wave within that interval; offset shifts it vertically; phase
+shifts it within its cycle. Jitter adds variation and smooth softens transitions.
+All five tool settings are percentages: offset is bipolar (-100 to 100), the
+others use 0 to 100. Depth defaults to 100; the other four default to zero.
+The display shows the shaped signal before mapping-range scaling. Hz/Sync switches
+the rate knob between cycles per second and beats per cycle.
 Use `inspect-modulation` to read the mapping or `unmap-modulation` to remove it,
 passing only the LFO identity. All three return `mapped`, the current target
 (or `null`), and the LFO settings.

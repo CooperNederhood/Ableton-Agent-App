@@ -159,7 +159,7 @@ describe("reviewed scoped approvals", () => {
       target,
       action: "map-modulation",
       settings: {
-        waveform: "smooth-random",
+        waveform: "random",
         clock: { mode: "free", hz: 2 },
         low: 0.1,
         high: 0.6,

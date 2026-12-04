@@ -877,7 +877,12 @@ async function checkReduxRateTargets(app, track, includeLfo = false) {
       };
     });
     const settings = {
-      waveform: hasFlag("sync-sine") ? "sine" : "smooth-random",
+      waveform: hasFlag("sync-sine") ? "sine" : "random",
+      depth: 100,
+      offset: 0,
+      phase: 25,
+      jitter: 10,
+      smooth: 35,
       clock: hasFlag("sync-sine")
         ? { mode: "sync", beats: 1 }
         : { mode: "free", hz: 2 },

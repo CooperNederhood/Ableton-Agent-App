@@ -112,7 +112,7 @@ describe("core domain operation descriptors", () => {
         ...input,
         settings: {
           ...settings,
-          waveform: "smooth-random",
+          waveform: "random",
           clock: { mode: "sync", beats: 0.0625 },
         },
       }).success,

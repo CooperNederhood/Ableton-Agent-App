@@ -325,9 +325,48 @@ export const devicesSetParameterParamsSchema = setDeviceParameterParamsSchema
     "Requires top-level track and device identity plus the exact inspected parameter identity and normalizedValue.",
   );
 
+export const lfoWaveforms = [
+  "sine",
+  "up",
+  "down",
+  "triangle",
+  "square",
+  "random",
+  "bin",
+] as const;
 export const modulationSettingsSchema = z
   .strictObject({
-    waveform: z.enum(["sine", "smooth-random"]),
+    waveform: z.enum(lfoWaveforms),
+    depth: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Amplitude in percent; default 100"),
+    offset: z
+      .number()
+      .min(-100)
+      .max(100)
+      .optional()
+      .describe("Vertical offset in percent; default 0"),
+    phase: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Cycle shift in percent; 25 is a quarter cycle"),
+    jitter: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Amount of random variation in percent"),
+    smooth: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Smooth stepped changes, in percent"),
     clock: z.discriminatedUnion("mode", [
       z.strictObject({
         mode: z.literal("free"),

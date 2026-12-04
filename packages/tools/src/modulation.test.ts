@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { prepareModulationTarget } from "./modulation.js";
 import { placeSignatureLfo } from "./installed-device.js";
+import { modulationSettingsSchema } from "./grouped-tool-schemas.js";
 
 const target = {
   kind: "regular" as const,
@@ -50,6 +51,32 @@ const page = {
 };
 const range = { low: 0.25, high: 0.75 };
 
+it("keeps a bipolar offset independent of the approved mapping limits", () => {
+  const settings = {
+    ...range,
+    waveform: "bin",
+    clock: { mode: "sync", beats: 0.25 },
+    depth: 75,
+    offset: -35,
+    phase: 25,
+    jitter: 8,
+    smooth: 20,
+  };
+  expect(modulationSettingsSchema.parse(settings)).toEqual(settings);
+  for (const invalid of [
+    { depth: -1 },
+    { offset: -101 },
+    { phase: 101 },
+    { jitter: -1 },
+    { smooth: 101 },
+    { low: 0.76 },
+  ]) {
+    expect(
+      modulationSettingsSchema.safeParse({ ...settings, ...invalid }).success,
+    ).toBe(false);
+  }
+});
+
 it("loads only the indexed installer preset onto the inspected Master, never a stock LFO or another Redux", async () => {
   const track = {
     kind: "master" as const,
@@ -80,14 +107,12 @@ it("loads only the indexed installer preset onto the inspected Master, never a s
   const port = {
     inspectBrowserRoots: vi.fn().mockResolvedValue({ roots: [root] }),
     inspectBrowserChildren: vi.fn(),
-    loadBrowserItem: vi
-      .fn()
-      .mockResolvedValue({
-        mutationMode: "added",
-        addedDevices: [
-          { className: "MxDeviceAudioEffect", trackReference: "master-id" },
-        ],
-      }),
+    loadBrowserItem: vi.fn().mockResolvedValue({
+      mutationMode: "added",
+      addedDevices: [
+        { className: "MxDeviceAudioEffect", trackReference: "master-id" },
+      ],
+    }),
   };
   for (const name of names.slice(0, -1))
     port.inspectBrowserChildren.mockResolvedValueOnce({

@@ -1,0 +1,28 @@
+History position(0);
+History previousPhase(-1);
+History held(0);
+History filtered(0);
+
+rate = max(in1, 0.01);
+phase = wrap(position + in5 * 0.01, 0, 1);
+position = wrap(position + rate / samplerate, 0, 1);
+sample = noise();
+level = (previousPhase < 0 || phase < previousPhase) ? sample : held;
+held = level;
+previousPhase = phase;
+
+shape = round(in2);
+wave = sin(phase * twopi);
+if (shape == 1) { wave = 2 * phase - 1; }
+if (shape == 2) { wave = 1 - 2 * phase; }
+if (shape == 3) { wave = 1 - 4 * abs(phase - 0.5); }
+if (shape == 4) { wave = phase < 0.5 ? 1 : -1; }
+if (shape == 5) { wave = level; }
+if (shape == 6) { wave = level < 0 ? -1 : 1; }
+
+jittered = clamp(wave + in6 * 0.01 * noise(), -1, 1);
+// Time constant expressed as a fraction of a cycle, so smoothing follows tempo.
+alpha = 1 - exp(-1 / max(0.000001, samplerate * 0.0025 * in7 / rate));
+smoothed = filtered + alpha * (jittered - filtered);
+filtered = smoothed;
+out1 = clamp(smoothed * in3 * 0.01 + in4 * 0.01, -1, 1);

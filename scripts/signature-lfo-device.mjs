@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { basename } from "node:path";
 import { decodeAmxd, encodeAmxd, freezeAmxd } from "./max-device-publisher.mjs";
+import { genDocument } from "../max-patches/audio-listener/native-source.mjs";
 
 export const lfoDeviceFile = "Signature LFO.amxd";
 export async function buildSignatureLfo() {
@@ -60,7 +61,9 @@ export async function buildSignatureLfo() {
           : choices
             ? "live.tab"
             : ui
-              ? "live.dial"
+              ? ui.number
+                ? "live.numbox"
+                : "live.dial"
               : "live.numbox",
       ...(id === "shape" && { appearance: 1 }),
       ...(id === "sync" && { num_lines_presentation: 2 }),
@@ -69,9 +72,13 @@ export async function buildSignatureLfo() {
       saved_attribute_attributes: {
         valueof: {
           parameter_longname: name,
-          parameter_shortname: name,
+          parameter_shortname: ui?.label ?? name,
           parameter_type: choices ? 2 : integer ? 1 : 0,
           ...(ui && !choices && { parameter_unitstyle: id === "free" ? 3 : 1 }),
+          ...(ui?.percent && {
+            parameter_unitstyle: 9,
+            parameter_units: "%0.0f %%",
+          }),
           ...(choices && { parameter_enum: choices, parameter_unitstyle: 9 }),
           parameter_mmin: min,
           parameter_mmax: max,
@@ -82,23 +89,57 @@ export async function buildSignatureLfo() {
     });
     parameters[id] = [name, name, 0];
   };
-  parameter("shape", "Random", 0, 1, 1, true, {
-    choices: ["Sine", "Smooth Random"],
-    rect: [4, 90, 202, 16],
+  parameter("shape", "Shape", 0, 6, 0, true, {
+    choices: ["Sine", "Up", "Down", "Triangle", "Square", "Random", "Bin"],
+    rect: [4, 90, 62, 16],
   });
   parameter("free", "Rate Hz", 0.01, 30, 0.6, false, {
-    rect: [2, 114, 43, 50],
+    label: "Rate",
+    rect: [2, 114, 44, 50],
   });
   parameter("sync", "Sync", 0, 1, 0, true, {
     choices: ["Hz", "Sync"],
-    rect: [45, 122, 29, 29],
+    rect: [47, 122, 25, 29],
   });
   parameter("beats", "Beats", 0.0625, 16, 2, false, {
-    rect: [75, 114, 42, 50],
+    label: "Beats",
+    rect: [2, 114, 44, 50],
   });
-  parameter("low", "Low", 0, 1, 0.6, false, { rect: [119, 114, 42, 50] });
-  parameter("high", "High", 0, 1, 0.9, false, { rect: [163, 114, 44, 50] });
-  lcdLabel("targetName", "Unmapped", 4, 3, 202);
+  parameter("depth", "Depth", 0, 100, 100, false, {
+    percent: true,
+    rect: [73, 114, 42, 50],
+  });
+  parameter("offset", "Offset", -100, 100, 0, false, {
+    percent: true,
+    rect: [117, 114, 42, 50],
+  });
+  parameter("phase", "Phase", 0, 100, 0, false, {
+    percent: true,
+    rect: [162, 114, 44, 50],
+  });
+  lcdLabel("targetName", "Unmapped", 4, 3, 110);
+  parameter("low", "Low", 0, 100, 0, false, {
+    percent: true,
+    number: true,
+    rect: [115, 3, 44, 16],
+  });
+  parameter("high", "High", 0, 100, 100, false, {
+    percent: true,
+    number: true,
+    rect: [161, 3, 45, 16],
+  });
+  lcdLabel("jitterLabel", "Jitter", 67, 90, 29);
+  parameter("jitter", "Jitter", 0, 100, 0, false, {
+    percent: true,
+    number: true,
+    rect: [96, 90, 35, 16],
+  });
+  lcdLabel("smoothLabel", "Smooth", 132, 90, 40);
+  parameter("smooth", "Smooth", 0, 100, 0, false, {
+    percent: true,
+    number: true,
+    rect: [172, 90, 34, 16],
+  });
   for (const [id, name, min, max, init] of [
     ["destination", "Target Device", 0, 4095, 0],
     ["parameter", "Target Parameter", 0, 4095, 0],
@@ -121,20 +162,39 @@ export async function buildSignatureLfo() {
   connect("beats", "clock", 2);
   connect("tempoObs", "clock", 3);
   connect("clock", "freq");
-  add("sine", "cycle~");
-  add("noise", "rand~");
-  connect("freq", "sine");
-  connect("freq", "noise");
-  add("index", "+ 1");
-  connect("shape", "index");
-  add("wave", "selector~ 2 2");
-  connect("index", "wave");
-  connect("sine", "wave", 1);
-  connect("noise", "wave", 2);
-  add("scale", "scale~ -1. 1. 0.6 0.9");
+  const dsp = await readFile(
+    new URL("../max-patches/signature-lfo/oscillator.genexpr", import.meta.url),
+    "utf8",
+  );
+  add("wave", "gen~", {
+    patcher: genDocument(dsp, 7, 1).patcher,
+    numinlets: 7,
+    numoutlets: 1,
+    outlettype: ["signal"],
+  });
+  for (const [inlet, control] of [
+    "freq",
+    "shape",
+    "depth",
+    "offset",
+    "phase",
+    "jitter",
+    "smooth",
+  ].entries()) {
+    add(`${control}Signal`, "sig~");
+    connect(control, `${control}Signal`);
+    connect(`${control}Signal`, "wave", inlet);
+  }
+  add("scale", "scale~ -1. 1. 0. 1.");
   connect("wave", "scale");
-  connect("low", "scale", 3);
-  connect("high", "scale", 4);
+  for (const [id, inlet] of [
+    ["low", 3],
+    ["high", 4],
+  ]) {
+    add(`${id}Ratio`, "* 0.01");
+    connect(id, `${id}Ratio`);
+    connect(`${id}Ratio`, "scale", inlet);
+  }
   add("scope", null, {
     maxclass: "live.scope~",
     ...present(4, 19, 202, 71),
@@ -158,6 +218,9 @@ export async function buildSignatureLfo() {
     saved_object_attributes: { _persistence: 1 },
   });
   add("js", "js signature_lfo.js");
+  add("clockMode", "prepend clockmode");
+  connect("sync", "clockMode");
+  connect("clockMode", "js");
   connect("js", "binding");
   connect("js", "remote", 1, 1);
   connect("js", "binding", 1, 1);
@@ -182,7 +245,19 @@ export async function buildSignatureLfo() {
   connect("on", "poller");
   connect("poller", "poll");
   connect("poll", "js");
-  for (const id of ["shape", "free", "sync", "beats", "low", "high"])
+  for (const id of [
+    "shape",
+    "free",
+    "sync",
+    "beats",
+    "low",
+    "high",
+    "depth",
+    "offset",
+    "phase",
+    "jitter",
+    "smooth",
+  ])
     connect("live", id);
   const raw = encodeAmxd(template, {
     patcher: {

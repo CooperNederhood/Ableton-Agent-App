@@ -174,6 +174,8 @@ import {
   unsubscribeEventResultSchema,
   clearEventSubscriptionsParamsSchema,
   clearEventSubscriptionsResultSchema,
+  arrangementAutomationOperationParamsSchema,
+  arrangementAutomationOperationResultSchema,
   clipAutomationOperationParamsSchema,
   clipAutomationOperationResultSchema,
   type CapabilityDocument,
@@ -292,6 +294,8 @@ import {
   type TransportOperationResult,
   type UnsubscribeEventResult,
   type ClearEventSubscriptionsResult,
+  type ArrangementAutomationOperationParams,
+  type ArrangementAutomationOperationResult,
   type ClipAutomationOperationParams,
   type ClipAutomationOperationResult,
   type GrooveOperationParams,
@@ -386,6 +390,9 @@ const workflowOperationCommands = {
     "clear-envelope": "clip_automation.clear_envelope",
     "clear-all": "clip_automation.clear_all",
     "write-ramp": "clip_automation.write_ramp",
+  },
+  arrangement_automation: {
+    "write-ramp": "arrangement_automation.write_ramp",
   },
   warp_markers: {
     inspect: "warp_markers.inspect",
@@ -1323,6 +1330,23 @@ export class AbletonBridgeService implements AbletonService {
         read
           ? await this.#request(command, validated)
           : await this.#mutationRequest(command, validated),
+      ),
+    );
+  }
+
+  public async executeArrangementAutomationOperation(
+    params: ArrangementAutomationOperationParams,
+  ): Promise<ArrangementAutomationOperationResult> {
+    const validated = arrangementAutomationOperationParamsSchema.parse(params);
+    const command = operationCommand(
+      "arrangement_automation",
+      validated.action,
+    );
+    this.#requireCapability(command);
+    return verifyOperationResultAction(
+      validated.action,
+      arrangementAutomationOperationResultSchema.parse(
+        await this.#mutationRequest(command, validated),
       ),
     );
   }

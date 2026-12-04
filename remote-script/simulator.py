@@ -45,6 +45,7 @@ from AbletonAgent.core_domain_commands import (
 )
 from AbletonAgent.workflow_adapter_commands import (
     GLOBAL_HISTORY_WARNING,
+    validate_arrangement_automation,
     validate_browser_adapters,
     validate_clip_automation,
     validate_grooves,
@@ -2609,6 +2610,7 @@ def _handle_sim_workflow(request, command, params, state):
         validators = {
             "browser_adapters": validate_browser_adapters,
             "clip_automation": validate_clip_automation,
+            "arrangement_automation": validate_arrangement_automation,
             "warp_markers": validate_warp_markers,
             "special_devices": validate_special_devices,
         }
@@ -2878,6 +2880,8 @@ def handle(request, token, state):
                     "clip_automation.insert_step": False,
                     "clip_automation.clear_envelope": False,
                     "clip_automation.clear_all": False,
+                    "clip_automation.write_ramp": False,
+                    "arrangement_automation.write_ramp": False,
                     "warp_markers.inspect": False,
                     "warp_markers.add": False,
                     "warp_markers.move": False,

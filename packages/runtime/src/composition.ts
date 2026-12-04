@@ -1315,6 +1315,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       ableton.executeBrowserAdapterOperation!(params),
     executeClipAutomationOperation: (params) =>
       ableton.executeClipAutomationOperation!(params),
+    executeArrangementAutomationOperation: (params) =>
+      ableton.executeArrangementAutomationOperation!(params),
     executeWarpMarkerOperation: (params) =>
       ableton.executeWarpMarkerOperation!(params),
     executeSpecializedDeviceOperation: (params) =>

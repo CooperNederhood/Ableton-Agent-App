@@ -140,7 +140,8 @@ limited by edit scope. Everything else is a write.
 | MIDI notes                | `ableton_midi_notes`                                 | query, add, update, remove, quantize individual notes                    |
 | Arrangement               | `ableton_arrangement`                                | inspect, create MIDI clip, copy a clip to the timeline, fill a region   |
 | Audio clips               | `ableton_audio_clips`, `ableton_warp_markers`        | gain, pitch, warp mode, warp markers                                     |
-| Clip automation           | `ableton_clip_automation`                            | Session clip envelopes; linear Arrangement volume/pan ramps (`write-ramp`) |
+| Session clip automation   | `ableton_clip_automation`                            | list, sample, step, ramp and clear Session clip envelopes               |
+| Arrangement automation    | `ableton_arrangement_automation`                     | ramps for mixer volume/pan, sends and device parameters (`write-ramp`)  |
 | Devices                   | `ableton_devices`                                    | inspect devices, parameters, racks and Drum Rack pads; set, move, enable, delete |
 | Special devices           | `ableton_special_devices`                            | Simpler markers/slices, Looper, Wavetable modulation                    |
 | Browser                   | `ableton_browser`, `ableton_browser_adapters`        | search, load an item, preview, Hot-Swap                                  |
@@ -184,19 +185,35 @@ Besides Ableton tools, the agent also gets a few application tools (`skill`,
 `read_plan`, `write_plan`) and approved SDK built-ins such as `ask_user`; see
 [agent.md](agent.md).
 
-### Arrangement automation ramps
+### Automation ramps
 
-Live 11's Python API cannot edit an Arrangement automation lane and can only
-add flat steps to clip envelopes. Live does copy a Session clip's mixer
-envelope into the track's lane when the clip is duplicated into the
-Arrangement. `write-ramp` (`remote-script/AbletonAgent/arrangement_automation.py`)
-uses that: it writes a carrier `.alc` with the exact ramp into the User Library
-folder `Signature Automation`, loads it through the Browser (Session view must
-be shown for that), parks the clips under the range on the carrier track,
-stamps the carrier over the range, puts the clips back, and deletes the carrier
-track, all inside one Live undo step. Restored clips keep content and placement
-but get new clip references. It is enabled only on Live builds where it has
-been validated in real Live (see `capabilities.py`).
+Live 11's Python API can only add **flat steps** to a Session clip's envelope;
+it cannot draw a line, and it cannot touch an Arrangement automation lane at
+all. Both tools work within that limit:
+
+| Tool | Where it writes | Shape |
+| --- | --- | --- |
+| `ableton_clip_automation write-ramp` | a Session clip's envelope (created if missing) | fine staircase (1/16-beat steps, at most 1024) |
+| `ableton_arrangement_automation write-ramp`, mixer volume/pan | the track's Arrangement lane | exact straight line |
+| `ableton_arrangement_automation write-ramp`, send or device parameter | the track's Arrangement lane | fine staircase |
+
+Arrangement ramps use a **carrier**: Live copies a Session clip's envelopes
+into the track's lane when that clip is duplicated into the Arrangement.
+`remote-script/AbletonAgent/arrangement_automation.py` builds a temporary
+carrier track, puts a clip holding the ramp in its first Session slot, parks
+the target's clips under the range on the carrier, stamps the carrier clip over
+the range, puts the clips back, and deletes the carrier — all in one Live undo
+step.
+
+| Parameter | Carrier | Why |
+| --- | --- | --- |
+| Volume / pan | a generated `.alc` loaded through the Browser (Session view must be shown) | `.alc` files can hold a true line |
+| Send / device | a duplicate of the target track, with the step writer above | Live maps device envelopes by chain position and device class, which only a duplicate guarantees |
+
+Restored clips keep content and placement but get new clip references. Return
+and master tracks can't hold clips, so they can't be ramped this way. Both
+actions are enabled only on Live builds where they have been validated in real
+Live (see `capabilities.py`).
 
 ## A note on `packages/workflows`
 

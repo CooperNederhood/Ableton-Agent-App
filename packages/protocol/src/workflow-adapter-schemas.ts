@@ -747,27 +747,46 @@ export const browserAdapterOperationResultSchema = z.discriminatedUnion(
   ],
 );
 
+/** A track parameter that can carry automation: mixer, send, or device. */
+export const automationParameterSchema = z.discriminatedUnion("kind", [
+  z
+    .object({ kind: z.literal("mixer"), name: z.enum(["volume", "pan"]) })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("send"),
+      sendIndex: z.number().int().nonnegative(),
+      expectedParameterReference: referenceSchema,
+      expectedParameterName: nameSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("device"),
+      deviceIndex: z.number().int().nonnegative(),
+      expectedDeviceReference: referenceSchema,
+      expectedDeviceName: nameSchema,
+      parameterIndex: z.number().int().nonnegative(),
+      expectedParameterReference: referenceSchema,
+      expectedParameterName: nameSchema,
+    })
+    .strict(),
+]);
 const envelopeParameterSchema = z
   .object({
-    index: z.number().int().nonnegative(),
-    reference: referenceSchema,
+    parameter: automationParameterSchema,
     name: nameSchema,
     min: z.number().finite(),
     max: z.number().finite(),
     isQuantized: z.boolean(),
+    hasEnvelope: z.boolean(),
   })
   .strict();
 const workflowSessionClipTargetSchema = workflowClipTargetSchema.options[0];
 const envelopeTargetSchema = z
   .object({
     clip: workflowSessionClipTargetSchema,
-    parameter: z
-      .object({
-        index: z.number().int().nonnegative(),
-        expectedReference: referenceSchema,
-        expectedName: nameSchema,
-      })
-      .strict(),
+    parameter: automationParameterSchema,
   })
   .strict();
 export const clipAutomationOperationParamsSchema = z.discriminatedUnion(
@@ -819,21 +838,16 @@ export const clipAutomationOperationParamsSchema = z.discriminatedUnion(
     z
       .object({
         action: z.literal("write-ramp"),
-        view: z.literal("arrangement"),
-        track: workflowTrackTargetSchema.refine(
-          (track) => track.kind === "regular",
-          "Arrangement ramps require a regular track",
-        ),
-        parameter: z.enum(["volume", "pan"]),
-        startBeat: finiteBeatSchema,
-        endBeat: finiteBeatSchema,
+        target: envelopeTargetSchema,
+        startTime: finiteBeatSchema,
+        endTime: finiteBeatSchema,
         startValue: z.number().finite(),
         endValue: z.number().finite(),
       })
       .strict()
       .refine(
-        (v) => v.endBeat > v.startBeat && v.endBeat - v.startBeat <= 16_384,
-        "endBeat must be after startBeat and within 16384 beats",
+        (v) => v.endTime > v.startTime && v.endTime - v.startTime <= 16_384,
+        "endTime must be after startTime and within 16384 beats",
       ),
   ],
 );
@@ -883,9 +897,47 @@ export const clipAutomationOperationResultSchema = z.discriminatedUnion(
     z
       .object({
         action: z.literal("write-ramp"),
-        view: z.literal("arrangement"),
+        stepCount: z.number().int().min(2).max(1024),
+        startValue: z.number().finite(),
+        endValue: z.number().finite(),
+        verified: z.literal(true),
+      })
+      .strict(),
+  ],
+);
+
+export const arrangementAutomationOperationParamsSchema = z.discriminatedUnion(
+  "action",
+  [
+    z
+      .object({
+        action: z.literal("write-ramp"),
+        track: workflowTrackTargetSchema.refine(
+          (track) => track.kind === "regular",
+          "Arrangement ramps require a regular track",
+        ),
+        parameter: automationParameterSchema,
+        startBeat: finiteBeatSchema,
+        endBeat: finiteBeatSchema,
+        startValue: z.number().finite(),
+        endValue: z.number().finite(),
+      })
+      .strict()
+      .refine(
+        (v) => v.endBeat > v.startBeat && v.endBeat - v.startBeat <= 16_384,
+        "endBeat must be after startBeat and within 16384 beats",
+      ),
+  ],
+);
+export const arrangementAutomationOperationResultSchema = z.discriminatedUnion(
+  "action",
+  [
+    z
+      .object({
+        action: z.literal("write-ramp"),
         trackReference: referenceSchema,
-        parameter: z.enum(["volume", "pan"]),
+        parameter: automationParameterSchema,
+        shape: z.enum(["line", "steps"]),
         startBeat: finiteBeatSchema,
         endBeat: finiteBeatSchema,
         startValue: z.number().finite(),
@@ -902,7 +954,6 @@ export const clipAutomationOperationResultSchema = z.discriminatedUnion(
               .strict(),
           )
           .max(512),
-        automationState: z.number().int().min(0).max(2),
         verified: z.literal(true),
         warnings: z.array(z.string()).max(8),
       })
@@ -1230,6 +1281,13 @@ export type ClipAutomationOperationParams = z.infer<
 >;
 export type ClipAutomationOperationResult = z.infer<
   typeof clipAutomationOperationResultSchema
+>;
+export type AutomationParameter = z.infer<typeof automationParameterSchema>;
+export type ArrangementAutomationOperationParams = z.infer<
+  typeof arrangementAutomationOperationParamsSchema
+>;
+export type ArrangementAutomationOperationResult = z.infer<
+  typeof arrangementAutomationOperationResultSchema
 >;
 export type WarpMarkerOperationParams = z.infer<
   typeof warpMarkerOperationParamsSchema

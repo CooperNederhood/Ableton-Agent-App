@@ -75,6 +75,9 @@ export interface AbletonService {
   executeClipAutomationOperation?(
     params: Protocol.ClipAutomationOperationParams,
   ): Promise<Protocol.ClipAutomationOperationResult>;
+  executeArrangementAutomationOperation?(
+    params: Protocol.ArrangementAutomationOperationParams,
+  ): Promise<Protocol.ArrangementAutomationOperationResult>;
   executeWarpMarkerOperation?(
     params: Protocol.WarpMarkerOperationParams,
   ): Promise<Protocol.WarpMarkerOperationResult>;

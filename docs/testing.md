@@ -104,13 +104,15 @@ hashes, the named sources (track, clip, scene) and where listener devices sit.
 
 The optional `goals` list in `suite.json` is for explicitly selected acceptance
 targets, not qualification-suite members or advertised product capabilities.
-For example, `arrangement-pan-ramp` asks for a pan sweep on the existing
-Drums-audio fixture and approves exactly one `ableton_clip_automation`
-`write-ramp` call.
-Validate it offline with `pnpm test:acceptance:validate --scenario arrangement-pan-ramp`.
+For example, `arrangement-pan-ramp` (a pan sweep) and `arrangement-send-ramp`
+(a send swell) each ask for a ramp on the existing Drums-audio fixture and
+approve exactly one `ableton_arrangement_automation` `write-ramp` call.
+Validate offline with `pnpm test:acceptance:validate --scenario <id>`.
 An explicit run compares the prepared baseline and runner-saved result with
-`scripts/lib/assert-arrangement-pan-ramp.py`; a response claiming success is
-not evidence of an edit.
+`scripts/lib/assert-arrangement-ramp.py --parameter pan|send0`; a response
+claiming success is not evidence of an edit. Arguments the runner can't know
+ahead of the turn (such as a send's runtime parameter reference) use the
+`$liveReference` placeholder next to exact names and indexes.
 
 A scenario file has four main parts (see
 `integration/acceptance-scenarios/session-clip-identify.json`):

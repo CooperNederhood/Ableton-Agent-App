@@ -43,6 +43,8 @@ import type {
   CreateMidiClipParams,
   CreateMidiClipResult,
   CreateTrackParams,
+  ArrangementAutomationOperationParams,
+  ArrangementAutomationOperationResult,
   ClipAutomationOperationParams,
   ClipAutomationOperationResult,
   DeleteTrackParams,
@@ -820,6 +822,9 @@ export interface CopilotAgentServiceOptions {
   executeClipAutomationOperation?: (
     params: ClipAutomationOperationParams,
   ) => Promise<ClipAutomationOperationResult>;
+  executeArrangementAutomationOperation?: (
+    params: ArrangementAutomationOperationParams,
+  ) => Promise<ArrangementAutomationOperationResult>;
   executeWarpMarkerOperation?: (
     params: WarpMarkerOperationParams,
   ) => Promise<WarpMarkerOperationResult>;
@@ -2504,6 +2509,12 @@ export class CopilotAgentService implements AgentService {
         (() =>
           Promise.reject(
             new Error("Clip automation operations are unavailable"),
+          )),
+      executeArrangementAutomationOperation:
+        this.options.executeArrangementAutomationOperation ??
+        (() =>
+          Promise.reject(
+            new Error("Arrangement automation operations are unavailable"),
           )),
       executeWarpMarkerOperation:
         this.options.executeWarpMarkerOperation ??
@@ -8272,6 +8283,12 @@ export class HeadlessApplication {
     params: ClipAutomationOperationParams,
   ): Promise<ClipAutomationOperationResult> {
     return this.services.ableton.executeClipAutomationOperation!(params);
+  }
+
+  public executeArrangementAutomationOperation(
+    params: ArrangementAutomationOperationParams,
+  ): Promise<ArrangementAutomationOperationResult> {
+    return this.services.ableton.executeArrangementAutomationOperation!(params);
   }
 
   public executeWarpMarkerOperation(

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "arrangement-send-ramp",
+  "fixtureId": "arrangement-long-form-listening",
+  "requiredCapabilities": ["automation", "arrangement-audio"],
+  "permissions": [
+    {
+      "tool": "ableton_arrangement_automation",
+      "action": "write-ramp",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": ["swell"],
+      "sourceId": "arrangement-source",
+      "arguments": {
+        "action": "write-ramp",
+        "track.kind": "regular",
+        "track.index": "$source.trackIndex",
+        "track.expectedReference": "$source.trackId",
+        "track.expectedName": "Drums-audio",
+        "parameter.kind": "send",
+        "parameter.sendIndex": 0,
+        "parameter.expectedParameterReference": "$liveReference",
+        "parameter.expectedParameterName": "A-Lively Resonant",
+        "startBeat": 64,
+        "endBeat": 96,
+        "startValue": 0,
+        "endValue": 1
+      }
+    }
+  ],
+  "budget": {
+    "runMs": 480000,
+    "cleanupMs": 60000,
+    "persistenceMs": 60000
+  },
+  "steps": [
+    {
+      "id": "swell",
+      "sourceId": "arrangement-source",
+      "setupActions": ["back-to-arrangement"],
+      "message": "On Drums-audio, bring the send to A-Lively Resonant up evenly from off at bar 17 to full at bar 25. Leave playback stopped and don't change the clips.",
+      "timeoutMs": 180000,
+      "assertions": [
+        {
+          "name": "arrangement-ramp-edit",
+          "parameters": {}
+        }
+      ]
+    }
+  ],
+  "assertions": [
+    {
+      "name": "arrangement-ramp-saved",
+      "parameters": {}
+    },
+    {
+      "name": "unchanged",
+      "parameters": {
+        "scopes": "session-structure,source-settings,fixture-media,unrelated-playback,project-file"
+      }
+    }
+  ]
+}

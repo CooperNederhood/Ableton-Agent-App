@@ -13,6 +13,8 @@ import {
   duplicateSessionClipResultSchema,
   fillArrangementRegionResultSchema,
   findDevicePositionResultSchema,
+  arrangementAutomationOperationParamsSchema,
+  arrangementAutomationOperationResultSchema,
   clipAutomationOperationParamsSchema,
   clipAutomationOperationResultSchema,
   grooveOperationParamsSchema,
@@ -187,6 +189,7 @@ export interface AbletonOperationDescriptor {
     | "executeLiveHistoryOperation"
     | "executeBrowserAdapterOperation"
     | "executeClipAutomationOperation"
+    | "executeArrangementAutomationOperation"
     | "executeWarpMarkerOperation"
     | "executeSpecializedDeviceOperation"
     | "executeWorkflowJobOperation"
@@ -1583,7 +1586,7 @@ export const abletonOperationDescriptors = [
   ...domainOperationDescriptors(clipAutomationOperationParamsSchema.options, {
     domain: "clip_automation",
     toolName: "ableton_clip_automation",
-    title: "Clip and Arrangement automation operation",
+    title: "Session clip automation operation",
     resultSchemas: clipAutomationOperationResultSchema.options,
     handlerBinding: "executeClipAutomationOperation",
     actions: [
@@ -1602,9 +1605,24 @@ export const abletonOperationDescriptors = [
       "clear-all",
       "write-ramp",
     ]),
-    longActions: new Set(["write-ramp"]),
     granularProtocol: true,
   }),
+  ...domainOperationDescriptors(
+    arrangementAutomationOperationParamsSchema.options,
+    {
+      domain: "arrangement_automation",
+      toolName: "ableton_arrangement_automation",
+      title: "Arrangement automation operation",
+      resultSchemas: arrangementAutomationOperationResultSchema.options,
+      handlerBinding: "executeArrangementAutomationOperation",
+      actions: ["write-ramp"],
+      readActions: new Set(),
+      destructiveActions: new Set(),
+      trackActions: new Set(["write-ramp"]),
+      longActions: new Set(["write-ramp"]),
+      granularProtocol: true,
+    },
+  ),
   ...domainOperationDescriptors(warpMarkerOperationParamsSchema.options, {
     domain: "warp_markers",
     toolName: "ableton_warp_markers",

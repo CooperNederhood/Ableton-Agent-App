@@ -250,6 +250,12 @@ export class FakeAbletonService implements AbletonService {
     );
   }
 
+  public executeArrangementAutomationOperation(): Promise<Protocol.ArrangementAutomationOperationResult> {
+    return Promise.reject(
+      new UnsupportedByFakeError("executeArrangementAutomationOperation"),
+    );
+  }
+
   public executeWarpMarkerOperation(): Promise<Protocol.WarpMarkerOperationResult> {
     return Promise.reject(
       new UnsupportedByFakeError("executeWarpMarkerOperation"),

@@ -130,6 +130,17 @@ export const abletonAgentSemanticPreconditions = [
     description: "endTime must be greater than or equal to startTime.",
   },
   {
+    toolName: "ableton_clip_automation",
+    action: "write-ramp",
+    description: "endTime must be after startTime and within 16384 beats.",
+  },
+  {
+    toolName: "ableton_arrangement_automation",
+    action: "write-ramp",
+    description:
+      "endBeat must be after startBeat and within 16384 beats; track must be a regular track.",
+  },
+  {
     toolName: "ableton_special_devices",
     action: "set-simpler-markers",
     description:

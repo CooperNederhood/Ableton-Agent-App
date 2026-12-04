@@ -153,6 +153,8 @@ import {
 import {
   browserAdapterOperationParamsSchema,
   browserAdapterOperationResultSchema,
+  arrangementAutomationOperationParamsSchema,
+  arrangementAutomationOperationResultSchema,
   clipAutomationOperationParamsSchema,
   clipAutomationOperationResultSchema,
   grooveOperationParamsSchema,
@@ -459,6 +461,11 @@ export const commandCatalog = {
   "clip_automation.write_ramp": command(
     clipAutomationOperationParamsSchema.options[5],
     clipAutomationOperationResultSchema.options[5],
+    { mutates: true },
+  ),
+  "arrangement_automation.write_ramp": command(
+    arrangementAutomationOperationParamsSchema.options[0],
+    arrangementAutomationOperationResultSchema.options[0],
     { mutates: true, timeoutClass: "long" },
   ),
   "warp_markers.inspect": command(

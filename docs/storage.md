@@ -96,7 +96,8 @@ Notes:
 - The Remote Script keeps Arrangement automation carriers (`audio.alc`,
   `midi.alc`, `silence.wav`) in the Ableton User Library folder
   `Signature Automation`, because Live can only load them through its
-  Browser. They are scratch files, rewritten for every ramp.
+  Browser (or, for `silence.wav`, create an audio clip from a file). They are
+  scratch files, rewritten for every ramp.
 - GitHub sign-in is owned by the `gh` CLI and `~/.copilot`. The app never
   copies that token into the profile.
 - The journal is profile-wide on purpose: one database makes cross-session

@@ -1448,6 +1448,10 @@ describe("Ableton tools", () => {
         "set-chain-mixer",
         "set-enabled",
         "set-parameter",
+        "add-lfo",
+        "map-modulation",
+        "inspect-modulation",
+        "unmap-modulation",
       ],
       ableton_browser: [
         "roots",

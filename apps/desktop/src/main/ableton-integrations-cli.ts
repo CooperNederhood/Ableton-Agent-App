@@ -9,6 +9,7 @@ import {
   telemetryIdSchema,
 } from "@ableton-agent/observability";
 import { PRODUCT_VERSIONS } from "@ableton-agent/shared";
+import { INTEGRATION_DEVICE_INVENTORY } from "@ableton-agent/shared/m4l-devices";
 import {
   ensureLiveAgentStorage,
   loadProfileRegistry,
@@ -57,7 +58,10 @@ const valueFlags = new Map([
 ] as const);
 
 function isComponent(value: string): value is IntegrationComponent {
-  return ["remote-script", "machine-listening", "midi-capture"].includes(value);
+  return (
+    value === "remote-script" ||
+    Object.hasOwn(INTEGRATION_DEVICE_INVENTORY, value)
+  );
 }
 
 function validIdentity(value: string): boolean {

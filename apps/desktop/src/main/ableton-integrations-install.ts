@@ -14,6 +14,8 @@ import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 
 import {
   readIntegrationDevicePayloads,
+  INTEGRATION_DEVICE_IDS,
+  INTEGRATION_DEVICE_INVENTORY,
   decodeAmxd,
   encodeAmxd,
   freezeAmxd,
@@ -23,6 +25,7 @@ import {
   isFlucomaDependencyResource,
   readFlucomaDependencyFile,
   type IntegrationDevicePayload,
+  type IntegrationDeviceId,
 } from "@ableton-agent/shared/m4l-devices";
 import type { LiveAgentStorageLayout } from "@ableton-agent/storage";
 
@@ -33,8 +36,7 @@ import {
   installRemoteScript,
 } from "./remote-script-install.js";
 
-export type IntegrationComponent =
-  "remote-script" | "machine-listening" | "midi-capture";
+export type IntegrationComponent = "remote-script" | IntegrationDeviceId;
 export interface IntegrationInstallEvent {
   readonly name: string;
   readonly stage:
@@ -79,8 +81,7 @@ const profileConfiguredFile = (component: IntegrationComponent, name: string) =>
   (component === "machine-listening" && name.endsWith(".amxd"));
 const allComponents: readonly IntegrationComponent[] = [
   "remote-script",
-  "machine-listening",
-  "midi-capture",
+  ...INTEGRATION_DEVICE_IDS,
 ];
 const digest = (bytes: Uint8Array | string) =>
   createHash("sha256").update(bytes).digest("hex");
@@ -216,17 +217,19 @@ async function prepareDevice(
       ),
     );
   }
-  for (const path of [
-    storage.signalIngressDescriptorPath,
-    storage.signalIngressSecretPath,
-  ]) {
-    if (!isAbsolute(path) || path.length > 4096)
-      throw new Error("Invalid signal storage path");
+  if (payload.id !== "signature-lfo") {
+    for (const path of [
+      storage.signalIngressDescriptorPath,
+      storage.signalIngressSecretPath,
+    ]) {
+      if (!isAbsolute(path) || path.length > 4096)
+        throw new Error("Invalid signal storage path");
+    }
+    const configuration = Buffer.from(
+      `module.exports = ${JSON.stringify({ version: 1, descriptorPath: storage.signalIngressDescriptorPath, secretPath: storage.signalIngressSecretPath })};\n`,
+    );
+    files.set(configName, configuration);
   }
-  const configuration = Buffer.from(
-    `module.exports = ${JSON.stringify({ version: 1, descriptorPath: storage.signalIngressDescriptorPath, secretPath: storage.signalIngressSecretPath })};\n`,
-  );
-  files.set(configName, configuration);
   if (payload.id === "machine-listening") {
     const manifestName = "audio-listener-manifest.json";
     const raw = files.get(manifestName);
@@ -261,8 +264,8 @@ async function prepareDevice(
               ...(manifest.resources as unknown[]),
               {
                 name: configName,
-                sha256: digest(configuration),
-                bytes: configuration.length,
+                sha256: digest(resources.get(configName)!),
+                bytes: resources.get(configName)!.length,
                 scope: "profile",
               },
             ],
@@ -355,21 +358,14 @@ async function ownedDevice(
 function destination(library: string, component: IntegrationComponent): string {
   if (component === "remote-script")
     return join(library, "Remote Scripts", "AbletonAgent");
-  return component === "machine-listening"
-    ? join(
-        library,
-        "Presets",
-        "Audio Effects",
-        "Max Audio Effect",
-        "Machine-Listening-Development",
-      )
-    : join(
-        library,
-        "Presets",
-        "MIDI Effects",
-        "Max MIDI Effect",
-        "Midi-Capture",
-      );
+  const category = component === "midi-capture" ? "MIDI" : "Audio";
+  return join(
+    library,
+    "Presets",
+    `${category} Effects`,
+    `Max ${category} Effect`,
+    parse(INTEGRATION_DEVICE_INVENTORY[component].deviceFile).name,
+  );
 }
 
 export async function installAbletonIntegrations(options: {

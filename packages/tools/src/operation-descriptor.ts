@@ -117,6 +117,11 @@ import {
   devicesSetChainPropertiesParamsSchema,
   devicesSetEnabledParamsSchema,
   devicesSetParameterParamsSchema,
+  devicesMapModulationParamsSchema,
+  devicesAddLfoParamsSchema,
+  devicesInspectModulationParamsSchema,
+  devicesUnmapModulationParamsSchema,
+  modulationResultSchema,
   mixerRoutingSetTrackMixerParamsSchema,
   sessionClipsCreateMidiParamsSchema,
   sessionClipsDeleteParamsSchema,
@@ -171,6 +176,8 @@ export interface AbletonOperationDescriptor {
     readonly cancelled: "agent.operation.cancelled";
   };
   readonly handlerBinding:
+    | "runModulation"
+    | "placeSignatureLfo"
     | "findDevicePosition"
     | "inspectChainMixer"
     | "moveDevice"
@@ -563,7 +570,7 @@ interface ConsolidatedOperationDefinition {
   readonly mutationTarget: MutationTarget;
   readonly editScope: AbletonOperationEditScope;
   readonly requiredCapability: string;
-  readonly protocolCommand: CommandName;
+  readonly protocolCommand?: CommandName;
   readonly handlerBinding: AbletonOperationDescriptor["handlerBinding"];
   readonly targetKind: string | ((input: unknown) => string);
   readonly affectedTrackReferences?: (input: unknown) => readonly string[];
@@ -606,7 +613,9 @@ function consolidatedOperationDescriptor(
     mutationTarget: definition.mutationTarget,
     editScope: definition.editScope,
     requiredCapability: definition.requiredCapability,
-    protocolCommand: definition.protocolCommand,
+    ...(definition.protocolCommand === undefined
+      ? {}
+      : { protocolCommand: definition.protocolCommand }),
     lifecycleEvents: operationLifecycleEvents,
     handlerBinding: definition.handlerBinding,
     affectedTrackReferences: definition.affectedTrackReferences ?? (() => []),
@@ -1214,6 +1223,42 @@ const consolidatedOperationDescriptors = [
       targetKind: "device-parameter",
       affectedTrackReferences: rootTrackReferences,
     },
+    {
+      operationId: "devices.add_lfo",
+      action: "add-lfo",
+      title: "Add Signature LFO to track",
+      inputSchema: devicesAddLfoParamsSchema,
+      resultSchema: loadBrowserItemResultSchema,
+      risk: "reversible",
+      requiredCapability: "browser.load_item",
+      handlerBinding: "placeSignatureLfo",
+      targetKind: "device-modulation",
+      affectedTrackReferences: rootTrackReferences,
+    },
+    ...(
+      [
+        [devicesMapModulationParamsSchema, "Map Signature LFO to a parameter"],
+        [devicesInspectModulationParamsSchema, "Inspect Signature LFO mapping"],
+        [devicesUnmapModulationParamsSchema, "Unmap Signature LFO"],
+      ] as const
+    ).map(([inputSchema, title]) => {
+      const action = inputSchema.shape.action.value;
+      const read = action === "inspect-modulation";
+      return {
+        operationId: `devices.${action.replaceAll("-", "_")}`,
+        action,
+        title,
+        inputSchema,
+        resultSchema: modulationResultSchema,
+        risk: read ? "read" : "reversible",
+        requiredCapability: read
+          ? "devices.inspect_parameters"
+          : "devices.set_parameter",
+        handlerBinding: "runModulation",
+        targetKind: "device-modulation",
+        affectedTrackReferences: rootTrackReferences,
+      };
+    }),
   ].map((definition) =>
     consolidatedOperationDescriptor({
       ...definition,

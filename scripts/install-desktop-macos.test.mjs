@@ -124,7 +124,7 @@ describe("macOS desktop installer", () => {
       "--causation-id",
       "desktop-reinstall-trace",
       "--components",
-      "machine-listening,midi-capture",
+      "machine-listening,midi-capture,signature-lfo",
       "--user-library",
       "/Volumes/Audio/Library",
       "--profile",

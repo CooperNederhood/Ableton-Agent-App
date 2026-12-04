@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mapApproval } from "../../tests/electron/signature-lfo-case.js";
 import {
   resolvePermissionArguments,
   type FixtureManifest,
@@ -134,6 +136,70 @@ function reviewedArrangement(scenarioId: string) {
   };
 }
 describe("reviewed scoped approvals", () => {
+  it("allows musical settings but only one map on the runner-observed LFO and Redux parameter", () => {
+    const source = {
+      index: 0,
+      expectedName: "audio-track",
+      expectedReference: randomUUID(),
+      deviceIndex: 0,
+      expectedDeviceName: "Signature LFO",
+      expectedDeviceReference: randomUUID(),
+    };
+    const target = {
+      deviceIndex: 1,
+      expectedDeviceName: "Redux",
+      expectedDeviceReference: randomUUID(),
+      parameterIndex: 3,
+      expectedParameterName: "Sample Rate",
+      expectedParameterReference: randomUUID(),
+    };
+    const decide = mapApproval({ source, target });
+    const args = {
+      ...source,
+      target,
+      action: "map-modulation",
+      settings: {
+        waveform: "random",
+        clock: { mode: "free", hz: 2 },
+        low: 0.1,
+        high: 0.6,
+      },
+    };
+    const map = {
+      ...request,
+      tool: "ableton_devices",
+      action: args.action,
+      arguments: args,
+    };
+    expect(
+      decide(
+        {
+          ...map,
+          arguments: {
+            ...args,
+            target: { ...target, expectedParameterReference: randomUUID() },
+          },
+        },
+        owner,
+      ),
+    ).toBe(false);
+    expect(
+      decide({ ...map, arguments: { ...args, kind: "return" } }, owner),
+    ).toBe(false);
+    expect(
+      decide(
+        {
+          ...map,
+          arguments: { ...args, settings: { ...args.settings, high: 2 } },
+        },
+        owner,
+      ),
+    ).toBe(false);
+    expect(
+      decide({ ...map, arguments: { ...args, kind: "regular" } }, owner),
+    ).toEqual(args.settings);
+    expect(decide(map, owner)).toBe(false);
+  });
   it("allows flexible bounded comprehension preparation without allowing recapture or unrelated mutations", () => {
     const f = reviewedArrangement("long-horizon-comprehension");
     const policy = new ScopedApprovalPolicy(f.scenario.permissions);

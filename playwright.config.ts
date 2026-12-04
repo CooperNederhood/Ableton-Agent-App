@@ -7,6 +7,16 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   projects: [
+    ...(process.env.SIGNATURE_LFO_ACCEPTANCE === "1"
+      ? [
+          {
+            name: "signature-lfo",
+            testMatch: /signature-lfo\.spec\.ts$/u,
+            tsconfig: "./tsconfig.test-runtime.json",
+            use: { trace: "off" as const },
+          },
+        ]
+      : []),
     {
       name: "electron",
       testMatch: /(^|\/)(desktop|agent-history)\.spec\.ts$/u,

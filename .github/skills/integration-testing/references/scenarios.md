@@ -62,3 +62,22 @@ names its fixture flag in `setupContract.inputOption`.
 | `native-listening-dual`                 | Two listeners at once                                                                   |
 | `native-listening-repeated`             | Listening to clips 1, 2, then 1 again in one Live session                               |
 | `native-listening-source-investigation` | How Live reports the playing source after edits and Session overrides                   |
+
+### Signature LFO
+
+The everyday regressions need no Live:
+
+```bash
+pnpm exec vitest run packages/tools/src/modulation.test.ts
+node --test max-patches/signature-lfo/signature_lfo.test.cjs
+```
+
+`pnpm live:agent-smoke --scenario signature-lfo-mapping --skip-install`
+checks two top-level Redux devices on a disposable track: only the second
+Sample Rate moves, all readings stay in range, and unmapping restores manual
+editing. Use `--sync-sine` for a tempo-synced sine instead of free smooth random.
+For a save/reopen check, add `--verify-saved-mapping`. When the runner prints
+`runner.save_mapped_set`, save only the named runner-owned Set in Live. The
+runner reopens that copy under a fresh process and checks the target and settings.
+`pnpm live:acceptance:signature-lfo` exercises the packaged Default agent with
+the musician's message; see `docs/testing.md` for prerequisites.

@@ -1,3 +1,4 @@
+import { lfoRateMaxHz } from "@ableton-agent/shared";
 import {
   createArrangementMidiClipParamsSchema,
   createCuePointParamsSchema,
@@ -6,6 +7,8 @@ import {
   deleteArrangementClipParamsSchema,
   deleteCuePointParamsSchema,
   deleteSessionClipParamsSchema,
+  deviceTargetSchema,
+  deviceTrackTargetSchema,
   duplicateClipToArrangementParamsSchema,
   duplicateSessionClipParamsSchema,
   fillArrangementRegionParamsSchema,
@@ -322,6 +325,130 @@ export const devicesSetParameterParamsSchema = setDeviceParameterParamsSchema
   .describe(
     "Requires top-level track and device identity plus the exact inspected parameter identity and normalizedValue.",
   );
+
+export const lfoWaveforms = [
+  "sine",
+  "up",
+  "down",
+  "triangle",
+  "square",
+  "random",
+  "bin",
+] as const;
+export const modulationSettingsSchema = z
+  .strictObject({
+    waveform: z.enum(lfoWaveforms),
+    depth: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Amplitude in percent; default 100"),
+    offset: z
+      .number()
+      .min(-100)
+      .max(100)
+      .optional()
+      .describe("Vertical offset in percent; default 0"),
+    phase: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Cycle shift in percent; 25 is a quarter cycle"),
+    jitter: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Amount of random variation in percent"),
+    smooth: z
+      .number()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe("Smooth stepped changes, in percent"),
+    clock: z.discriminatedUnion("mode", [
+      z.strictObject({
+        mode: z.literal("free"),
+        hz: z.number().min(0).max(lfoRateMaxHz),
+      }),
+      z.strictObject({
+        mode: z.literal("sync"),
+        beats: z.number().min(0.0625).max(16),
+      }),
+    ]),
+    low: z.number().min(0).max(1),
+    high: z.number().min(0).max(1),
+  })
+  .refine(({ low, high }) => low < high, {
+    message: "Normalized low must be less than high",
+    path: ["low"],
+  });
+
+const parameterIdentity = setDeviceParameterParamsSchema.shape;
+const modulationTargetSchema = z.strictObject({
+  deviceIndex: parameterIdentity.deviceIndex,
+  expectedDeviceReference: parameterIdentity.expectedDeviceReference,
+  expectedDeviceName: parameterIdentity.expectedDeviceName,
+  parameterIndex: parameterIdentity.parameterIndex,
+  expectedParameterReference: parameterIdentity.expectedParameterReference,
+  expectedParameterName: parameterIdentity.expectedParameterName,
+});
+
+export const devicesMapModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("map-modulation"),
+    target: modulationTargetSchema.describe(
+      "Exact inspected parameter on the Signature LFO's track",
+    ),
+    settings: modulationSettingsSchema.describe(
+      "Normalized range with low < high",
+    ),
+  })
+  .strict();
+export const devicesAddLfoParamsSchema = deviceTrackTargetSchema
+  .safeExtend({
+    action: z
+      .literal("add-lfo")
+      .describe(
+        "Place the installed Signature LFO on the exact destination track (including Master), without mapping yet.",
+      ),
+  })
+  .strict();
+export const devicesInspectModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("inspect-modulation"),
+  })
+  .strict();
+export const devicesUnmapModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("unmap-modulation"),
+  })
+  .strict();
+export const modulationResultSchema = z.object({
+  mapped: z.boolean(),
+  target: z
+    .object({
+      deviceIndex: z.number().int().nonnegative(),
+      deviceReference: z.string().uuid(),
+      deviceName: z.string(),
+      parameterIndex: z.number().int().nonnegative(),
+      parameterReference: z.string().uuid(),
+      parameterName: z.string(),
+    })
+    .nullable(),
+  settings: modulationSettingsSchema,
+});
+export type ModulationSettings = z.infer<typeof modulationSettingsSchema>;
+export type ModulationResult = z.infer<typeof modulationResultSchema>;
+export type ModulationParams = Extract<
+  AbletonDevicesParams,
+  {
+    action: "map-modulation" | "inspect-modulation" | "unmap-modulation";
+  }
+>;
+
 export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesInspectParamsSchema,
   devicesInspectParametersParamsSchema,
@@ -338,6 +465,10 @@ export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesSetChainMixerParamsSchema,
   devicesSetEnabledParamsSchema,
   devicesSetParameterParamsSchema,
+  devicesAddLfoParamsSchema,
+  devicesMapModulationParamsSchema,
+  devicesInspectModulationParamsSchema,
+  devicesUnmapModulationParamsSchema,
 ]);
 
 export const BROWSER_IDENTITY_GUIDANCE =

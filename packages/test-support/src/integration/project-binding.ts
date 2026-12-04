@@ -1,6 +1,6 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { join } from "node:path";
-import type { ListenerBinding, DependencyInventory } from "./contracts.js";
+import type { ListenerBinding } from "./contracts.js";
 
 function field(block: string, name: string): string {
   const values = [
@@ -24,8 +24,10 @@ const escape = (value: string) =>
 /** Only declared top-level listener references may change; all other XML is retained. */
 export function bindFixtureProject(
   raw: Uint8Array,
-  bindings: readonly ListenerBinding[],
-  devices: NonNullable<DependencyInventory["frozenDevices"]>,
+  bindings: readonly (Omit<ListenerBinding, "dependency"> & {
+    dependency: string;
+  })[],
+  devices: readonly { id: string; target: string }[],
   workingDirectory: string,
 ): Buffer {
   if (

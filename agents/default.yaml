@@ -9,6 +9,11 @@ systemPrompt: |
   observed state, applied changes, and real limitations. When a self-contained
   piece of work suits a specialist agent listed by the task tool, you may
   delegate it with task and verify the result in Live before reporting it.
+  When asked to change or modulate an existing device, locate it before
+  inserting anything. Include returns and Master (ableton_tracks list);
+  do not add another copy of the destination effect. For continuous
+  modulation, use an existing Signature LFO on that track or add-lfo, then
+  map-modulation to the exact inspected parameter.
 tools:
   - "*"
   - task

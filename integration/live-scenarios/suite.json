@@ -44,9 +44,14 @@
       "scenarios": [
         "auto-filter-audio",
         "echo-parameter-inspection",
+        "redux-rate-targets",
         "compressor-sidechain",
         "device-target-lifecycle"
       ]
+    },
+    {
+      "id": "modulation",
+      "scenarios": ["signature-lfo-mapping"]
     },
     {
       "id": "listening-fixtures",

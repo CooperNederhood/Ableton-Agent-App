@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { cp, mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
@@ -229,7 +229,47 @@ try {
       }
       continue;
     }
-    await controller.launch(applicationPath);
+    let fixturePath;
+    if (group === "modulation") {
+      const { buildSignatureLfo, lfoDeviceFile } =
+        await import("./signature-lfo-device.mjs");
+      const project = resolve(
+        ".test-artifacts",
+        `signature-lfo-${evidence.runId} Project`,
+      );
+      await mkdir(project);
+      await mkdir(resolve(project, "Ableton Project Info"));
+      fixturePath = resolve(project, "Modulation.als");
+      const fixture = resolve("integration/fixtures/session-clip-identify");
+      const { bindFixtureProject } =
+        await import("../packages/test-support/dist/integration/index.js");
+      const manifest = JSON.parse(
+        await readFile(resolve(fixture, "fixture.json"), "utf8"),
+      );
+      const staged = bindFixtureProject(
+        await readFile(resolve(fixture, "project.als")),
+        manifest.listenerBindings.map((binding) => ({
+          ...binding,
+          dependency: "signature-lfo",
+        })),
+        [{ id: "signature-lfo", target: lfoDeviceFile }],
+        project,
+      );
+      await cp(resolve(fixture, "Samples"), resolve(project, "Samples"), {
+        recursive: true,
+      });
+      await writeFile(fixturePath, staged, { flag: "wx" });
+      await writeFile(
+        resolve(project, lfoDeviceFile),
+        await buildSignatureLfo(),
+        { flag: "wx" },
+      );
+    }
+    await controller.launch(
+      applicationPath,
+      undefined,
+      fixturePath ? { fixturePath } : {},
+    );
     evidence.liveProcess = controller.publicRecord();
     if (hasFlag("computer-use")) {
       console.log(
@@ -414,6 +454,71 @@ try {
 
     if (groupPassed) {
       await cleanupOwnedLive(false);
+      if (group === "modulation" && hasFlag("verify-saved-mapping")) {
+        await controller.launch(applicationPath, undefined, { fixturePath });
+        await waitForBridge(environment, controller, evidence, 120_000);
+        const { createAgentRuntime, resolveAbletonSettingsFromEnvironment } =
+          await import("../packages/runtime/dist/index.js");
+        const runtime = createAgentRuntime({
+          ableton: resolveAbletonSettingsFromEnvironment(environment),
+        });
+        try {
+          await runtime.application.start({ startAgent: false });
+          const previous = evidence.scenarios
+            .find((s) => s.id === "signature-lfo-mapping")
+            .result.assertions.find(
+              (a) => a.assertion === "signature-lfo-mapping",
+            ).evidence;
+          const saved = (
+            await runtime.application.inspectSession()
+          ).tracks.find((t) => t.name === previous.track.expectedName);
+          if (!saved)
+            throw new Error("Saved destination track missing on reopen");
+          const track = {
+            kind: "regular",
+            index: saved.index,
+            expectedReference: saved.reference,
+            expectedName: saved.name,
+          };
+          const devices = (
+            await runtime.ableton.inspectDevices({
+              ...track,
+              offset: 0,
+              limit: 64,
+            })
+          ).devices;
+          const source = devices.find((d) => d.name === "Signature LFO");
+          const second = devices.filter((d) => d.className === "Redux2")[1];
+          if (!source || !second)
+            throw new Error("Saved LFO or second Redux missing on reopen");
+          const { runModulation } =
+            await import("../packages/tools/dist/modulation.js");
+          const result = await runModulation(runtime.ableton, {
+            ...track,
+            deviceIndex: source.index,
+            expectedDeviceName: source.name,
+            expectedDeviceReference: source.reference,
+            action: "inspect-modulation",
+          });
+          evidence.reopenedModulation = {
+            pid: controller.publicRecord().pid,
+            fixturePath,
+            result,
+          };
+          if (
+            result.target?.deviceReference !== second.reference ||
+            result.target.parameterName !== "Sample Rate" ||
+            JSON.stringify(result.settings) !==
+              JSON.stringify(previous.inspected.settings)
+          )
+            throw new Error(
+              "Reopened Set did not retain the exact mapped Redux and settings",
+            );
+        } finally {
+          await runtime.application.stop();
+        }
+        await cleanupOwnedLive(false);
+      }
       groupEvidence.passed = true;
       groupEvidence.finishedAt = new Date().toISOString();
     } else {
@@ -652,9 +757,9 @@ async function loadManifest(id) {
   return manifest;
 }
 
-async function checkCompressorRouting(app, track, sourceName) {
+async function loadNativeDevicePair(app, track, name, className) {
   const search = await app.searchBrowser({
-    query: "Compressor",
+    query: name,
     roots: ["audio_effects"],
     maxNodes: 256,
     maxResults: 32,
@@ -663,13 +768,13 @@ async function checkCompressorRouting(app, track, sourceName) {
   });
   const matches = search.items.filter(
     (item) =>
-      item.name === "Compressor" &&
+      item.name === name &&
       item.isBuiltInDevice &&
       item.isDevice &&
       item.isLoadable,
   );
   if (matches.length !== 1)
-    throw new Error("Expected one native Compressor Browser item");
+    throw new Error(`Expected one native ${name} Browser item`);
   const [item] = matches;
   for (let n = 0; n < 2; n++) {
     await app.loadBrowserItem({
@@ -683,7 +788,7 @@ async function checkCompressorRouting(app, track, sourceName) {
   }
   const chain = await app.inspectDevices({ ...track, offset: 0, limit: 128 });
   const targets = chain.devices
-    .filter((device) => device.className === "Compressor2")
+    .filter((device) => device.className === className)
     .map((device) => ({
       kind: "track-device",
       track,
@@ -693,7 +798,208 @@ async function checkCompressorRouting(app, track, sourceName) {
         expectedReference: device.reference,
       },
     }));
-  if (targets.length !== 2) throw new Error("Expected two native Compressors");
+  if (
+    targets.length !== 2 ||
+    targets[0].device.expectedReference === targets[1].device.expectedReference
+  )
+    throw new Error(`Expected two distinct ${name} devices`);
+  return targets;
+}
+
+async function checkReduxRateTargets(app, track, includeLfo = false) {
+  const { prepareModulationTarget } =
+    await import("../packages/tools/dist/modulation.js");
+  const targets = await loadNativeDevicePair(app, track, "Redux", "Redux2");
+  const readings = [];
+  for (const { device } of targets) {
+    const result = await app.inspectDeviceParameters({
+      ...track,
+      deviceIndex: device.index,
+      expectedDeviceName: device.expectedName,
+      expectedDeviceReference: device.expectedReference,
+      offset: 0,
+      limit: 128,
+    });
+    const rates = result.parameters.filter((p) => p.name === "Sample Rate");
+    if (rates.length !== 1)
+      throw new Error(
+        `Expected one Redux Sample Rate; Live exposed ${result.parameters.map((p) => p.name).join(", ")}`,
+      );
+    const [rate] = rates;
+    readings.push(
+      await prepareModulationTarget(
+        app,
+        {
+          ...track,
+          deviceIndex: device.index,
+          expectedDeviceReference: device.expectedReference,
+          expectedDeviceName: device.expectedName,
+          parameterIndex: rate.index,
+          expectedParameterReference: rate.reference,
+          expectedParameterName: rate.name,
+        },
+        { low: 0.6, high: 0.9 },
+      ),
+    );
+  }
+  if (includeLfo) {
+    const { runModulation } =
+      await import("../packages/tools/dist/modulation.js");
+    const inventory = (
+      await app.inspectDevices({ ...track, offset: 0, limit: 64 })
+    ).devices;
+    const lfo = inventory.find(
+      (d) =>
+        d.className === "MxDeviceAudioEffect" && d.name === "Signature LFO",
+    );
+    if (!lfo)
+      throw new Error(
+        `Missing staged LFO: ${inventory.map((d) => d.name).join(", ")}`,
+      );
+    const source = {
+      ...track,
+      deviceIndex: lfo.index,
+      expectedDeviceName: lfo.name,
+      expectedDeviceReference: lfo.reference,
+    };
+    // Loading an effect can move its neighbours. Re-read the chain by identity.
+    const current = inventory;
+    const redux = readings.map(({ parameter: p }) => {
+      const d = current.find((x) => x.reference === p.deviceReference);
+      if (!d) throw new Error("Redux missing after source insertion");
+      return {
+        deviceIndex: d.index,
+        expectedDeviceName: d.name,
+        expectedDeviceReference: d.reference,
+        parameterIndex: p.index,
+        expectedParameterName: p.name,
+        expectedParameterReference: p.reference,
+      };
+    });
+    const settings = {
+      waveform: hasFlag("sync-sine") ? "sine" : "random",
+      depth: 100,
+      offset: 0,
+      phase: 25,
+      jitter: 10,
+      smooth: 35,
+      clock: hasFlag("sync-sine")
+        ? { mode: "sync", beats: 1 }
+        : { mode: "free", hz: 2 },
+      low: 0.2,
+      high: 0.7,
+    };
+    const mapped = await runModulation(app, {
+      ...source,
+      action: "map-modulation",
+      target: redux[1],
+      settings,
+    });
+    const inspected = await runModulation(app, {
+      ...source,
+      action: "inspect-modulation",
+    });
+    const samples = [];
+    for (let i = 0; i < 8; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 110));
+      const pair = [];
+      for (const {
+        deviceIndex,
+        expectedDeviceName,
+        expectedDeviceReference,
+        parameterIndex,
+      } of redux) {
+        const [p] = (
+          await app.inspectDeviceParameters({
+            ...track,
+            deviceIndex,
+            expectedDeviceName,
+            expectedDeviceReference,
+            offset: parameterIndex,
+            limit: 1,
+          })
+        ).parameters;
+        pair.push(p.value);
+      }
+      samples.push(pair);
+    }
+    if (hasFlag("verify-saved-mapping")) {
+      const fixturePath = resolve(
+        ".test-artifacts",
+        `signature-lfo-${evidence.runId} Project`,
+        "Modulation.als",
+      );
+      await controller.validateOwnership();
+      const expectedSetId = createHash("sha256")
+        .update(fixturePath)
+        .digest("hex")
+        .slice(0, 24);
+      if ((await app.getStatus()).liveSetId !== expectedSetId)
+        throw new Error("Refusing save verification outside the owned fixture");
+      const original = (await stat(fixturePath)).mtimeMs;
+      console.log(
+        JSON.stringify({
+          type: "runner.save_mapped_set",
+          fixturePath,
+          pid: controller.publicRecord().pid,
+        }),
+      );
+      const deadline = Date.now() + 120_000;
+      while ((await stat(fixturePath)).mtimeMs === original) {
+        if (Date.now() >= deadline)
+          throw new Error("Owned mapped Set was not saved within two minutes");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    }
+    const released = await runModulation(app, {
+      ...source,
+      action: "unmap-modulation",
+    });
+    const edit = await app.setDeviceParameter({
+      ...track,
+      ...redux[1],
+      normalizedValue: 0.8,
+    });
+    return {
+      assertion: "signature-lfo-mapping",
+      passed:
+        mapped.target?.parameterReference ===
+          redux[1].expectedParameterReference &&
+        inspected.target?.parameterReference ===
+          mapped.target.parameterReference &&
+        !released.mapped &&
+        edit.verified &&
+        samples.every(
+          ([a, b]) =>
+            a === readings[0].parameter.value &&
+            b >= settings.low - 0.001 &&
+            b <= settings.high + 0.001,
+        ) &&
+        new Set(samples.map(([, b]) => b)).size > 1,
+      evidence: {
+        track,
+        mapped,
+        inspected,
+        samples,
+        released,
+        manualEdit: edit.after,
+      },
+    };
+  }
+  return {
+    assertion: "redux-rate-targets",
+    passed: readings[0].parameter.reference !== readings[1].parameter.reference,
+    evidence: { track, targets, readings },
+  };
+}
+
+async function checkCompressorRouting(app, track, sourceName) {
+  const targets = await loadNativeDevicePair(
+    app,
+    track,
+    "Compressor",
+    "Compressor2",
+  );
   const route = (params) => app.executeMixerRoutingOperation(params);
   const inspect = (target) =>
     route({ action: "inspect-compressor-sidechain", target });
@@ -910,17 +1216,59 @@ async function runRoutingRuntimeScenario(manifest, environment) {
       kind: manifest.id === "compressor-sidechain" ? "audio" : "midi",
       name: sourceName,
     });
-    const destination = await runtime.application.createTrack({
-      kind: "audio",
-      name: destinationName,
-    });
+    const makeDestination = async () => {
+      if (manifest.id !== "signature-lfo-mapping")
+        return runtime.application.createTrack({
+          kind: "audio",
+          name: destinationName,
+        });
+      const prepared = baseline.tracks.find(
+        (t) => t.name === "audio-track" && t.kind === "audio",
+      );
+      if (!prepared) throw new Error("Missing prepared LFO track");
+      const { track: copy } = await runtime.application.executeTracksOperation({
+        action: "duplicate",
+        target: {
+          kind: "regular",
+          index: prepared.index,
+          expectedName: prepared.name,
+          expectedReference: prepared.reference,
+        },
+      });
+      const renamed = await runtime.application.renameTrack({
+        index: copy.index,
+        expectedName: copy.name,
+        expectedReference: copy.reference,
+        name: destinationName,
+      });
+      return {
+        track: {
+          index: renamed.index,
+          reference: renamed.reference,
+          name: renamed.afterName,
+        },
+      };
+    };
+    const destination = await makeDestination();
+    if (!destination.track) throw new Error("Missing prepared audio-track");
     const target = {
       kind: "regular",
       index: destination.track.index,
       expectedReference: destination.track.reference,
       expectedName: destination.track.name,
     };
-    if (manifest.id === "device-target-lifecycle") {
+    if (
+      manifest.id === "redux-rate-targets" ||
+      manifest.id === "signature-lfo-mapping"
+    ) {
+      assertions.push(
+        await checkReduxRateTargets(
+          runtime.ableton,
+          target,
+          manifest.id === "signature-lfo-mapping",
+        ),
+      );
+    } else if (manifest.id === "device-target-lifecycle") {
       assertions.push(await checkDeviceLifecycle(runtime.ableton, target));
     } else if (manifest.id === "compressor-sidechain") {
       assertions.push(

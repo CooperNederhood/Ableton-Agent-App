@@ -169,6 +169,33 @@ rename a return automatically when its device chain changes. For
 Deletion requires destructive approval. Deleting a rack includes its contents;
 Live's remaining device order is checked before reporting success.
 
+To modulate a parameter, first locate its existing device, including returns
+and Master (`ableton_tracks list`). If there is no Signature LFO on that track,
+use `ableton_devices add-lfo` with the inspected track identity (no index for
+Master). It loads the packaged device from its exact User Library folder, not
+Ableton's stock LFO. If Live has not indexed the installed device, it reports
+that instead of loading a substitute. Inspect the track's devices, then use
+`inspect-parameters` on the destination. For `ableton_devices map-modulation`,
+pass the inspected **LFO** track and device identity at the top level and
+the **destination** device and parameter identity in `target`. Both devices
+must be at the top level of the same track. Choose `sine`, `up`, `down`,
+`triangle`, `square`, `random` (sample-and-hold), or `bin` (random high/low)
+and a free clock (0–40 Hz) or synced clock (0.0625–16 beats). The free Rate
+dial follows the measured Live 11 LFO taper: 25%, 50%, and 75% of travel
+give about 0.99, 6.30, and 18.6 Hz. Tool requests and results use Hz, not dial
+position. `low` and
+`high` are normalized bounds with `0 <= low < high <= 1`.
+On the device these bounds are the two percentages beside the destination.
+Depth scales the wave within that interval; offset shifts it vertically; phase
+shifts it within its cycle. Jitter adds variation and smooth softens transitions.
+All five tool settings are percentages: offset is bipolar (-100 to 100), the
+others use 0 to 100. Depth defaults to 100; the other four default to zero.
+The display shows the shaped signal before mapping-range scaling. Hz/Sync switches
+the rate knob between cycles per second and beats per cycle.
+Use `inspect-modulation` to read the mapping or `unmap-modulation` to remove it,
+passing only the LFO identity. All three return `mapped`, the current target
+(or `null`), and the LFO settings.
+
 For native Compressor **Audio From**, `inspect-compressor-sidechain` takes the
 exact device location, not the host track's mixer target. Set `chooser: "source"`
 with the inspected option token, snapshot, and display name. The result reads

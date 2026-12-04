@@ -219,7 +219,7 @@ test("preserves pinned native plugin bytes during macOS application signing", as
   }
 });
 
-test("installs both canonical Max bundles and Remote Script from packaged resources without a checkout", async () => {
+test("installs canonical Max bundles and Remote Script from packaged resources without a checkout", async () => {
   const root = await mkdtemp(
     join(process.cwd(), "ableton-agent-packaged-integrations-"),
   );
@@ -238,6 +238,7 @@ test("installs both canonical Max bundles and Remote Script from packaged resour
     expect(devices.map(({ id }) => id).sort()).toEqual([
       "machine-listening",
       "midi-capture",
+      "signature-lfo",
     ]);
     const userLibrary = join(root, "Library");
     await mkdir(userLibrary);
@@ -269,7 +270,7 @@ test("installs both canonical Max bundles and Remote Script from packaged resour
     });
     const receipt = integrationReceipt(first.stdout);
     expect(receipt.profile).toBe("automation");
-    expect(receipt.components).toHaveLength(3);
+    expect(receipt.components).toHaveLength(4);
     expect(
       receipt.components.every((component: { status: string }) =>
         ["installed", "current"].includes(component.status),
@@ -288,11 +289,22 @@ test("installs both canonical Max bundles and Remote Script from packaged resour
               "Max Audio Effect",
               "Machine-Listening-Development",
             ]
-          : ["MIDI Effects", "Max MIDI Effect", "Midi-Capture"];
+          : device.id === "signature-lfo"
+            ? ["Audio Effects", "Max Audio Effect", "Signature LFO"]
+            : ["MIDI Effects", "Max MIDI Effect", "Midi-Capture"];
       const installed = join(userLibrary, "Presets", ...folder);
       await expect(
         access(join(installed, device.deviceFile)),
       ).resolves.toBeUndefined();
+      if (device.id === "signature-lfo") {
+        expect(await readFile(join(installed, device.deviceFile))).toEqual(
+          await readFile(join(device.sourceDirectory, device.deviceFile)),
+        );
+        await expect(
+          access(join(installed, "agent_signal_storage.js")),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+        continue;
+      }
       const configuration = await readFile(
         join(installed, "agent_signal_storage.js"),
         "utf8",

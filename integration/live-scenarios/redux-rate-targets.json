@@ -1,0 +1,9 @@
+{
+  "formatVersion": 1,
+  "id": "redux-rate-targets",
+  "group": "audio-effects",
+  "execution": "routing-runtime",
+  "artifactPrefix": "AA_SMOKE_REDUX_",
+  "timeoutMs": 60000,
+  "assertions": [{ "type": "redux-rate-targets" }]
+}

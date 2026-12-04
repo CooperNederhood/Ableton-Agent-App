@@ -168,6 +168,19 @@ rename a return automatically when its device chain changes. For
 Deletion requires destructive approval. Deleting a rack includes its contents;
 Live's remaining device order is checked before reporting success.
 
+To modulate a parameter, find Signature LFO with `ableton_browser search`
+and `load-item` using the exact returned Browser identity, unless the device
+is already on the destination track. Inspect the track's devices, then use
+`inspect-parameters` on the destination. For `ableton_devices map-modulation`,
+pass the inspected **LFO** track and device identity at the top level and
+the **destination** device and parameter identity in `target`. Both devices
+must be at the top level of the same track. Choose `sine` or `smooth-random`
+and a free clock (0.01–30 Hz) or synced clock (0.0625–16 beats); `low` and
+`high` are normalized bounds with `0 <= low < high <= 1`.
+Use `inspect-modulation` to read the mapping or `unmap-modulation` to remove it,
+passing only the LFO identity. All three return `mapped`, the current target
+(or `null`), and the LFO settings.
+
 For native Compressor **Audio From**, `inspect-compressor-sidechain` takes the
 exact device location, not the host track's mixer target. Set `chooser: "source"`
 with the inspected option token, snapshot, and display name. The result reads

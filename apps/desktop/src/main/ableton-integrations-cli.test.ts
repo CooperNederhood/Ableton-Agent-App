@@ -93,12 +93,12 @@ describe("integration CLI", () => {
         "update",
         "--confirm",
         "--components",
-        "machine-listening,midi-capture",
+        "machine-listening,midi-capture,signature-lfo",
       ]),
     ).toMatchObject({
       command: "update",
       confirmed: true,
-      components: ["machine-listening", "midi-capture"],
+      components: ["machine-listening", "midi-capture", "signature-lfo"],
     });
     for (const args of [
       ["install", "--components", "midi-capture,midi-capture"],

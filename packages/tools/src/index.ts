@@ -150,6 +150,7 @@ import {
 } from "@github/copilot-sdk";
 import { z, type ZodType } from "zod";
 import type { MutationTarget } from "./mutation-policy.js";
+import { runModulation } from "./modulation.js";
 import {
   createListeningTools,
   SESSION_TRANSPORT_GUIDANCE,
@@ -193,6 +194,7 @@ import {
   abletonArrangementParamsSchema,
   abletonBrowserParamsSchema,
   abletonDevicesParamsSchema,
+  modulationResultSchema,
   abletonMixerRoutingParamsSchema,
   abletonSessionClipsParamsSchema,
   abletonSessionParamsSchema,
@@ -1290,7 +1292,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
   });
   const devicesTool = defineTool("ableton_devices", {
     description:
-      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level kind, index (omit for master), expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Report displayValue when available; do not infer units from normalizedValue. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue. Delete takes the same exact source location as move; deleting a rack removes its contents.",
+      "Use action 'inspect-drum-rack-pads' to list Drum Rack pad names and MIDI notes. For parameters, call 'inspect' for the track's devices, then 'inspect-parameters' with top-level kind, index (omit for master), expectedReference, expectedName, deviceIndex, expectedDeviceReference, and expectedDeviceName copied from inspection. Report displayValue when available; do not infer units from normalizedValue. Call 'set-parameter' with those identities plus the inspected parameterIndex, expectedParameterReference, expectedParameterName, and a normalizedValue. For modulation, use an inspected Signature LFO as the top-level source; if absent, discover and load it with ableton_browser using the exact returned identity. Map only to an inspected parameter on the same track. Delete takes the same exact source location as move; deleting a rack removes its contents.",
     parameters: abletonDevicesParamsSchema,
     handler: async (params) => {
       switch (params.action) {
@@ -1386,6 +1388,12 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
           const { action: _action, ...input } = params;
           return services.setDeviceParameter(input);
         }
+        case "map-modulation":
+        case "inspect-modulation":
+        case "unmap-modulation":
+          return modulationResultSchema.parse(
+            await runModulation(services, params),
+          );
       }
     },
   });

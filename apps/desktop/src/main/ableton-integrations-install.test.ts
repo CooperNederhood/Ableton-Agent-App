@@ -92,26 +92,29 @@ async function fixture() {
   for (const [id, deviceFile] of [
     ["machine-listening", "Machine-Listening-Development.amxd"],
     ["midi-capture", "Midi-Capture.amxd"],
+    ["signature-lfo", "Signature LFO.amxd"],
   ] as const) {
     const sourceDirectory = join(root, "resources", id);
     await mkdir(sourceDirectory);
     await writeFile(join(sourceDirectory, deviceFile), deviceBytes());
-    await writeFile(
-      join(sourceDirectory, "agent_signal_client.js"),
-      "client-one",
-    );
-    const files = [
+    const files: Shared.IntegrationDevicePayload["files"][number][] = [
       {
         name: deviceFile,
         sha256: hash(deviceBytes()),
         bytes: deviceBytes().length,
       },
-      {
+    ];
+    if (id !== "signature-lfo") {
+      await writeFile(
+        join(sourceDirectory, "agent_signal_client.js"),
+        "client-one",
+      );
+      files.push({
         name: "agent_signal_client.js",
         sha256: hash("client-one"),
         bytes: 10,
-      },
-    ];
+      });
+    }
     if (id === "machine-listening") {
       const manifest = JSON.stringify({
         discoveryConfigured: false,
@@ -262,7 +265,7 @@ describe("typed Ableton integration installation", () => {
     expect(await readFile(join(target, pin.name))).toEqual(current);
   });
 
-  it("installs and verifies real generated canonical native5/ABI3 and portable MIDI resources through the production validator", async () => {
+  it("installs and verifies canonical listening, MIDI and frozen LFO resources through the production validator", async () => {
     const { root, options } = await fixture();
     const generated = join(root, "generated-integrations");
     await promisify(execFile)(
@@ -287,7 +290,9 @@ describe("typed Ableton integration installation", () => {
       expect(names.sort()).toEqual(
         [
           ...new Set(payload.files.map((file) => file.name.split("/")[0]!)),
-          "agent_signal_storage.js",
+          ...(payload.id === "signature-lfo"
+            ? []
+            : ["agent_signal_storage.js"]),
           ".ableton-agent-device-install.json",
         ].sort(),
       );
@@ -467,6 +472,24 @@ describe("typed Ableton integration installation", () => {
       const device = decodeAmxd(
         await readFile(join(target, payload.deviceFile)),
       );
+      if (payload.id === "signature-lfo") {
+        expect(target).toBe(
+          join(
+            options.userLibraryPath,
+            "Presets",
+            "Audio Effects",
+            "Max Audio Effect",
+            "Signature LFO",
+          ),
+        );
+        expect(await readFile(join(target, payload.deviceFile))).toEqual(
+          await readFile(join(payload.sourceDirectory, payload.deviceFile)),
+        );
+        expect(device.frozenFiles?.map((file) => file.name)).toEqual([
+          "Signature LFO.amxd",
+          "signature_lfo.js",
+        ]);
+      }
       if (payload.id === "midi-capture") {
         expect(JSON.stringify(device.document)).toContain(target);
         expect(JSON.stringify(device.document)).not.toContain(
@@ -533,6 +556,7 @@ describe("typed Ableton integration installation", () => {
       "missing",
       "missing",
       "missing",
+      "missing",
     ]);
     expect(guard).not.toHaveBeenCalled();
     await expect(lstat(options.userLibraryPath)).rejects.toMatchObject({
@@ -549,6 +573,7 @@ describe("typed Ableton integration installation", () => {
       "skipped",
       "skipped",
       "planned",
+      "skipped",
     ]);
     expect(fileFaults.write).not.toHaveBeenCalled();
     expect(fileFaults.rename).not.toHaveBeenCalled();
@@ -572,6 +597,7 @@ describe("typed Ableton integration installation", () => {
       assertHostStopped: () => hostProcess.assertAbletonLive11Stopped(),
     });
     expect(repeated.components.map((item) => item.status)).toEqual([
+      "current",
       "current",
       "current",
       "current",
@@ -607,6 +633,7 @@ describe("typed Ableton integration installation", () => {
       "current",
       "outdated",
       "outdated",
+      "current",
     ]);
     expect(fileFaults.write).not.toHaveBeenCalled();
     expect(fileFaults.rename).not.toHaveBeenCalled();
@@ -634,6 +661,7 @@ describe("typed Ableton integration installation", () => {
       "outdated",
       "outdated",
       "current",
+      "current",
     ]);
 
     await writeFile(join(machine, "unrelated.txt"), "keep");
@@ -647,6 +675,7 @@ describe("typed Ableton integration installation", () => {
       "unmanaged",
       "unmanaged",
       "unmanaged",
+      "current",
     ]);
     expect(await readFile(join(machine, "unrelated.txt"), "utf8")).toBe("keep");
     expect(
@@ -668,6 +697,7 @@ describe("typed Ableton integration installation", () => {
     expect(inspected.components.map((item) => item.status)).toEqual([
       "current",
       "unmanaged",
+      "current",
       "current",
     ]);
     expect(await readdir(outside)).toEqual(["private.txt"]);
@@ -746,11 +776,18 @@ describe("typed Ableton integration installation", () => {
       "installed",
       "installed",
       "installed",
+      "installed",
     ]);
     const remote = first.components[0]!.destination;
     const token = await readFile(join(remote, ".ableton-agent-token"), "utf8");
     for (const item of first.components.slice(1)) {
       expect(item.destination.startsWith(options.userLibraryPath)).toBe(true);
+      if (item.component === "signature-lfo") {
+        expect(await readdir(item.destination)).not.toContain(
+          "agent_signal_storage.js",
+        );
+        continue;
+      }
       const config = await readFile(
         join(item.destination, "agent_signal_storage.js"),
         "utf8",
@@ -765,6 +802,7 @@ describe("typed Ableton integration installation", () => {
     const repeated = await installAbletonIntegrations(options);
     expect(repeated.components[0]!.status).toBe("current");
     expect(repeated.components.slice(1).map((item) => item.status)).toEqual([
+      "current",
       "current",
       "current",
     ]);
@@ -788,9 +826,43 @@ describe("typed Ableton integration installation", () => {
       "installed",
       "skipped",
       "skipped",
+      "skipped",
     ]);
     expect(payloadReader).not.toHaveBeenCalled();
     expect(options.assertHostStopped).toHaveBeenCalled();
+  });
+
+  it("can install Signature LFO alone beside an unmanaged listener without touching it", async () => {
+    const { options } = await fixture();
+    const effects = join(
+      options.userLibraryPath,
+      "Presets",
+      "Audio Effects",
+      "Max Audio Effect",
+    );
+    const listener = join(effects, "Machine-Listening-Development");
+    await mkdir(listener, { recursive: true });
+    await writeFile(join(listener, "user.amxd"), "keep");
+    const result = await installAbletonIntegrations({
+      ...options,
+      components: ["signature-lfo"],
+    });
+    const target = join(effects, "Signature LFO");
+    expect(
+      result.components.filter((item) => item.status !== "skipped"),
+    ).toEqual([
+      {
+        component: "signature-lfo",
+        status: "installed",
+        destination: target,
+      },
+    ]);
+    expect((await readdir(target)).sort()).toEqual([
+      ".ableton-agent-device-install.json",
+      "Signature LFO.amxd",
+    ]);
+    expect(await readdir(listener)).toEqual(["user.amxd"]);
+    expect(await readFile(join(listener, "user.amxd"), "utf8")).toBe("keep");
   });
 
   it("preserves the Remote Script token and backup during a Python/version update and cleans source staging", async () => {
@@ -966,9 +1038,11 @@ describe("typed Ableton integration installation", () => {
         profile: "second",
       }),
     });
-    expect(
-      second.components.slice(1).every((item) => item.status === "installed"),
-    ).toBe(true);
+    expect(second.components.slice(1)).toMatchObject([
+      { component: "machine-listening", status: "installed" },
+      { component: "midi-capture", status: "installed" },
+      { component: "signature-lfo", status: "current" },
+    ]);
     expect(
       await deviceMarker(
         join(initial.components[1]!.destination, machine.deviceFile),

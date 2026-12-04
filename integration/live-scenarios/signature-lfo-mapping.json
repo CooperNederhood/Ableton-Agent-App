@@ -1,0 +1,9 @@
+{
+  "formatVersion": 1,
+  "id": "signature-lfo-mapping",
+  "group": "modulation",
+  "execution": "routing-runtime",
+  "artifactPrefix": "AA_SMOKE_LFO_",
+  "timeoutMs": 60000,
+  "assertions": [{ "type": "signature-lfo-mapping" }]
+}

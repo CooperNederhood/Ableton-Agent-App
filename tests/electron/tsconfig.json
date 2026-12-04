@@ -9,6 +9,7 @@
     "desktop.spec.ts",
     "agent-history.spec.ts",
     "packaged-desktop.spec.ts",
+    "signature-lfo.spec.ts",
     "packaged-cleanup.ts",
     "packaged-paths.ts",
     "acceptance-source.ts",

@@ -15,6 +15,7 @@ import {
   checkCurrentArtifact,
 } from "./audio-listener-device.mjs";
 import { producerCompanionSource } from "./m4l-producer-companions.mjs";
+import { buildSignatureLfo, lfoDeviceFile } from "./signature-lfo-device.mjs";
 import { createNativeRunnerLifecycle } from "./lib/native-listening-lifecycle.mjs";
 import { sanitizeTelemetryAttributes } from "../packages/observability/dist/sanitizer.js";
 import {
@@ -160,6 +161,16 @@ export async function buildAbletonIntegrations(
               );
           }
         });
+        await packageStage("lfo-current-source-check", async () => {
+          const retained = await readFile(
+            join(destination, "signature-lfo", lfoDeviceFile),
+            { signal: options.signal },
+          );
+          if (!retained.equals(await buildSignatureLfo()))
+            throw new Error(
+              `Current LFO source differs from payload: ${lfoDeviceFile}`,
+            );
+        });
         cancelled();
         emit("completed");
         return destination;
@@ -209,6 +220,12 @@ export async function buildAbletonIntegrations(
     );
     emit("progress");
     const devices = [];
+    const lfoDestination = join(stage, "signature-lfo");
+    await mkdir(lfoDestination);
+    await writeFile(
+      join(lfoDestination, lfoDeviceFile),
+      await buildSignatureLfo(),
+    );
     for (const [id, inventory] of Object.entries(
       INTEGRATION_DEVICE_INVENTORY,
     )) {
@@ -234,7 +251,9 @@ export async function buildAbletonIntegrations(
               measurementDelivery: "independent-metric-timelines/v1",
               metricProtocol: listeningManifest.metricProtocol,
             }
-          : { pathPlaceholder: MIDI_CAPTURE_PATH_PLACEHOLDER }),
+          : id === "midi-capture"
+            ? { pathPlaceholder: MIDI_CAPTURE_PATH_PLACEHOLDER }
+            : {}),
       });
     }
     await writeFile(

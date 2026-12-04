@@ -6,6 +6,7 @@ import {
   deleteArrangementClipParamsSchema,
   deleteCuePointParamsSchema,
   deleteSessionClipParamsSchema,
+  deviceTargetSchema,
   duplicateClipToArrangementParamsSchema,
   duplicateSessionClipParamsSchema,
   fillArrangementRegionParamsSchema,
@@ -322,6 +323,82 @@ export const devicesSetParameterParamsSchema = setDeviceParameterParamsSchema
   .describe(
     "Requires top-level track and device identity plus the exact inspected parameter identity and normalizedValue.",
   );
+
+export const modulationSettingsSchema = z
+  .strictObject({
+    waveform: z.enum(["sine", "smooth-random"]),
+    clock: z.discriminatedUnion("mode", [
+      z.strictObject({
+        mode: z.literal("free"),
+        hz: z.number().min(0.01).max(30),
+      }),
+      z.strictObject({
+        mode: z.literal("sync"),
+        beats: z.number().min(0.0625).max(16),
+      }),
+    ]),
+    low: z.number().min(0).max(1),
+    high: z.number().min(0).max(1),
+  })
+  .refine(({ low, high }) => low < high, {
+    message: "Normalized low must be less than high",
+    path: ["low"],
+  });
+
+const parameterIdentity = setDeviceParameterParamsSchema.shape;
+const modulationTargetSchema = z.strictObject({
+  deviceIndex: parameterIdentity.deviceIndex,
+  expectedDeviceReference: parameterIdentity.expectedDeviceReference,
+  expectedDeviceName: parameterIdentity.expectedDeviceName,
+  parameterIndex: parameterIdentity.parameterIndex,
+  expectedParameterReference: parameterIdentity.expectedParameterReference,
+  expectedParameterName: parameterIdentity.expectedParameterName,
+});
+
+export const devicesMapModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("map-modulation"),
+    target: modulationTargetSchema.describe(
+      "Exact inspected parameter on the Signature LFO's track",
+    ),
+    settings: modulationSettingsSchema.describe(
+      "Normalized range with low < high",
+    ),
+  })
+  .strict();
+export const devicesInspectModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("inspect-modulation"),
+  })
+  .strict();
+export const devicesUnmapModulationParamsSchema = deviceTargetSchema
+  .safeExtend({
+    action: z.literal("unmap-modulation"),
+  })
+  .strict();
+export const modulationResultSchema = z.object({
+  mapped: z.boolean(),
+  target: z
+    .object({
+      deviceIndex: z.number().int().nonnegative(),
+      deviceReference: z.string().uuid(),
+      deviceName: z.string(),
+      parameterIndex: z.number().int().nonnegative(),
+      parameterReference: z.string().uuid(),
+      parameterName: z.string(),
+    })
+    .nullable(),
+  settings: modulationSettingsSchema,
+});
+export type ModulationSettings = z.infer<typeof modulationSettingsSchema>;
+export type ModulationResult = z.infer<typeof modulationResultSchema>;
+export type ModulationParams = Extract<
+  AbletonDevicesParams,
+  {
+    action: "map-modulation" | "inspect-modulation" | "unmap-modulation";
+  }
+>;
+
 export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesInspectParamsSchema,
   devicesInspectParametersParamsSchema,
@@ -338,6 +415,9 @@ export const abletonDevicesParamsSchema = z.discriminatedUnion("action", [
   devicesSetChainMixerParamsSchema,
   devicesSetEnabledParamsSchema,
   devicesSetParameterParamsSchema,
+  devicesMapModulationParamsSchema,
+  devicesInspectModulationParamsSchema,
+  devicesUnmapModulationParamsSchema,
 ]);
 
 export const BROWSER_IDENTITY_GUIDANCE =

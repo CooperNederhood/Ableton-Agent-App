@@ -12,7 +12,7 @@ import {
   NATIVE_MEL_PRODUCER,
 } from "./flucoma-dependency.js";
 
-export type IntegrationDeviceId = "machine-listening" | "midi-capture";
+export type IntegrationDeviceId = keyof typeof INTEGRATION_DEVICE_INVENTORY;
 export interface IntegrationDevicePayload {
   readonly id: IntegrationDeviceId;
   readonly sourceDirectory: string;
@@ -98,7 +98,14 @@ export const INTEGRATION_DEVICE_INVENTORY = {
       "agent_signal_client_common.js",
     ],
   },
+  "signature-lfo": {
+    deviceFile: "Signature LFO.amxd",
+    files: ["Signature LFO.amxd"],
+  },
 } as const;
+export const INTEGRATION_DEVICE_IDS = Object.freeze(
+  Object.keys(INTEGRATION_DEVICE_INVENTORY) as IntegrationDeviceId[],
+);
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -265,10 +272,11 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
   if (
     raw.subarray(0, 4).toString("ascii") !== "ampf" ||
     raw.subarray(8, 12).toString("ascii") !==
-      (id === "machine-listening" ? "aaaa" : "mmmm")
+      (id === "midi-capture" ? "mmmm" : "aaaa")
   )
     throw new Error("Integration device AMXD type mismatch");
-  const document = record(decodeAmxd(raw).document);
+  const container = decodeAmxd(raw);
+  const document = record(container.document);
   const serialized = JSON.stringify(document);
   if (
     /mcp_bridge|m4l_mcp|\/Users\/|\/home\/|[A-Za-z]:[\\/]|agent_signal_storage\.js/.test(
@@ -638,6 +646,15 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
       )
         throw new Error("Missing native audio tap");
     }
+  } else if (id === "signature-lfo") {
+    if (
+      !sameNames(container.frozenFiles?.map((file) => file.name) ?? [], [
+        INTEGRATION_DEVICE_INVENTORY[id].deviceFile,
+        "signature_lfo.js",
+      ]) ||
+      !boxes.some((box) => box.text === "js signature_lfo.js")
+    )
+      throw new Error("Missing frozen Signature LFO runtime");
   } else {
     if (
       !serialized.includes(MIDI_CAPTURE_PATH_PLACEHOLDER) ||
@@ -678,7 +695,7 @@ export async function readIntegrationDevicePayloads(
   )
     throw new Error("Invalid integration payload root");
   const root = resolve(payloadRoot);
-  const ids: IntegrationDeviceId[] = ["machine-listening", "midi-capture"];
+  const ids = INTEGRATION_DEVICE_IDS;
   await directory(root, [INTEGRATION_PAYLOAD_MANIFEST, ...ids]);
   const manifest = record(
     JSON.parse(
@@ -690,7 +707,7 @@ export async function readIntegrationDevicePayloads(
   if (
     manifest.formatVersion !== 1 ||
     !Array.isArray(manifest.devices) ||
-    manifest.devices.length !== 2
+    manifest.devices.length !== ids.length
   )
     throw new Error("Invalid integration payload manifest");
   const payloads: IntegrationDevicePayload[] = [];
@@ -879,7 +896,9 @@ export async function readIntegrationDevicePayloads(
             measurementDelivery: "independent-metric-timelines/v1",
             metricProtocol: metricProtocol!,
           }
-        : { pathPlaceholder: MIDI_CAPTURE_PATH_PLACEHOLDER }),
+        : id === "midi-capture"
+          ? { pathPlaceholder: MIDI_CAPTURE_PATH_PLACEHOLDER }
+          : {}),
     });
   }
   return payloads;

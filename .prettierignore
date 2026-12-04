@@ -6,6 +6,8 @@ pnpm-lock.yaml
 playwright-report
 test-results
 max-patches/midi-capture/midi_capture_identity.js
+# Embedded classic Max 8 JS cannot parse Prettier's trailing call commas.
+max-patches/signature-lfo/signature_lfo.js
 # Byte-pinned Max resources are checked by device and legacy fixture suites.
 max-patches/audio-listener/audio_listener_guard.js
 max-patches/audio-listener/fixtures/native-v1-6cceef6/audio_listener_guard.js

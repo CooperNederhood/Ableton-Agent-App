@@ -140,6 +140,71 @@ describe("identified integration payload reuse", () => {
     },
   );
 
+  it("refuses to reuse a frozen LFO built from an older embedded script", async () => {
+    const source = new URL(
+      "../max-patches/signature-lfo/signature_lfo.js",
+      import.meta.url,
+    );
+    overrides.set(String(source), { bytes: "// controlled LFO revision" });
+    const before = await snapshot(payload);
+    await expect(
+      buildAbletonIntegrations(payload, { reuse: true }),
+    ).rejects.toThrow(
+      "Current LFO source differs from payload: Signature LFO.amxd",
+    );
+    expect(await snapshot(payload)).toEqual(before);
+  });
+
+  it("ships the tested LFO with normalized depth and native bounds wired to scale~ output inlets", async () => {
+    const bytes = await readFile(
+      join(payload, "signature-lfo", "Signature LFO.amxd"),
+    );
+    expect(
+      bytes.equals(
+        await readFile(
+          new URL(
+            "../max-patches/signature-lfo/Signature LFO.amxd",
+            import.meta.url,
+          ),
+        ),
+      ),
+    ).toBe(true);
+    const { document } = decodeAmxd(bytes);
+    const cords = document.patcher.lines.map(({ patchline }) => [
+      patchline.source,
+      patchline.destination,
+    ]);
+    // Connecting these limits to input inlets 1/2 instead produces out-of-range values in Max.
+    expect(cords).toEqual(
+      expect.arrayContaining([
+        [
+          ["low", 0],
+          ["scale", 3],
+        ],
+        [
+          ["high", 0],
+          ["scale", 4],
+        ],
+        [
+          ["scale", 0],
+          ["native", 0],
+        ],
+        [
+          ["js", 2],
+          ["native", 3],
+        ],
+        [
+          ["js", 3],
+          ["native", 4],
+        ],
+        [
+          ["native", 0],
+          ["remote", 0],
+        ],
+      ]),
+    );
+  });
+
   it("cancels MIDI source checking without mutating the retained payload", async () => {
     const before = await snapshot(directory);
     const controller = new globalThis.AbortController();

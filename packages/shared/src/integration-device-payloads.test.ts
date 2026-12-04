@@ -421,6 +421,7 @@ describe("canonical integration payloads", () => {
     expect(payloads.map(({ id }) => id)).toEqual([
       "machine-listening",
       "midi-capture",
+      "signature-lfo",
     ]);
     expect(payloads[0]).toMatchObject({
       nativeVersion: 5,
@@ -432,6 +433,7 @@ describe("canonical integration payloads", () => {
       pathPlaceholder: MIDI_CAPTURE_PATH_PLACEHOLDER,
       deviceFile: "Midi-Capture.amxd",
     });
+    expect(payloads[2]).not.toHaveProperty("pathPlaceholder");
     const native = JSON.parse(
       await readFile(
         join(payloads[0]!.sourceDirectory, "audio-listener-manifest.json"),
@@ -942,7 +944,7 @@ describe("canonical integration payloads", () => {
       ["scripts/build-ableton-integrations.mjs", "--out", path],
       { stdio: "pipe" },
     );
-    await expect(readIntegrationDevicePayloads(path)).resolves.toHaveLength(2);
+    await expect(readIntegrationDevicePayloads(path)).resolves.toHaveLength(3);
     expect(await readdir(path)).not.toContain("stale-profile.js");
     expect(await Promise.all([readFile(canonical), readFile(midi)])).toEqual(
       before,
@@ -1015,7 +1017,7 @@ describe("canonical integration payloads", () => {
         ),
       ).toBe(false);
       await expect(readIntegrationDevicePayloads(path)).resolves.toHaveLength(
-        2,
+        3,
       );
     },
   );
@@ -1114,7 +1116,7 @@ describe("canonical integration payloads", () => {
           await readFile(join(path, INTEGRATION_PAYLOAD_MANIFEST)),
         ).toEqual(before);
       await expect(readIntegrationDevicePayloads(path)).resolves.toHaveLength(
-        2,
+        3,
       );
       expect(
         (await readdir(scratch)).some((name) =>

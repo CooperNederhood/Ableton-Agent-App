@@ -119,7 +119,7 @@ export function integrationInstallArguments(options, packagedPath, traceId) {
     `desktop-reinstall-${traceId}`,
     ...(options.remoteScript
       ? []
-      : ["--components", "machine-listening,midi-capture"]),
+      : ["--components", "machine-listening,midi-capture,signature-lfo"]),
     ...(options.userLibrary === undefined
       ? []
       : ["--user-library", options.userLibrary]),
@@ -244,7 +244,7 @@ export async function installDesktopMacos(
     "test",
     "--project=electron-packaged",
     "--grep",
-    "launches the generated production application|installs both canonical Max bundles",
+    "launches the generated production application|installs canonical Max bundles",
   ]);
   assertProcessesStopped();
   run("pnpm", integrationInstallArguments(options, packagedPath, randomUUID()));
@@ -277,7 +277,7 @@ export async function installDesktopMacos(
   if (options.launch) await verifyLaunch();
   process.stdout.write(
     `\nInstalled the verified ${arch()} application at ${applicationPath}.\n` +
-      "Machine-Listening-Development and Midi-Capture bundles were installed; " +
+      "Machine-Listening-Development, Midi-Capture and Signature LFO bundles were installed; " +
       "insert them manually from the User Library.\n" +
       (options.remoteScript
         ? "The Remote Script was updated; start Ableton Live to load it.\n"

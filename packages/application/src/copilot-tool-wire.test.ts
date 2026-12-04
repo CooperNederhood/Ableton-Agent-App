@@ -22,14 +22,17 @@ const allActions = [
   "inspect-drum-pad-chain-devices",
   "inspect-drum-pad-chains",
   "inspect-drum-rack-pads",
+  "inspect-modulation",
   "inspect-parameters",
   "inspect-rack-chain-devices",
   "inspect-rack-chains",
+  "map-modulation",
   "move",
   "set-chain-mixer",
   "set-chain-properties",
   "set-enabled",
   "set-parameter",
+  "unmap-modulation",
 ];
 const restrictedActions = ["inspect-chain-mixer", "inspect-parameters"];
 const model = "wire-test";

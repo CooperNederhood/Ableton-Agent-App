@@ -11,6 +11,130 @@ const trackReference = "00000000-0000-4000-8000-000000000001";
 const clipReference = "00000000-0000-4000-8000-000000000002";
 
 describe("core domain operation descriptors", () => {
+  const lfo = {
+    index: 0,
+    expectedName: "Bass",
+    expectedReference: trackReference,
+    deviceIndex: 1,
+    expectedDeviceName: "Signature LFO",
+    expectedDeviceReference: "00000000-0000-4000-8000-000000000003",
+  };
+  const target = {
+    deviceIndex: 0,
+    expectedDeviceName: "Auto Filter",
+    expectedDeviceReference: "00000000-0000-4000-8000-000000000004",
+    parameterIndex: 2,
+    expectedParameterName: "Frequency",
+    expectedParameterReference: "00000000-0000-4000-8000-000000000005",
+  };
+  const settings = {
+    waveform: "sine",
+    clock: { mode: "free", hz: 0.3 },
+    low: 0,
+    high: 1,
+  };
+  it.each(["map-modulation", "inspect-modulation", "unmap-modulation"])(
+    "resolves %s against only the LFO's track and records exact event identities",
+    (action) => {
+      const read = action === "inspect-modulation";
+      const map = action === "map-modulation";
+      const input = { ...lfo, action, ...(map ? { target, settings } : {}) };
+      const operation = resolveAbletonOperation("ableton_devices", input);
+      const readOnly = createAbletonMutationAuthorizer(
+        abletonToolMetadata,
+      ).authorize(
+        {
+          activeAgentConfig: {
+            resolvedTools: ["ableton_devices"],
+            editScope: [],
+          },
+          editScopeBindings: [],
+        },
+        { toolName: "ableton_devices", args: input },
+      );
+      expect(readOnly).toMatchObject(
+        read
+          ? { kind: "allow", mutationTarget: "read" }
+          : { kind: "deny", code: "track_scope_required" },
+      );
+      expect(operation).toMatchObject({
+        descriptor: {
+          operationId: `devices.${action.replaceAll("-", "_")}`,
+          risk: read ? "read" : "reversible",
+          mutationTarget: read ? "read" : "track",
+          editScope: read ? "none" : "affected-tracks",
+          handlerBinding: "runModulation",
+          requiredCapability: read
+            ? "devices.inspect_parameters"
+            : "devices.set_parameter",
+        },
+        affectedTrackReferences: [trackReference],
+        lifecycleIdentity: {
+          action,
+          domain: "devices",
+          targetReferences: [
+            trackReference,
+            lfo.expectedDeviceReference,
+            ...(map
+              ? [
+                  target.expectedDeviceReference,
+                  target.expectedParameterReference,
+                ]
+              : []),
+          ],
+        },
+      });
+      expect(
+        operation?.descriptor.resultSchema.safeParse({
+          mapped: map,
+          target: map
+            ? {
+                deviceIndex: target.deviceIndex,
+                deviceReference: target.expectedDeviceReference,
+                deviceName: target.expectedDeviceName,
+                parameterIndex: target.parameterIndex,
+                parameterReference: target.expectedParameterReference,
+                parameterName: target.expectedParameterName,
+              }
+            : null,
+          settings,
+        }).success,
+      ).toBe(true);
+    },
+  );
+  it("accepts only exact same-track modulation targets and bounded clock/range settings", () => {
+    const schema = abletonOperationDescriptors.find(
+      ({ operationId }) => operationId === "devices.map_modulation",
+    )!.inputSchema;
+    const input = { ...lfo, action: "map-modulation", target, settings };
+    expect(
+      schema.safeParse({
+        ...input,
+        settings: {
+          ...settings,
+          waveform: "smooth-random",
+          clock: { mode: "sync", beats: 0.0625 },
+        },
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { ...input, target: { ...target, expectedReference: trackReference } },
+      {
+        ...input,
+        target: { ...target, expectedParameterReference: undefined },
+      },
+      { ...input, settings: { ...settings, low: settings.high } },
+      { ...input, settings: { ...settings, high: 1.01 } },
+      { ...input, settings: { ...settings, clock: { mode: "free", hz: 0 } } },
+      {
+        ...input,
+        settings: { ...settings, clock: { mode: "sync", beats: 17 } },
+      },
+      { ...input, settings: { ...settings, clock: { mode: "sync", hz: 2 } } },
+    ])
+      expect(schema.safeParse(invalid).success).toBe(false);
+  });
+
   it("scopes Compressor writes to the host track, not the device reference", () => {
     const target = {
       kind: "track-device",
@@ -94,6 +218,9 @@ describe("core domain operation descriptors", () => {
         "set-chain-mixer",
         "set-enabled",
         "set-parameter",
+        "map-modulation",
+        "inspect-modulation",
+        "unmap-modulation",
       ],
       ableton_browser: [
         "roots",

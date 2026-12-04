@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from "vitest";
+import { prepareModulationTarget } from "./modulation.js";
+
+const target = {
+  kind: "regular" as const,
+  index: 0,
+  expectedName: "Drums",
+  expectedReference: "track",
+  deviceIndex: 1,
+  expectedDeviceName: "Redux",
+  expectedDeviceReference: "second-redux",
+  parameterIndex: 1,
+  expectedParameterName: "Sample Rate",
+  expectedParameterReference: "second-rate",
+};
+const page = {
+  offset: 1,
+  limit: 1,
+  total: 3,
+  device: {
+    trackReference: "track",
+    trackIndex: 0,
+    index: 1,
+    name: "Redux",
+    reference: "second-redux",
+    className: "Redux2",
+    classDisplayName: "Redux",
+    enabled: true,
+    parameterCount: 3,
+    canHaveChains: false,
+    canHaveDrumPads: false,
+  },
+  parameters: [
+    {
+      deviceReference: "second-redux",
+      reference: "second-rate",
+      index: 1,
+      name: "Sample Rate",
+      isQuantized: false,
+      isEnabled: true,
+      min: 0,
+      max: 1,
+      value: 1,
+      normalizedValue: 1,
+      displayValue: "40.0 kHz",
+      valueItemCount: 0,
+    },
+  ],
+};
+const range = { low: 0.25, high: 0.75 };
+
+describe("modulation destination preflight", () => {
+  it("requires the parameter reference from the chosen Redux, not its identically named sibling", async () => {
+    const live = { inspectDeviceParameters: vi.fn().mockResolvedValue(page) };
+    await expect(
+      prepareModulationTarget(live, target, range),
+    ).resolves.toMatchObject({
+      parameter: { reference: "second-rate" },
+      nativeRange: range,
+    });
+    expect(live.inspectDeviceParameters).toHaveBeenCalledWith({
+      kind: "regular",
+      index: 0,
+      expectedName: "Drums",
+      expectedReference: "track",
+      deviceIndex: 1,
+      expectedDeviceName: "Redux",
+      expectedDeviceReference: "second-redux",
+      offset: 1,
+      limit: 1,
+    });
+    await expect(
+      prepareModulationTarget(
+        live,
+        { ...target, expectedParameterReference: "first-rate" },
+        range,
+      ),
+    ).rejects.toThrow("target changed");
+  });
+
+  it("scales normalized endpoints in native units, not the display string", async () => {
+    const live = {
+      inspectDeviceParameters: vi.fn().mockResolvedValue({
+        ...page,
+        parameters: [{ ...page.parameters[0], min: -50, max: 150 }],
+      }),
+    };
+    await expect(
+      prepareModulationTarget(live, target, range),
+    ).resolves.toMatchObject({
+      nativeRange: { low: 0, high: 100 },
+    });
+  });
+
+  it.each([
+    { low: -0.1, high: 0.5 },
+    { low: 0.5, high: 1.1 },
+    { low: 0.6, high: 0.4 },
+  ])("refuses an unsafe range before reading Live", async (invalid) => {
+    const live = { inspectDeviceParameters: vi.fn() };
+    await expect(
+      prepareModulationTarget(live, target, invalid),
+    ).rejects.toThrow("range");
+    expect(live.inspectDeviceParameters).not.toHaveBeenCalled();
+  });
+
+  it.each([{ isEnabled: false }, { isQuantized: true }, { min: 1, max: 1 }])(
+    "refuses an unavailable or discrete target",
+    async (overrides) => {
+      const live = {
+        inspectDeviceParameters: vi.fn().mockResolvedValue({
+          ...page,
+          parameters: [{ ...page.parameters[0], ...overrides }],
+        }),
+      };
+      await expect(
+        prepareModulationTarget(live, target, range),
+      ).rejects.toThrow("enabled continuous parameter");
+    },
+  );
+});

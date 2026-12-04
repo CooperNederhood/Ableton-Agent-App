@@ -2188,6 +2188,189 @@ describe("AbletonBridgeService", () => {
     await service.stop();
   });
 
+  it("routes a native Compressor using the refreshed channel snapshot", async () => {
+    const service = new AbletonBridgeService({
+      authenticationToken: token,
+      events: new InMemoryEventPublisher(),
+      port: await startSimulator(),
+    });
+    await service.start();
+    try {
+      const { tracks } = await service.inspectSession();
+      const track = {
+        index: 0,
+        expectedName: tracks[0]!.name,
+        expectedReference: tracks[0]!.reference,
+      };
+      const search = await service.searchBrowser({
+        query: "Compressor",
+        roots: ["audio_effects"],
+        maxNodes: 16,
+        maxResults: 4,
+        maxDepth: 3,
+        maxDurationMs: 100,
+      });
+      const item = search.items[0]!;
+      const loaded = await service.loadBrowserItem({
+        ...track,
+        expectedItemReference: item.reference,
+        expectedItemRoot: item.root,
+        expectedItemPath: item.path,
+        expectedItemName: item.name,
+        expectedItemUri: item.uri,
+      });
+      const device = loaded.addedDevices[0]!;
+      const target = {
+        kind: "track-device" as const,
+        track,
+        device: {
+          index: device.index,
+          expectedName: device.name,
+          expectedReference: device.reference,
+        },
+      };
+      const state = await service.executeMixerRoutingOperation({
+        action: "inspect-compressor-sidechain",
+        target,
+      });
+      if (state.action !== "inspect-compressor-sidechain")
+        throw new Error("Expected compressor inspection");
+      expect(state.channel.options).toEqual([]);
+      const source = state.source.options.find(
+        ({ displayName }) => displayName === tracks[1]!.name,
+      )!;
+      const routed = await service.executeMixerRoutingOperation({
+        action: "set-compressor-sidechain",
+        target,
+        chooser: "source",
+        snapshotId: state.snapshotId,
+        optionToken: source.token,
+        expectedDisplayName: source.displayName,
+      });
+      if (routed.action !== "set-compressor-sidechain")
+        throw new Error("Expected source assignment");
+      const tap = routed.channel.options.find(
+        ({ displayName }) => displayName === "Post FX",
+      )!;
+      await expect(
+        service.executeMixerRoutingOperation({
+          action: "set-compressor-sidechain",
+          target,
+          chooser: "channel",
+          snapshotId: routed.snapshotId,
+          optionToken: tap.token,
+          expectedDisplayName: tap.displayName,
+        }),
+      ).resolves.toMatchObject({
+        verified: true,
+        source: { current: source.displayName },
+        channel: { current: tap.displayName },
+      });
+    } finally {
+      await service.stop();
+    }
+  });
+
+  it("loads and removes an effect on an exact return or master without touching regular track zero", async () => {
+    const port = await startSimulator();
+    const service = new AbletonBridgeService({
+      authenticationToken: token,
+      port,
+      events: new InMemoryEventPublisher(),
+    });
+    await service.start();
+    try {
+      await service.executeTracksOperation({
+        action: "create-return",
+        name: "Return A",
+      });
+      const tracks = await service.executeTracksOperation({
+        action: "list",
+        trackKind: "all",
+        offset: 0,
+        limit: 16,
+      });
+      if (tracks.action !== "list") throw new Error("Missing track list");
+      const [effect] = (
+        await service.searchBrowser({
+          query: "Echo",
+          roots: ["audio_effects"],
+          maxNodes: 16,
+          maxResults: 4,
+          maxDepth: 3,
+          maxDurationMs: 100,
+        })
+      ).items;
+      if (!effect) throw new Error("Missing Echo");
+      const regular = tracks.tracks[0]!;
+      const regularPage = {
+        index: 0,
+        expectedName: regular.name,
+        expectedReference: regular.reference,
+        offset: 0,
+        limit: 32,
+      };
+      const before = await service.inspectDevices(regularPage);
+      for (const kind of ["return", "master"] as const) {
+        const bus = tracks.tracks.find((track) => track.kind === kind)!;
+        const target = {
+          kind,
+          ...(bus.index === null ? {} : { index: bus.index }),
+          expectedName: bus.name,
+          expectedReference: bus.reference,
+        };
+        const loaded = await service.loadBrowserItem({
+          ...target,
+          expectedItemName: effect.name,
+          expectedItemReference: effect.reference,
+          expectedItemRoot: effect.root,
+          expectedItemPath: effect.path,
+          expectedItemUri: effect.uri,
+        });
+        const device = loaded.addedDevices[0]!;
+        expect(device).toMatchObject({
+          trackKind: kind,
+          trackIndex: bus.index,
+          trackReference: bus.reference,
+        });
+        const source = {
+          kind: "track-device" as const,
+          track: target,
+          device: {
+            index: device.index,
+            expectedName: device.name,
+            expectedReference: device.reference,
+          },
+        };
+        await expect(
+          service.deleteDevice({
+            source: {
+              ...source,
+              track: {
+                kind: "regular",
+                index: 0,
+                expectedName: regular.name,
+                expectedReference: bus.reference,
+              },
+            },
+          }),
+        ).rejects.toMatchObject({ code: "stale_reference" });
+        await expect(service.deleteDevice({ source })).resolves.toMatchObject({
+          deleted: { device: { reference: device.reference } },
+          verified: true,
+          remainingDeviceReferences: [],
+        });
+        expect(
+          (await service.inspectDevices({ ...target, offset: 0, limit: 32 }))
+            .total,
+        ).toBe(0);
+      }
+      expect(await service.inspectDevices(regularPage)).toEqual(before);
+    } finally {
+      await service.stop();
+    }
+  });
+
   it("executes split core-domain commands against the simulator", async () => {
     const port = await startSimulator();
     const events = new InMemoryEventPublisher();

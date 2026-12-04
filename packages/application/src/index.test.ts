@@ -290,7 +290,7 @@ function deviceServices() {
       params: Parameters<AbletonService["loadBrowserItem"]>[0],
     ) => ({
       track: {
-        index: params.index,
+        index: params.index ?? null,
         reference: params.expectedReference,
         name: params.expectedName,
         kind: "midi" as const,
@@ -434,7 +434,7 @@ function deviceServices() {
       source: {
         kind: "track-device" as const,
         track: {
-          index: params.source.track.index,
+          index: params.source.track.index ?? null,
           reference: params.source.track.expectedReference,
           name: params.source.track.expectedName,
         },
@@ -447,7 +447,7 @@ function deviceServices() {
       destination: {
         kind: "track" as const,
         track: {
-          index: params.destination.track.index,
+          index: params.destination.track.index ?? null,
           reference: params.destination.track.expectedReference,
           name: params.destination.track.expectedName,
         },
@@ -459,6 +459,7 @@ function deviceServices() {
       sameParent: false,
       exact: true,
     }),
+    deleteDevice: vi.fn<AbletonService["deleteDevice"]>(),
     moveDevice: async (
       params: Parameters<AbletonService["moveDevice"]>[0],
     ) => ({
@@ -466,7 +467,7 @@ function deviceServices() {
       before: {
         kind: "track-device" as const,
         track: {
-          index: params.source.track.index,
+          index: params.source.track.index ?? null,
           reference: params.source.track.expectedReference,
           name: params.source.track.expectedName,
         },
@@ -479,7 +480,7 @@ function deviceServices() {
       after: {
         kind: "track-device" as const,
         track: {
-          index: params.destination.track.index,
+          index: params.destination.track.index ?? null,
           reference: params.destination.track.expectedReference,
           name: params.destination.track.expectedName,
         },

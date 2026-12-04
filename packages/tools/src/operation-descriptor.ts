@@ -38,6 +38,7 @@ import {
   mixerRoutingOperationParamsSchema,
   mixerRoutingOperationResultSchema,
   moveDeviceResultSchema,
+  deleteDeviceResultSchema,
   renameTrackResultSchema,
   replaceArrangementMidiNotesResultSchema,
   replaceMidiNotesResultSchema,
@@ -109,6 +110,7 @@ import {
   devicesInspectRackChainsParamsSchema,
   devicesInspectParamsSchema,
   devicesMoveParamsSchema,
+  devicesDeleteParamsSchema,
   devicesSetChainMixerParamsSchema,
   devicesSetChainPropertiesParamsSchema,
   devicesSetEnabledParamsSchema,
@@ -170,6 +172,7 @@ export interface AbletonOperationDescriptor {
     | "findDevicePosition"
     | "inspectChainMixer"
     | "moveDevice"
+    | "deleteDevice"
     | "setChainProperties"
     | "setChainMixer"
     | "executeScenesOperation"
@@ -225,6 +228,7 @@ export interface AbletonOperationDescriptor {
         | "inspectChainMixer"
         | "findDevicePosition"
         | "moveDevice"
+        | "deleteDevice"
         | "setChainProperties"
         | "setChainMixer"
         | "setDeviceEnabled"
@@ -288,6 +292,17 @@ function collectTrackReferences(
   if (value === null || typeof value !== "object") return references;
   const record = value as Record<string, unknown>;
   if (
+    ["track-device", "rack-chain-device", "drum-pad-chain-device"].includes(
+      String(record.kind),
+    ) &&
+    record.track &&
+    typeof record.track === "object" &&
+    "expectedReference" in record.track &&
+    typeof record.track.expectedReference === "string"
+  ) {
+    references.push(record.track.expectedReference);
+  }
+  if (
     ["regular", "return", "master"].includes(String(record.kind)) &&
     typeof record.expectedReference === "string"
   ) {
@@ -348,21 +363,24 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
     ...listeningOperationParamsSchema.options.map((inputSchema) => {
       const action = inputSchema.shape.action.value;
       const plays = action.startsWith("play-");
+      const places = action === "add-listener";
       return {
         operationId: `listening.${action.replaceAll("-", "_")}`,
         action,
         toolName: "ableton_listening",
         title: plays
           ? "Play and listen to audio"
-          : action.endsWith("-monitoring")
-            ? "Monitor live audio patterns"
-            : "Inspect or cancel listening",
+          : places
+            ? "Add or reuse a Machine Listening device"
+            : action.endsWith("-monitoring")
+              ? "Monitor live audio patterns"
+              : "Inspect or cancel listening",
         inputSchema,
         resultSchema: listeningOperationResultSchema,
-        risk: plays ? "reversible" : "read",
+        risk: plays || places ? "reversible" : "read",
         duration: plays ? "long" : "short",
-        mutationTarget: plays ? "session" : "read",
-        editScope: plays ? "session" : "none",
+        mutationTarget: plays ? "session" : places ? "track" : "read",
+        editScope: plays ? "session" : places ? "affected-tracks" : "none",
         requiredCapability: "application.listening",
         handlerBinding: "executeListeningOperation",
         lifecycleEvents: operationLifecycleEvents,
@@ -371,7 +389,11 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
         lifecycleIdentity: (input: unknown) => ({
           domain: "listening",
           action,
-          targetKind: plays ? "playback-listeners" : "listening-pass",
+          targetKind: plays
+            ? "playback-listeners"
+            : places
+              ? "track"
+              : "listening-pass",
           targetReferences: normalizeReferences(
             collectExpectedReferences(input),
           ),
@@ -1106,6 +1128,22 @@ const consolidatedOperationDescriptors = [
       affectedTrackReferences: findDeviceTrackReferences,
     },
     {
+      operationId: "devices.delete",
+      action: "delete",
+      title: "Delete device (including contents if a rack)",
+      inputSchema: devicesDeleteParamsSchema,
+      resultSchema: deleteDeviceResultSchema,
+      risk: "destructive",
+      requiredCapability: "devices.delete",
+      protocolCommand: "devices.delete",
+      handlerBinding: "deleteDevice",
+      targetKind: (input: unknown) =>
+        devicesDeleteParamsSchema.parse(input).source.kind,
+      affectedTrackReferences: (input: unknown) => [
+        devicesDeleteParamsSchema.parse(input).source.track.expectedReference,
+      ],
+    },
+    {
       operationId: "devices.move",
       action: "move",
       title: "Move existing device",
@@ -1345,8 +1383,15 @@ export const abletonOperationDescriptors = [
       "set-cue-volume",
       "routing-options",
       "set-routing",
+      "inspect-compressor-sidechain",
+      "set-compressor-sidechain",
     ],
-    readActions: new Set(["inspect", "meters", "routing-options"]),
+    readActions: new Set([
+      "inspect",
+      "meters",
+      "routing-options",
+      "inspect-compressor-sidechain",
+    ]),
     trackActions: new Set([
       "set-volume",
       "set-pan",
@@ -1356,6 +1401,7 @@ export const abletonOperationDescriptors = [
       "set-master-crossfader",
       "set-cue-volume",
       "set-routing",
+      "set-compressor-sidechain",
     ]),
   }),
   ...domainOperationDescriptors(transportOperationParamsSchema.options, {

@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "id": "compressor-sidechain",
+  "group": "audio-effects",
+  "execution": "routing-runtime",
+  "prompt": "Route a generated audio source to the first of two native Compressors on a temporary audio track using Post FX. Verify both choosers without changing the other Compressor or the track input.",
+  "artifactPrefix": "AA_SMOKE_COMP_",
+  "timeoutMs": 60000,
+  "assertions": [{ "type": "compressor-sidechain" }]
+}

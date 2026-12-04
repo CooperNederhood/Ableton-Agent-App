@@ -5,6 +5,7 @@ import type {
   OperationDetail,
   OperationDisclosure,
   OperationFailure,
+  OperationView,
 } from "../contracts.js";
 
 type OperationEvent = Extract<
@@ -203,9 +204,63 @@ function baseOperationLabel(event: OperationEvent): string {
   return event.label;
 }
 
+export function operationObjectTarget(
+  event: OperationEvent,
+): OperationView["objectTarget"] {
+  const args = event.arguments;
+  if (!event.toolName?.startsWith("ableton_") || !args) return undefined;
+  const target = args.target;
+  const clipName =
+    target && typeof target === "object" && "expectedClipName" in target
+      ? target.expectedClipName
+      : args.expectedClipName;
+  const action = event.action ?? args.action;
+  const base = baseOperationLabel(event);
+  const prefix = event.subagentLabel ? `${event.subagentLabel}: ` : "";
+  const caption =
+    prefix && base.startsWith(prefix) ? base.slice(prefix.length) : base;
+  if (typeof clipName === "string" && clipName.trim()) {
+    return {
+      kind: "clip",
+      name: boundedText(clipName.trim()),
+      caption:
+        event.toolName === "ableton_midi_notes" && action === "query"
+          ? "MIDI notes in"
+          : caption,
+    };
+  }
+  if (
+    typeof args.expectedDeviceName === "string" &&
+    args.expectedDeviceName.trim()
+  ) {
+    return {
+      kind: "device",
+      name: boundedText(args.expectedDeviceName.trim()),
+      caption:
+        action === "set-parameter" &&
+        typeof args.expectedParameterName === "string" &&
+        args.expectedParameterName.trim()
+          ? boundedText(`Set ${args.expectedParameterName.trim()} on`)
+          : caption,
+    };
+  }
+  return undefined;
+}
+
 export function operationLabel(event: OperationEvent): string {
   const base = boundedText(baseOperationLabel(event));
   if (isShellTool(event.toolName)) return base;
+  const action = event.action ?? event.arguments?.action;
+  if (event.toolName === "ableton_midi_notes" && action === "query") {
+    const target = event.arguments?.target;
+    const name =
+      target && typeof target === "object" && "expectedClipName" in target
+        ? target.expectedClipName
+        : undefined;
+    return typeof name === "string" && name.trim()
+      ? boundedText(`MIDI notes in “${name.trim()}”`)
+      : "MIDI notes";
+  }
   const target = targetSummary(event.arguments);
   if (
     target === undefined ||
@@ -229,6 +284,11 @@ export function operationRequest(
 }
 
 function isObservation(event: OperationEvent): boolean {
+  if (
+    event.toolName === "ableton_midi_notes" &&
+    (event.action ?? event.arguments?.action) === "query"
+  )
+    return true;
   const value = `${event.action ?? ""} ${baseOperationLabel(event)}`
     .toLocaleLowerCase()
     .replaceAll(/[_-]+/gu, " ");

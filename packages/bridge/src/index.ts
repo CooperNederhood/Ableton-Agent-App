@@ -84,6 +84,8 @@ import {
   loadBrowserItemParamsSchema,
   loadBrowserItemResultSchema,
   moveDeviceParamsSchema,
+  deleteDeviceParamsSchema,
+  deleteDeviceResultSchema,
   moveDeviceResultSchema,
   inspectDrumPadChainDevicesParamsSchema,
   inspectDrumPadChainDevicesResultSchema,
@@ -214,6 +216,8 @@ import {
   type LoadBrowserItemParams,
   type LoadBrowserItemResult,
   type MoveDeviceParams,
+  type DeleteDeviceParams,
+  type DeleteDeviceResult,
   type MoveDeviceResult,
   type ListEventSubscriptionsResult,
   type LiveEventInitialStatePayload,
@@ -1157,9 +1161,12 @@ export class AbletonBridgeService implements AbletonService {
     this.#requireCapability(
       operationCapability("mixer_routing", validated.action),
     );
-    const command = ["inspect", "meters", "routing-options"].includes(
-      validated.action,
-    )
+    const command = [
+      "inspect",
+      "meters",
+      "routing-options",
+      "inspect-compressor-sidechain",
+    ].includes(validated.action)
       ? "mixer_routing.inspect"
       : "mixer_routing.mutate";
     return verifyOperationResultAction(
@@ -1604,6 +1611,16 @@ export class AbletonBridgeService implements AbletonService {
     const validated = moveDeviceParamsSchema.parse(params);
     return moveDeviceResultSchema.parse(
       await this.#mutationRequest("devices.move", validated),
+    );
+  }
+
+  public async deleteDevice(
+    params: DeleteDeviceParams,
+  ): Promise<DeleteDeviceResult> {
+    this.#requireCapability("devices.delete");
+    const validated = deleteDeviceParamsSchema.parse(params);
+    return deleteDeviceResultSchema.parse(
+      await this.#mutationRequest("devices.delete", validated),
     );
   }
 

@@ -6224,7 +6224,11 @@ describe("desktop adapter over the shared application", () => {
         listeners: [listener("keys", true), listener("bass", false)],
         truncated: false,
       }),
-      add: async () => ({}),
+      add: async () => ({
+        deviceReference: "keys-device",
+        placement: "reused",
+        ready: true,
+      }),
     };
     const { service, events } = await harness(
       {},
@@ -6262,6 +6266,10 @@ describe("desktop adapter over the shared application", () => {
       ["keys", true],
       ["bass", false],
     ]);
+    // A saved arm preference does not turn a placement request into an arm request.
+    tracks = [];
+    expect((await service.addMonitor("keys-track")).status).toBe("off");
+    expect(armed).toHaveLength(1);
   });
 
   it("rediscovers listeners when a device connects after it was added", async () => {
@@ -6305,7 +6313,11 @@ describe("desktop adapter over the shared application", () => {
           truncated: false,
         };
       },
-      add: async () => ({}),
+      add: async () => ({
+        deviceReference: "drums-device",
+        placement: "added",
+        ready: false,
+      }),
     };
     const { service, events } = await harness(
       {},

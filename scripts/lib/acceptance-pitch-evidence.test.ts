@@ -220,13 +220,14 @@ describe("pitch acceptance ownership and typed History persistence", () => {
       journal = await LocalObservabilityJournal.open({ path });
       for (const event of history) {
         await journal.enqueue(
-          telemetryEventEnvelopeSchema.parse(
-            Object.fromEntries(
+          telemetryEventEnvelopeSchema.parse({
+            ...Object.fromEntries(
               Object.entries(event).filter(
                 ([key]) => key !== "sequence" && key !== "recordedAt",
               ),
             ),
-          ),
+            occurredAt: new Date().toISOString(),
+          }),
         );
       }
       const readTrace = async (traceId: string) =>

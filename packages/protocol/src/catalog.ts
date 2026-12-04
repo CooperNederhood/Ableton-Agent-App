@@ -90,6 +90,8 @@ import {
   loadBrowserItemParamsSchema,
   loadBrowserItemResultSchema,
   moveDeviceParamsSchema,
+  deleteDeviceParamsSchema,
+  deleteDeviceResultSchema,
   moveDeviceResultSchema,
   pingResultSchema,
   liveIdentitySchema,
@@ -629,6 +631,13 @@ export const commandCatalog = {
   "devices.move": command(moveDeviceParamsSchema, moveDeviceResultSchema, {
     mutates: true,
   }),
+  "devices.delete": command(
+    deleteDeviceParamsSchema,
+    deleteDeviceResultSchema,
+    {
+      mutates: true,
+    },
+  ),
   "devices.set_chain_properties": command(
     setChainPropertiesParamsSchema,
     setChainPropertiesResultSchema,

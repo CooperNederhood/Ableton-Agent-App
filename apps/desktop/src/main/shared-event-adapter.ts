@@ -4,6 +4,7 @@ import { appEventSchema, type DesktopAppEvent } from "../contracts.js";
 import {
   operationFailure,
   operationLabel,
+  operationObjectTarget,
   operationOutcome,
   operationRequest,
 } from "./operation-presentation.js";
@@ -31,19 +32,26 @@ function desktopOperationMetadata(event: DesktopSharedEvent): {
       : undefined;
   const directAction =
     typeof record.action === "string" ? record.action : undefined;
-  const argumentAction =
-    event.type === "operation.started" &&
-    event.arguments !== undefined &&
-    typeof event.arguments.action === "string"
-      ? event.arguments.action
-      : undefined;
-  const action = (directAction ?? argumentAction)?.slice(0, 128);
   const argumentsValue =
     "arguments" in event && event.arguments !== undefined
       ? event.arguments
       : undefined;
+  const argumentAction =
+    typeof argumentsValue?.action === "string"
+      ? argumentsValue.action
+      : undefined;
+  const action = (directAction ?? argumentAction)?.slice(0, 128);
+  const target = argumentsValue?.target;
+  const track =
+    target && typeof target === "object" && "track" in target
+      ? target.track
+      : undefined;
   const trackReferenceValue =
-    argumentsValue?.trackReference ?? argumentsValue?.expectedReference;
+    argumentsValue?.trackReference ??
+    (track && typeof track === "object" && "expectedReference" in track
+      ? track.expectedReference
+      : undefined) ??
+    argumentsValue?.expectedReference;
   const trackReference =
     typeof trackReferenceValue === "string"
       ? trackReferenceValue.slice(0, 128)
@@ -85,7 +93,14 @@ export function normalizeSharedEvent(
 ): DesktopAppEvent {
   const toolName =
     "toolName" in event ? desktopToolName(event.toolName) : undefined;
-  const operationMetadata = desktopOperationMetadata(event);
+  const operationMetadata = {
+    ...desktopOperationMetadata(event),
+    ...(event.type === "operation.started" ||
+    event.type === "operation.completed" ||
+    event.type === "operation.failed"
+      ? { objectTarget: operationObjectTarget(event) }
+      : {}),
+  };
   const request =
     event.type === "operation.started" ||
     event.type === "operation.completed" ||

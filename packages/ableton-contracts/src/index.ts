@@ -150,6 +150,9 @@ export interface AbletonService {
   moveDevice(
     params: Protocol.MoveDeviceParams,
   ): Promise<Protocol.MoveDeviceResult>;
+  deleteDevice(
+    params: Protocol.DeleteDeviceParams,
+  ): Promise<Protocol.DeleteDeviceResult>;
   setChainProperties(
     params: Protocol.SetChainPropertiesParams,
   ): Promise<Protocol.SetChainPropertiesResult>;

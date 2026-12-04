@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 const name = "ableton_devices";
 const allActions = [
+  "delete",
   "find-position",
   "inspect",
   "inspect-chain-mixer",

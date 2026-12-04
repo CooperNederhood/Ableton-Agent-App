@@ -116,7 +116,7 @@ describe("Arrangement ramp goals", () => {
           { "arrangement-source": source },
         );
       expect(decide({})).toBe(true);
-      expect(decide({}, {}, "ableton_clip_automation")).toBe(false);
+      expect(decide({}, {}, "ableton_session_automation")).toBe(false);
       expect(decide({ expectedName: "Drums-midi" })).toBe(false);
       expect(decide({ index: source.source.trackIndex + 1 })).toBe(false);
       if (parameter.kind === "send") {

@@ -140,7 +140,7 @@ limited by edit scope. Everything else is a write.
 | MIDI notes                | `ableton_midi_notes`                                 | query, add, update, remove, quantize individual notes                    |
 | Arrangement               | `ableton_arrangement`                                | inspect, create MIDI clip, copy a clip to the timeline, fill a region   |
 | Audio clips               | `ableton_audio_clips`, `ableton_warp_markers`        | gain, pitch, warp mode, warp markers                                     |
-| Session clip automation   | `ableton_clip_automation`                            | list, sample, step, ramp and clear Session clip envelopes               |
+| Session clip automation   | `ableton_session_automation`                         | list, sample, step, ramp and clear Session clip envelopes               |
 | Arrangement automation    | `ableton_arrangement_automation`                     | ramps for mixer volume/pan, sends and device parameters (`write-ramp`)  |
 | Devices                   | `ableton_devices`                                    | inspect devices, parameters, racks and Drum Rack pads; set, move, enable, delete |
 | Special devices           | `ableton_special_devices`                            | Simpler markers/slices, Looper, Wavetable modulation                    |
@@ -193,7 +193,7 @@ all. Both tools work within that limit:
 
 | Tool | Where it writes | Shape |
 | --- | --- | --- |
-| `ableton_clip_automation write-ramp` | a Session clip's envelope (created if missing) | fine staircase (1/16-beat steps, at most 1024) |
+| `ableton_session_automation write-ramp` | a Session clip's envelope (created if missing) | fine staircase (1/16-beat steps, at most 1024) |
 | `ableton_arrangement_automation write-ramp`, mixer volume/pan | the track's Arrangement lane | exact straight line |
 | `ableton_arrangement_automation write-ramp`, send or device parameter | the track's Arrangement lane | fine staircase |
 

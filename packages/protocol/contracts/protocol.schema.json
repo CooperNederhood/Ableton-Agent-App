@@ -23526,7 +23526,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.list_envelopes": {
+    "session_automation.list_envelopes": {
       "mutates": false,
       "timeoutClass": "normal",
       "params": {
@@ -23729,7 +23729,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.sample": {
+    "session_automation.sample": {
       "mutates": false,
       "timeoutClass": "normal",
       "params": {
@@ -23905,7 +23905,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.insert_step": {
+    "session_automation.insert_step": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -24075,7 +24075,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.clear_envelope": {
+    "session_automation.clear_envelope": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -24241,7 +24241,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.clear_all": {
+    "session_automation.clear_all": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {
@@ -24316,7 +24316,7 @@
         "additionalProperties": false
       }
     },
-    "clip_automation.write_ramp": {
+    "session_automation.write_ramp": {
       "mutates": true,
       "timeoutClass": "normal",
       "params": {

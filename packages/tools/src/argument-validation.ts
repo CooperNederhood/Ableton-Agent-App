@@ -125,12 +125,12 @@ export const abletonAgentSemanticPreconditions = [
       "Marker end values must be greater than their corresponding start values.",
   },
   {
-    toolName: "ableton_clip_automation",
+    toolName: "ableton_session_automation",
     action: "sample",
     description: "endTime must be greater than or equal to startTime.",
   },
   {
-    toolName: "ableton_clip_automation",
+    toolName: "ableton_session_automation",
     action: "write-ramp",
     description: "endTime must be after startTime and within 16384 beats.",
   },

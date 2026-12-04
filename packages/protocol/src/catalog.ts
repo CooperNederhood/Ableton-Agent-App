@@ -155,8 +155,8 @@ import {
   browserAdapterOperationResultSchema,
   arrangementAutomationOperationParamsSchema,
   arrangementAutomationOperationResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -435,32 +435,32 @@ export const commandCatalog = {
     browserAdapterOperationResultSchema.options[4],
     { mutates: true, timeoutClass: "long" },
   ),
-  "clip_automation.list_envelopes": command(
-    clipAutomationOperationParamsSchema.options[0],
-    clipAutomationOperationResultSchema.options[0],
+  "session_automation.list_envelopes": command(
+    sessionAutomationOperationParamsSchema.options[0],
+    sessionAutomationOperationResultSchema.options[0],
   ),
-  "clip_automation.sample": command(
-    clipAutomationOperationParamsSchema.options[1],
-    clipAutomationOperationResultSchema.options[1],
+  "session_automation.sample": command(
+    sessionAutomationOperationParamsSchema.options[1],
+    sessionAutomationOperationResultSchema.options[1],
   ),
-  "clip_automation.insert_step": command(
-    clipAutomationOperationParamsSchema.options[2],
-    clipAutomationOperationResultSchema.options[2],
+  "session_automation.insert_step": command(
+    sessionAutomationOperationParamsSchema.options[2],
+    sessionAutomationOperationResultSchema.options[2],
     { mutates: true },
   ),
-  "clip_automation.clear_envelope": command(
-    clipAutomationOperationParamsSchema.options[3],
-    clipAutomationOperationResultSchema.options[3],
+  "session_automation.clear_envelope": command(
+    sessionAutomationOperationParamsSchema.options[3],
+    sessionAutomationOperationResultSchema.options[3],
     { mutates: true },
   ),
-  "clip_automation.clear_all": command(
-    clipAutomationOperationParamsSchema.options[4],
-    clipAutomationOperationResultSchema.options[4],
+  "session_automation.clear_all": command(
+    sessionAutomationOperationParamsSchema.options[4],
+    sessionAutomationOperationResultSchema.options[4],
     { mutates: true },
   ),
-  "clip_automation.write_ramp": command(
-    clipAutomationOperationParamsSchema.options[5],
-    clipAutomationOperationResultSchema.options[5],
+  "session_automation.write_ramp": command(
+    sessionAutomationOperationParamsSchema.options[5],
+    sessionAutomationOperationResultSchema.options[5],
     { mutates: true },
   ),
   "arrangement_automation.write_ramp": command(

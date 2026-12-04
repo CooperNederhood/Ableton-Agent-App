@@ -9,8 +9,8 @@ import type {
   CreateMidiClipResult,
   ArrangementAutomationOperationParams,
   ArrangementAutomationOperationResult,
-  ClipAutomationOperationParams,
-  ClipAutomationOperationResult,
+  SessionAutomationOperationParams,
+  SessionAutomationOperationResult,
   CreateArrangementMidiClipParams,
   CreateArrangementMidiClipResult,
   CreateCuePointParams,
@@ -120,8 +120,8 @@ import {
   browserAdapterOperationResultSchema,
   arrangementAutomationOperationParamsSchema,
   arrangementAutomationOperationResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -271,9 +271,9 @@ export interface AbletonToolServices {
   executeBrowserAdapterOperation?(
     params: BrowserAdapterOperationParams,
   ): Promise<BrowserAdapterOperationResult>;
-  executeClipAutomationOperation?(
-    params: ClipAutomationOperationParams,
-  ): Promise<ClipAutomationOperationResult>;
+  executeSessionAutomationOperation?(
+    params: SessionAutomationOperationParams,
+  ): Promise<SessionAutomationOperationResult>;
   executeArrangementAutomationOperation?(
     params: ArrangementAutomationOperationParams,
   ): Promise<ArrangementAutomationOperationResult>;
@@ -574,7 +574,7 @@ export interface AbletonToolSet {
     Tool<SelectionViewOperationParams>,
     Tool<LiveHistoryOperationParams>,
     Tool<BrowserAdapterOperationParams>,
-    Tool<ClipAutomationOperationParams>,
+    Tool<SessionAutomationOperationParams>,
     Tool<ArrangementAutomationOperationParams>,
     Tool<WarpMarkerOperationParams>,
     Tool<SpecializedDeviceOperationParams>,
@@ -1178,15 +1178,15 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
         ),
       ),
   });
-  const clipAutomationTool = defineTool("ableton_clip_automation", {
+  const sessionAutomationTool = defineTool("ableton_session_automation", {
     description:
       "Reads and writes Session clip automation envelopes. list-envelopes lists the track's automatable parameters (mixer volume/pan, sends, device parameters) with their min..max and whether the clip already has an envelope; pass the returned parameter selector to the other actions. insert-step and write-ramp create the envelope when the clip has none. write-ramp fills startTime..endTime (clip beats) with a fine staircase from startValue to endValue in the parameter's own min..max units. For automation on the Arrangement timeline use ableton_arrangement_automation.",
-    parameters: clipAutomationOperationParamsSchema,
+    parameters: sessionAutomationOperationParamsSchema,
     handler: async (params) =>
       verifyOperationResultAction(
         params.action,
-        clipAutomationOperationResultSchema.parse(
-          await services.executeClipAutomationOperation!(params),
+        sessionAutomationOperationResultSchema.parse(
+          await services.executeSessionAutomationOperation!(params),
         ),
       ),
   });
@@ -1456,7 +1456,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
       requireConnectedTool(selectionViewTool, services),
       requireConnectedTool(liveHistoryTool, services),
       requireConnectedTool(browserAdaptersTool, services),
-      requireConnectedTool(clipAutomationTool, services),
+      requireConnectedTool(sessionAutomationTool, services),
       requireConnectedTool(arrangementAutomationTool, services),
       requireConnectedTool(warpMarkersTool, services),
       requireConnectedTool(specializedDevicesTool, services),

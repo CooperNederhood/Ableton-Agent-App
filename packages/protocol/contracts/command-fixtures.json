@@ -2711,12 +2711,12 @@
         }
       }
     },
-    "clip_automation.list_envelopes": {
+    "session_automation.list_envelopes": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001052",
-        "command": "clip_automation.list_envelopes",
+        "command": "session_automation.list_envelopes",
         "params": {
           "action": "list-envelopes",
           "target": {
@@ -2756,18 +2756,18 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.list_envelopes failure",
+          "message": "Golden session_automation.list_envelopes failure",
           "retryable": true,
           "details": {}
         }
       }
     },
-    "clip_automation.sample": {
+    "session_automation.sample": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001053",
-        "command": "clip_automation.sample",
+        "command": "session_automation.sample",
         "params": {
           "action": "sample",
           "target": {
@@ -2805,18 +2805,18 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.sample failure",
+          "message": "Golden session_automation.sample failure",
           "retryable": true,
           "details": {}
         }
       }
     },
-    "clip_automation.insert_step": {
+    "session_automation.insert_step": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001054",
-        "command": "clip_automation.insert_step",
+        "command": "session_automation.insert_step",
         "params": {
           "action": "insert-step",
           "target": {
@@ -2859,18 +2859,18 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.insert_step failure",
+          "message": "Golden session_automation.insert_step failure",
           "retryable": true,
           "details": {}
         }
       }
     },
-    "clip_automation.clear_envelope": {
+    "session_automation.clear_envelope": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001055",
-        "command": "clip_automation.clear_envelope",
+        "command": "session_automation.clear_envelope",
         "params": {
           "action": "clear-envelope",
           "target": {
@@ -2910,18 +2910,18 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.clear_envelope failure",
+          "message": "Golden session_automation.clear_envelope failure",
           "retryable": true,
           "details": {}
         }
       }
     },
-    "clip_automation.clear_all": {
+    "session_automation.clear_all": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001056",
-        "command": "clip_automation.clear_all",
+        "command": "session_automation.clear_all",
         "params": {
           "action": "clear-all",
           "target": {
@@ -2954,18 +2954,18 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.clear_all failure",
+          "message": "Golden session_automation.clear_all failure",
           "retryable": true,
           "details": {}
         }
       }
     },
-    "clip_automation.write_ramp": {
+    "session_automation.write_ramp": {
       "request": {
         "protocolVersion": 14,
         "kind": "request",
         "requestId": "00000000-0000-4000-8000-000000001057",
-        "command": "clip_automation.write_ramp",
+        "command": "session_automation.write_ramp",
         "params": {
           "action": "write-ramp",
           "target": {
@@ -3010,7 +3010,7 @@
         "ok": false,
         "error": {
           "code": "lom_error",
-          "message": "Golden clip_automation.write_ramp failure",
+          "message": "Golden session_automation.write_ramp failure",
           "retryable": true,
           "details": {}
         }

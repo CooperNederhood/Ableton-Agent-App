@@ -176,8 +176,8 @@ import {
   clearEventSubscriptionsResultSchema,
   arrangementAutomationOperationParamsSchema,
   arrangementAutomationOperationResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   type CapabilityDocument,
   type AudioClipsOperationParams,
   type AudioClipsOperationResult,
@@ -296,8 +296,8 @@ import {
   type ClearEventSubscriptionsResult,
   type ArrangementAutomationOperationParams,
   type ArrangementAutomationOperationResult,
-  type ClipAutomationOperationParams,
-  type ClipAutomationOperationResult,
+  type SessionAutomationOperationParams,
+  type SessionAutomationOperationResult,
   type GrooveOperationParams,
   type GrooveOperationResult,
   type LiveHistoryOperationParams,
@@ -383,13 +383,13 @@ const workflowOperationCommands = {
     "insert-adjacent": "browser_adapters.insert_adjacent",
     "load-empty-drum-pad": "browser_adapters.load_empty_drum_pad",
   },
-  clip_automation: {
-    "list-envelopes": "clip_automation.list_envelopes",
-    sample: "clip_automation.sample",
-    "insert-step": "clip_automation.insert_step",
-    "clear-envelope": "clip_automation.clear_envelope",
-    "clear-all": "clip_automation.clear_all",
-    "write-ramp": "clip_automation.write_ramp",
+  session_automation: {
+    "list-envelopes": "session_automation.list_envelopes",
+    sample: "session_automation.sample",
+    "insert-step": "session_automation.insert_step",
+    "clear-envelope": "session_automation.clear_envelope",
+    "clear-all": "session_automation.clear_all",
+    "write-ramp": "session_automation.write_ramp",
   },
   arrangement_automation: {
     "write-ramp": "arrangement_automation.write_ramp",
@@ -1317,16 +1317,16 @@ export class AbletonBridgeService implements AbletonService {
     );
   }
 
-  public async executeClipAutomationOperation(
-    params: ClipAutomationOperationParams,
-  ): Promise<ClipAutomationOperationResult> {
-    const validated = clipAutomationOperationParamsSchema.parse(params);
-    const command = operationCommand("clip_automation", validated.action);
+  public async executeSessionAutomationOperation(
+    params: SessionAutomationOperationParams,
+  ): Promise<SessionAutomationOperationResult> {
+    const validated = sessionAutomationOperationParamsSchema.parse(params);
+    const command = operationCommand("session_automation", validated.action);
     this.#requireCapability(command);
     const read = ["list-envelopes", "sample"].includes(validated.action);
     return verifyOperationResultAction(
       validated.action,
-      clipAutomationOperationResultSchema.parse(
+      sessionAutomationOperationResultSchema.parse(
         read
           ? await this.#request(command, validated)
           : await this.#mutationRequest(command, validated),

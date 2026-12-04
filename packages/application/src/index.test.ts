@@ -2039,7 +2039,7 @@ describe("CopilotAgentService", () => {
       "custom:ableton_selection_view",
       "custom:ableton_live_history",
       "custom:ableton_browser_adapters",
-      "custom:ableton_clip_automation",
+      "custom:ableton_session_automation",
       "custom:ableton_arrangement_automation",
       "custom:ableton_warp_markers",
       "custom:ableton_special_devices",

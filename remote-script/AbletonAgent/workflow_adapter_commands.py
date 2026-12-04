@@ -168,7 +168,7 @@ def validate_browser_adapters(params):
     )
 
 
-def validate_clip_automation(params):
+def validate_session_automation(params):
     return _strict_action(
         params,
         ("list-envelopes", "sample", "insert-step", "write-ramp", "clear-envelope", "clear-all"),
@@ -1323,7 +1323,7 @@ def _resolve_envelope(context, target, create=False):
     return clip, parameter, envelope
 
 
-def execute_clip_automation(context, params):
+def execute_session_automation(context, params):
     action = params["action"]
     if action == "list-envelopes":
         from .arrangement_automation import automation_parameters
@@ -1833,12 +1833,12 @@ def register_workflow_adapter_commands(registry):
         ("browser_adapters.hot_swap", execute_browser_adapters, validate_browser_adapters, "hot-swap", True, True),
         ("browser_adapters.insert_adjacent", execute_browser_adapters, validate_browser_adapters, "insert-adjacent", True, True),
         ("browser_adapters.load_empty_drum_pad", execute_browser_adapters, validate_browser_adapters, "load-empty-drum-pad", True, True),
-        ("clip_automation.list_envelopes", execute_clip_automation, validate_clip_automation, "list-envelopes", False, False),
-        ("clip_automation.sample", execute_clip_automation, validate_clip_automation, "sample", False, False),
-        ("clip_automation.insert_step", execute_clip_automation, validate_clip_automation, "insert-step", True, False),
-        ("clip_automation.clear_envelope", execute_clip_automation, validate_clip_automation, "clear-envelope", True, False),
-        ("clip_automation.clear_all", execute_clip_automation, validate_clip_automation, "clear-all", True, False),
-        ("clip_automation.write_ramp", execute_clip_automation, validate_clip_automation, "write-ramp", True, False),
+        ("session_automation.list_envelopes", execute_session_automation, validate_session_automation, "list-envelopes", False, False),
+        ("session_automation.sample", execute_session_automation, validate_session_automation, "sample", False, False),
+        ("session_automation.insert_step", execute_session_automation, validate_session_automation, "insert-step", True, False),
+        ("session_automation.clear_envelope", execute_session_automation, validate_session_automation, "clear-envelope", True, False),
+        ("session_automation.clear_all", execute_session_automation, validate_session_automation, "clear-all", True, False),
+        ("session_automation.write_ramp", execute_session_automation, validate_session_automation, "write-ramp", True, False),
         ("arrangement_automation.write_ramp", _execute_arrangement_automation, validate_arrangement_automation, "write-ramp", True, True),
         ("warp_markers.inspect", execute_warp_markers, validate_warp_markers, "inspect", False, False),
         ("warp_markers.add", execute_warp_markers, validate_warp_markers, "add", True, False),

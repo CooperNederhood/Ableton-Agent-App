@@ -789,7 +789,7 @@ const envelopeTargetSchema = z
     parameter: automationParameterSchema,
   })
   .strict();
-export const clipAutomationOperationParamsSchema = z.discriminatedUnion(
+export const sessionAutomationOperationParamsSchema = z.discriminatedUnion(
   "action",
   [
     z
@@ -854,7 +854,7 @@ export const clipAutomationOperationParamsSchema = z.discriminatedUnion(
 const envelopeSampleSchema = z
   .object({ time: finiteBeatSchema, value: z.number().finite() })
   .strict();
-export const clipAutomationOperationResultSchema = z.discriminatedUnion(
+export const sessionAutomationOperationResultSchema = z.discriminatedUnion(
   "action",
   [
     z
@@ -1276,11 +1276,11 @@ export type BrowserAdapterOperationParams = z.infer<
 export type BrowserAdapterOperationResult = z.infer<
   typeof browserAdapterOperationResultSchema
 >;
-export type ClipAutomationOperationParams = z.infer<
-  typeof clipAutomationOperationParamsSchema
+export type SessionAutomationOperationParams = z.infer<
+  typeof sessionAutomationOperationParamsSchema
 >;
-export type ClipAutomationOperationResult = z.infer<
-  typeof clipAutomationOperationResultSchema
+export type SessionAutomationOperationResult = z.infer<
+  typeof sessionAutomationOperationResultSchema
 >;
 export type AutomationParameter = z.infer<typeof automationParameterSchema>;
 export type ArrangementAutomationOperationParams = z.infer<

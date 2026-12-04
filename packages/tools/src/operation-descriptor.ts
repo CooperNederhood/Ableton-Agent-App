@@ -15,8 +15,8 @@ import {
   findDevicePositionResultSchema,
   arrangementAutomationOperationParamsSchema,
   arrangementAutomationOperationResultSchema,
-  clipAutomationOperationParamsSchema,
-  clipAutomationOperationResultSchema,
+  sessionAutomationOperationParamsSchema,
+  sessionAutomationOperationResultSchema,
   grooveOperationParamsSchema,
   grooveOperationResultSchema,
   liveHistoryOperationParamsSchema,
@@ -188,7 +188,7 @@ export interface AbletonOperationDescriptor {
     | "executeSelectionViewOperation"
     | "executeLiveHistoryOperation"
     | "executeBrowserAdapterOperation"
-    | "executeClipAutomationOperation"
+    | "executeSessionAutomationOperation"
     | "executeArrangementAutomationOperation"
     | "executeWarpMarkerOperation"
     | "executeSpecializedDeviceOperation"
@@ -1583,30 +1583,33 @@ export const abletonOperationDescriptors = [
     ]),
     granularProtocol: true,
   }),
-  ...domainOperationDescriptors(clipAutomationOperationParamsSchema.options, {
-    domain: "clip_automation",
-    toolName: "ableton_clip_automation",
-    title: "Session clip automation operation",
-    resultSchemas: clipAutomationOperationResultSchema.options,
-    handlerBinding: "executeClipAutomationOperation",
-    actions: [
-      "list-envelopes",
-      "sample",
-      "insert-step",
-      "clear-envelope",
-      "clear-all",
-      "write-ramp",
-    ],
-    readActions: new Set(["list-envelopes", "sample"]),
-    destructiveActions: new Set(["clear-envelope", "clear-all"]),
-    trackActions: new Set([
-      "insert-step",
-      "clear-envelope",
-      "clear-all",
-      "write-ramp",
-    ]),
-    granularProtocol: true,
-  }),
+  ...domainOperationDescriptors(
+    sessionAutomationOperationParamsSchema.options,
+    {
+      domain: "session_automation",
+      toolName: "ableton_session_automation",
+      title: "Session clip automation operation",
+      resultSchemas: sessionAutomationOperationResultSchema.options,
+      handlerBinding: "executeSessionAutomationOperation",
+      actions: [
+        "list-envelopes",
+        "sample",
+        "insert-step",
+        "clear-envelope",
+        "clear-all",
+        "write-ramp",
+      ],
+      readActions: new Set(["list-envelopes", "sample"]),
+      destructiveActions: new Set(["clear-envelope", "clear-all"]),
+      trackActions: new Set([
+        "insert-step",
+        "clear-envelope",
+        "clear-all",
+        "write-ramp",
+      ]),
+      granularProtocol: true,
+    },
+  ),
   ...domainOperationDescriptors(
     arrangementAutomationOperationParamsSchema.options,
     {

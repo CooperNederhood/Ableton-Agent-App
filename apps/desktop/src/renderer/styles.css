@@ -2486,8 +2486,6 @@ small,
 .message,
 .operation,
 .trigger {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
   max-width: 880px;
   margin: 0 auto 24px;
 }

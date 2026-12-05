@@ -6441,6 +6441,8 @@ describe("CopilotAgentService model selection", () => {
     "switch failure",
     "cancel",
   ] as const)("hands a chat to a new model: %s", async (outcome) => {
+    const targetModel = modelInfo("model-b");
+    if (outcome === "success") delete targetModel.policy;
     const session = createFakeSession("chat", {
       history:
         outcome === "empty"
@@ -6458,7 +6460,7 @@ describe("CopilotAgentService model selection", () => {
         clientFactory: () => ({
           createSession: async () => session,
           resumeSession: async () => session,
-          listModels: async () => [modelInfo("model-b")],
+          listModels: async () => [targetModel],
           stop: async () => {},
         }),
       }),

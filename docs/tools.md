@@ -168,7 +168,10 @@ rename a return automatically when its device chain changes. For a Group Track
 (`isGroup: true`), use its regular-track identity and a supported item from
 `audio_effects`. `load-item` appends to the group's own top-level device chain,
 not to its member tracks or a selected rack. Read it back with `ableton_devices inspect`.
-For `ableton_devices delete`, copy the exact `source` location used for a move.
+Use `ableton_devices move` with that group identity to reorder its top-level
+effects, for example to place a listener after the effect it should hear.
+To delete an effect on the group itself, use `ableton_devices delete` with the
+same `source` shape as a move and the effect's current index and identity.
 Deletion requires destructive approval. Deleting a rack includes its contents;
 Live's remaining device order is checked before reporting success.
 

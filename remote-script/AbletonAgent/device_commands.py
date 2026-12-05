@@ -1147,10 +1147,6 @@ def _resolve_identity(collection, identity, reference, label):
     return target
 
 
-def _resolve_location_track(context, identity):
-    return _resolve_track(context, identity)
-
-
 def _resolve_location_rack(context, track, identity):
     return _resolve_identity(
         getattr(track, "devices", ()),
@@ -1176,7 +1172,7 @@ def _require_rack_collection(rack, attribute, label):
 
 
 def _resolve_chain_parent(context, target):
-    track = _resolve_location_track(context, target["track"])
+    track = _resolve_track(context, target["track"])
     rack = _resolve_location_rack(context, track, target["rack"])
     if target["kind"] in ("rack-chain", "rack-chain-device"):
         chains = _require_rack_collection(rack, "chains", "rack")
@@ -1214,8 +1210,8 @@ def _resolve_chain_parent(context, target):
 
 
 def _resolve_device_location(context, target):
-    track = _resolve_location_track(context, target["track"])
     if target["kind"] == "track-device":
+        track = _resolve_track(context, target["track"], allow_group=True)
         parent = track
         devices = getattr(track, "devices", ())
         device = _resolve_identity(
@@ -1237,8 +1233,8 @@ def _resolve_device_location(context, target):
 
 
 def _resolve_device_destination(context, target):
-    track = _resolve_location_track(context, target["track"])
     if target["kind"] == "track":
+        track = _resolve_track(context, target["track"], allow_group=True)
         return track, None, None, None, track, getattr(track, "devices", ())
     track, rack, pad, chain = _resolve_chain_parent(context, target)
     return track, rack, pad, chain, chain, getattr(chain, "devices", ())

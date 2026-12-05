@@ -4050,6 +4050,40 @@ class BrowserCommandTests(unittest.TestCase):
         self.assertIs(song.view.selected_track, child)
         self.assertEqual(child.devices, child_devices)
 
+    def test_reorder_and_delete_group_effects_without_changing_selected_child(self):
+        song = self.context.song
+        group, child = song.tracks
+        child.is_grouped = True
+        child.group_track = group
+        song.view.selected_track = child
+        child_devices = list(child.devices)
+        listener, echo = FakeDevice("Machine Listening"), FakeDevice("Echo")
+        group.devices = [listener, echo]
+        target, _ = self.group_load()
+        device = self.execute("devices.inspect", dict(target, offset=0, limit=2))["devices"][0]
+        params = {
+            "source": {"kind": "track-device", "track": target, "device": {
+                "index": 0, "expectedReference": device["reference"], "expectedName": device["name"],
+            }},
+            "destination": {"kind": "track", "track": target, "deviceIndex": 1},
+        }
+        self.assertTrue(self.execute("devices.find_position", params)["exact"])
+        moved = self.execute("devices.move", params)
+        self.assertEqual(moved["after"]["device"]["reference"], device["reference"])
+        self.assertEqual(group.devices, [echo, listener])
+        with self.assertRaises(ProtocolFailure) as stale:
+            self.execute("devices.delete", {"source": params["source"]})
+        self.assertEqual(stale.exception.code, "stale_reference")
+        devices = self.execute("devices.inspect", dict(target, offset=0, limit=2))["devices"]
+        source = {"kind": "track-device", "track": target, "device": {
+            "index": 0, "expectedReference": devices[0]["reference"], "expectedName": echo.name,
+        }}
+        removed = self.execute("devices.delete", {"source": source})
+        self.assertEqual(removed["remainingDeviceReferences"], [device["reference"]])
+        self.assertEqual(group.devices, [listener])
+        self.assertEqual(child.devices, child_devices)
+        self.assertIs(song.view.selected_track, child)
+
     def test_group_load_rejects_instrument_and_detects_non_append(self):
         group = self.context.song.tracks[0]
         _, params = self.group_load("instruments", "operator")

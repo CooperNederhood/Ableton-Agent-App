@@ -563,6 +563,7 @@ describe("desktop IPC", () => {
       instanceId,
       message: "hello",
       context,
+      deliveryMode: "enqueue",
     });
     await handlers["agents:invoke-skill"]({
       instanceId,
@@ -612,6 +613,8 @@ describe("desktop IPC", () => {
       "hello",
       context,
       "interactive",
+      undefined,
+      "enqueue",
     );
     expect(invokeActiveAgentSkill).toHaveBeenCalledWith(
       instanceId,

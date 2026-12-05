@@ -2486,8 +2486,6 @@ small,
 .message,
 .operation,
 .trigger {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
   max-width: 880px;
   margin: 0 auto 24px;
 }
@@ -3576,6 +3574,9 @@ progress {
   border-color: var(--status-danger);
   color: var(--status-danger);
   background: color-mix(in srgb, var(--status-danger) 14%, var(--surface-list));
+}
+.composer-action-button.queue + .composer-action-button.stop {
+  margin-left: 0;
 }
 .agent-mode-badge {
   width: fit-content;

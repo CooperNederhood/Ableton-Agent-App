@@ -7,6 +7,7 @@ import type {
   DesktopEventsState,
   DesktopAgentCatalog,
   DesktopAgentMode,
+  MessageDeliveryMode,
   DesktopAgentElicitationRequest,
   DesktopAgentArtifactReviewRequest,
   DesktopAgentArtifactScope,
@@ -49,6 +50,7 @@ export interface MessageView {
   streaming: boolean;
   timestamp: number;
   agentMode?: DesktopAgentMode;
+  deliveryMode?: MessageDeliveryMode;
   working?: WorkingView;
 }
 
@@ -233,6 +235,7 @@ export type DesktopAction =
       submittedAt?: number;
       agentInstanceId?: string;
       agentMode?: DesktopAgentMode;
+      deliveryMode?: MessageDeliveryMode;
     }
   | { type: "toggle-context"; chip: ContextChip }
   | { type: "remove-context"; chip: ContextChip }
@@ -311,6 +314,7 @@ export function desktopReducer(
         content: action.content,
         streaming: false,
         timestamp: action.submittedAt ?? Date.now(),
+        ...(action.deliveryMode && { deliveryMode: action.deliveryMode }),
         ...(action.agentMode === undefined
           ? {}
           : { agentMode: action.agentMode }),

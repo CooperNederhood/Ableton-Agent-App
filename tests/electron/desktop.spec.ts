@@ -1918,6 +1918,69 @@ test("renders useful successful and blocked tool disclosures", async () => {
   }
 });
 
+test("can scroll back to the final line of a reply that grew offscreen", async () => {
+  const { application, profile } = await launchAutomationDesktop();
+  try {
+    const window = await application.firstWindow();
+    const timeline = window.locator(".timeline");
+    await expect(
+      window.getByRole("textbox", { name: "Message the active agent" }),
+    ).toBeEnabled({ timeout: 15_000 });
+    const agentId = await window.evaluate(async () => {
+      const [agent] = await globalThis.window.desktop.agents.listActive();
+      if (!agent) throw new Error("Expected an active test agent");
+      return agent.id;
+    });
+    const publish = (messages: { messageId: string; content: string }[]) =>
+      application.evaluate(
+        ({ BrowserWindow }, input) => {
+          const target = BrowserWindow.getAllWindows().find(
+            (w) => w.webContents.getURL() === input.url,
+          );
+          if (!target) throw new Error("Expected desktop window");
+          for (const message of input.messages)
+            target.webContents.send("app:event", {
+              type: "agent.message_complete",
+              agentInstanceId: input.agentId,
+              ...message,
+            });
+        },
+        { agentId, url: window.url(), messages },
+      );
+    await publish(
+      Array.from({ length: 75 }, (_, i) => ({
+        messageId: `reply-${i}`,
+        content: `Earlier reply ${i}`,
+      })),
+    );
+    await expect(timeline.locator(".message")).toHaveCount(75);
+    await timeline.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(
+      timeline.getByText("Earlier reply 0", { exact: true }),
+    ).toBeInViewport();
+    await publish([
+      {
+        messageId: "reply-74",
+        content:
+          "Listening detail.\n\n".repeat(60) + "End of listening report.",
+      },
+    ]);
+    const last = timeline.getByText("End of listening report.", {
+      exact: true,
+    });
+    await expect(last).toBeAttached();
+    await timeline.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await expect(last).toBeInViewport({ ratio: 1 });
+  } finally {
+    await application.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test("supports a terminal-sized chat-only window", async () => {
   const { application, profile } = await launchIsolatedDesktop();
 

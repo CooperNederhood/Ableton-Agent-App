@@ -174,13 +174,21 @@ export function createIpcHandlers(
       service.hydrateActiveAgentHistory(instanceId),
     "agents:current-model": ({ instanceId }) =>
       service.getActiveAgentModel(instanceId),
-    "agents:send": ({ instanceId, message, context, agentMode, targetModel }) =>
+    "agents:send": ({
+      instanceId,
+      message,
+      context,
+      agentMode,
+      targetModel,
+      deliveryMode,
+    }) =>
       service.sendToActiveAgent(
         instanceId,
         message,
         context,
         agentMode ?? "interactive",
-        ...(targetModel ? [targetModel] : []),
+        targetModel,
+        deliveryMode,
       ),
     "agents:set-mode": ({ instanceId, mode }) =>
       service.setActiveAgentMode(instanceId, mode),

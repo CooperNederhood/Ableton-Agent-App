@@ -124,7 +124,10 @@ A few Workspace details worth knowing:
   tool calls, then the reply. The in-progress reply stays last, and the
   conversation follows new activity while you are scrolled to the end; scroll
   up to stop following, and sending a message resumes it.
-- **Composer.** Type a message or a slash command. While the slash menu is
+- **Composer.** While the agent is working, Enter steers its current task;
+  Shift+Enter inserts a new line. Click the clock immediately left of Stop to
+  queue the message for later instead. Stop still cancels the active work.
+  While the slash menu is
   open, Tab or Enter completes the highlighted command; Enter on a fully typed
   command such as `/yolo` runs it. The **Plan | Interactive**
   switch on top (or `/plan`, or Shift+Tab) changes the selected agent's mode.

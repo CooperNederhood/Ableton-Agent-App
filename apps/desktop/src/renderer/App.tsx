@@ -31,6 +31,7 @@ import {
 import type {
   ContextChip,
   DesktopApi,
+  MessageDeliveryMode,
   DesktopActiveAgent,
   DesktopAgentArtifactReviewRequest,
   DesktopAgentArtifactScope,
@@ -459,6 +460,7 @@ export async function sendComposerMessage(
   message: string,
   dispatch: DesktopDispatch,
   targetModel?: string,
+  deliveryMode?: MessageDeliveryMode,
 ): Promise<void> {
   if (message === "/plan") {
     const agent = selectedAgentInstance(state);
@@ -495,12 +497,8 @@ export async function sendComposerMessage(
   const agent = selectedAgentInstance(state);
   if (agent === undefined) throw new Error("No active agent is selected");
   const agentMode = agent.mode ?? "interactive";
-  if (agent.lifecycle !== "ready") {
-    throw new Error(
-      agent.lifecycle === "busy"
-        ? `${agent.label} is already working`
-        : `${agent.label} is ${agent.lifecycle}`,
-    );
+  if (agent.lifecycle !== "ready" && agent.lifecycle !== "busy") {
+    throw new Error(`${agent.label} is ${agent.lifecycle}`);
   }
   const submittedAt = Date.now();
   let invocation: SkillInvocation | undefined;
@@ -515,6 +513,9 @@ export async function sendComposerMessage(
     throw error;
   }
   if (invocation !== undefined) {
+    if (agent.lifecycle === "busy") {
+      throw new Error("Wait for this turn to finish before starting a skill.");
+    }
     const catalogSkill = state.agentCatalog.skills.find(
       ({ name }) => name === invocation.skillName,
     );
@@ -540,12 +541,15 @@ export async function sendComposerMessage(
     });
     return;
   }
+  const followup =
+    deliveryMode ?? (agent.lifecycle === "busy" ? "immediate" : undefined);
   const accepted = await desktop.agents.send(
     agent.id,
     message,
     contextForSelection(state),
     agentMode,
-    ...(targetModel ? [targetModel] : []),
+    followup ? undefined : targetModel,
+    followup,
   );
   dispatch({
     type: "user-message",
@@ -554,6 +558,7 @@ export async function sendComposerMessage(
     submittedAt,
     agentInstanceId: agent.id,
     agentMode,
+    ...(followup && { deliveryMode: followup }),
   });
 }
 
@@ -6288,6 +6293,13 @@ export function Timeline({
                 {item.agentMode === "plan" && (
                   <small className="message-mode">plan</small>
                 )}
+                {item.deliveryMode && (
+                  <small className="streaming-status">
+                    {item.deliveryMode === "enqueue"
+                      ? "Sent to queue"
+                      : "Sent to current task"}
+                  </small>
+                )}
                 <p className="message-plain-text">{item.content}</p>
               </>
             )}
@@ -8759,10 +8771,13 @@ export function DesktopComposer({
     );
   }
 
-  const submit = async (event: FormEvent): Promise<void> => {
+  const submit = async (
+    event: FormEvent,
+    deliveryMode?: MessageDeliveryMode,
+  ): Promise<void> => {
     event.preventDefault();
     const message = value.trim();
-    if (!message) return;
+    if (!message || submitting) return;
     onErrorChange("");
     setSubmitting(true);
     try {
@@ -8772,8 +8787,9 @@ export function DesktopComposer({
         message,
         dispatch,
         pending,
+        deliveryMode,
       );
-      onValueChange("");
+      if (composerRef.current?.value === value) onValueChange("");
     } catch (submitError) {
       const messageText =
         submitError instanceof Error
@@ -9631,7 +9647,10 @@ export function Composer({
   error?: string | undefined;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   onChange: (value: string) => void;
-  onSubmit: (event: FormEvent) => Promise<void>;
+  onSubmit: (
+    event: FormEvent,
+    deliveryMode?: MessageDeliveryMode,
+  ) => Promise<void>;
   modelPicker?: (disabled: boolean) => React.ReactNode;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
 }): React.JSX.Element {
@@ -9682,6 +9701,7 @@ export function Composer({
     );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing) return;
     if (slashSuggestions.length > 0) {
       const selectedEntry =
         slashSuggestions[selectedSuggestion] ?? slashSuggestions[0]!;
@@ -9796,7 +9816,7 @@ export function Composer({
               ))}
             </div>
           )}
-          {submitting ? (
+          {submitting && activeAgent?.lifecycle !== "busy" ? (
             <button
               className="composer-action-button primary"
               type="submit"
@@ -9807,15 +9827,37 @@ export function Composer({
               <ComposerActionIcon type="send" />
             </button>
           ) : activeBusy ? (
-            <button
-              type="button"
-              className="composer-action-button stop"
-              aria-label="Stop agent"
-              title="Stop agent"
-              onClick={() => void cancelWorkspaceAgent(window.desktop, state)}
-            >
-              <ComposerActionIcon type="stop" />
-            </button>
+            <>
+              {activeAgent?.lifecycle === "busy" && (
+                <button
+                  type="button"
+                  className="composer-action-button queue"
+                  aria-label="Queue message"
+                  title="Queue for later (Enter steers the current task)"
+                  disabled={
+                    submitting ||
+                    unavailable ||
+                    !value.trim() ||
+                    value.trimStart().startsWith("/")
+                  }
+                  onClick={(event) => void onSubmit(event, "enqueue")}
+                >
+                  <svg viewBox="0 0 18 18" aria-hidden="true">
+                    <circle cx="9" cy="9" r="6.4" />
+                    <path d="M9 5v4l2.7 1.6" />
+                  </svg>
+                </button>
+              )}
+              <button
+                type="button"
+                className="composer-action-button stop"
+                aria-label="Stop agent"
+                title="Stop agent"
+                onClick={() => void cancelWorkspaceAgent(window.desktop, state)}
+              >
+                <ComposerActionIcon type="stop" />
+              </button>
+            </>
           ) : (
             <button
               className="composer-action-button primary"

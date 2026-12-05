@@ -898,6 +898,8 @@ export const liveEventTriggerSchema = z.object({
 export type LiveEventTrigger = z.infer<typeof liveEventTriggerSchema>;
 export const MAX_AGENT_TRIGGER_HISTORY = 200;
 export const agentModeSchema = z.enum(["interactive", "plan"]);
+const messageDeliveryModeSchema = z.enum(["immediate", "enqueue"]);
+export type MessageDeliveryMode = z.infer<typeof messageDeliveryModeSchema>;
 export const agentPlanExitActionSchema = z.enum(["exit_only", "interactive"]);
 export type DesktopAgentMode = z.infer<typeof agentModeSchema>;
 
@@ -2247,6 +2249,7 @@ export const ipcSchemas = {
         context: z.array(contextChipSchema).max(20),
         agentMode: agentModeSchema.optional(),
         targetModel: z.string().trim().min(1).max(256).optional(),
+        deliveryMode: messageDeliveryModeSchema.optional(),
       })
       .strict(),
     response: z.object({ accepted: z.literal(true), messageId: z.string() }),
@@ -2861,6 +2864,7 @@ export interface DesktopApi {
       context: ContextChip[],
       agentMode?: AgentMode,
       targetModel?: string,
+      deliveryMode?: MessageDeliveryMode,
     ): Promise<{ accepted: true; messageId: string }>;
     setMode(
       instanceId: string,

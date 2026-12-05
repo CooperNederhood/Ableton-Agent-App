@@ -203,13 +203,6 @@ for (const path of [
 
 for (const [change, reason] of [
   [
-    (f) =>
-      f.handlers.identity(
-        JSON.stringify(identity("live_set tracks 0 devices 1")),
-      ),
-    "identity_changed_requires_reload",
-  ],
-  [
     (f) => f.handlers["identity-unavailable"](),
     "listener_placement_unavailable",
   ],
@@ -255,6 +248,40 @@ for (const [change, reason] of [
     await f.runtime.stop();
   });
 }
+
+test("moving the listener re-registers under its new placement once idle", async () => {
+  let state = "running";
+  const f = fixture({ controller: { snapshot: () => ({ state }) } });
+  f.start(identity("live_set tracks 0 devices 1"));
+  const moved = identity("live_set tracks 0 devices 2");
+  f.handlers.identity(JSON.stringify(moved));
+  f.tick();
+  assert.equal(f.clients.length, 1);
+  assert.equal(f.clients[0].stopping, false);
+
+  state = "idle";
+  f.tick();
+  assert.equal(f.clients[0].stopping, true);
+  assert.equal(f.clients.length, 2);
+  const next = f.clients[1];
+  assert.equal(next.listener.deviceCanonicalPath, moved.canonicalPath);
+  assert.notEqual(next.producer.producerId, f.clients[0].producer.producerId);
+  assert(
+    f.outputs.some(
+      (atoms) =>
+        atoms[0] === "diagnostic" &&
+        atoms[1] === "identity_changed_reconnecting",
+    ),
+  );
+  assert(
+    !f.outputs.some(
+      (atoms) => atoms[0] === "diagnostic" && /requires_reload/.test(atoms[1]),
+    ),
+  );
+  assert.doesNotThrow(() => next.config.onListenerControl({ action: "arm" }));
+  await f.runtime.stop();
+  assert.equal(next.stopping, true);
+});
 
 test("client close reasons reach the device diagnostic outlet before the disconnect", async () => {
   const f = fixture();
@@ -413,7 +440,7 @@ test("shutdown waits for genuine cleanup, is idempotent, and failed cleanup stay
   );
 });
 
-test("actual shared watcher fences deleted callbacks while metric placement changes require reload", async () => {
+test("actual shared watcher fences deleted callbacks and re-registers moved metric listeners", async () => {
   const f = fixture();
   const pending = new Set(),
     reports = [];
@@ -471,10 +498,12 @@ test("actual shared watcher fences deleted callbacks while metric placement chan
   tick();
   assert.equal(JSON.parse(reports.at(-1)[1]).canonicalPath, device.path);
   assert.equal(f.clients[0].stopping, true);
-  assert.equal(f.clients.length, 1);
+  assert.equal(f.clients.length, 2);
+  assert.equal(f.clients[1].listener.deviceCanonicalPath, device.path);
   device.id = 0;
   tick();
   assert.equal(reports.at(-1)[0], "identity-unavailable");
+  assert.equal(f.clients[1].stopping, true);
   const late = [...pending],
     count = reports.length;
   context.notifydeleted();

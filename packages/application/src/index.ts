@@ -1840,7 +1840,8 @@ function toAgentModelDescriptor(model: ModelInfo): AgentModelDescriptor {
   return {
     id: model.id,
     displayName: model.name,
-    policyState: model.policy?.state ?? "unconfigured",
+    // Listed models can be used without a policy; an explicit policy still applies.
+    policyState: model.policy?.state ?? "enabled",
     capabilities: {
       vision: model.capabilities?.supports?.vision === true,
       reasoningEffort: model.capabilities?.supports?.reasoningEffort === true,

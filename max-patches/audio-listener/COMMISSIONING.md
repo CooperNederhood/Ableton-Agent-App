@@ -19,7 +19,9 @@ retain source-integrity, immutable readback, epoch, timing, cancellation,
 reentrancy and wire coverage. Protected archived fixtures retain byte/commit
 provenance only; they are never current-runtime qualification.
 
-An identity, DSP or connection change invalidates the current runtime and
+A placement change (device move, track rename or reindex) re-registers the
+listener as a fresh producer under its new identity once no capture owns the
+native clock. A DSP or connection change invalidates the current runtime and
 requires reload; do not restore the retired automatic-reconnect capture path
 to satisfy historical tests. Offline passing results do not prove real-host
 timing or native readiness.

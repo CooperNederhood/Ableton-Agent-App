@@ -49,6 +49,7 @@ function createMetricRuntime({
     require("./audio_listener_metric_controller.js").createMetricController;
   protocol = protocol ?? require("./audio_listener_metric_protocol.js");
   let identity = null;
+  let relocatedIdentity = null;
   let dsp = null;
   let client = null;
   let controller = null;
@@ -121,6 +122,34 @@ function createMetricRuntime({
     controller?.dispose();
     client?.stop();
     output("diagnostic", reason);
+  }
+
+  // Moving the device, renaming its track, or inserting tracks above it
+  // changes the path-derived producer identity. Re-register under the new
+  // identity once no capture owns the native clock.
+  function relocate() {
+    if (!relocatedIdentity || blocked || closing || clockLease) return;
+    if (client?.listenerJob) return;
+    const state = controller?.snapshot().state;
+    if (
+      state &&
+      !["idle", "completed", "partial", "failed", "cancelled"].includes(state)
+    )
+      return;
+    const previousPath = identity.canonicalPath;
+    controller?.dispose();
+    client?.stop();
+    controller = null;
+    client = null;
+    identity = relocatedIdentity;
+    relocatedIdentity = null;
+    output(
+      "diagnostic",
+      "identity_changed_reconnecting",
+      previousPath,
+      identity.canonicalPath,
+    );
+    start();
   }
 
   function start() {
@@ -567,11 +596,13 @@ function createMetricRuntime({
       invalidate("invalid_producer_identity");
       return;
     }
-    if (identity && JSON.stringify(identity) !== JSON.stringify(next)) {
-      invalidate("identity_changed_requires_reload");
+    if (client && JSON.stringify(identity) !== JSON.stringify(next)) {
+      relocatedIdentity = next;
+      relocate();
       return;
     }
     identity = next;
+    relocatedIdentity = null;
     start();
   });
   maxApi.addHandler("identity-unavailable", () =>
@@ -740,6 +771,7 @@ function createMetricRuntime({
     if (!client && !blocked && !closing) start();
     controller?.tick();
     settle();
+    relocate();
   }, 25);
   timer?.unref?.();
 

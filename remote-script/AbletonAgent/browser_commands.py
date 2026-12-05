@@ -670,9 +670,12 @@ def _state_details(before, after, outcome):
 
 
 def load_item(context, params):
-    track = _resolve_track(context, params)
+    track = _resolve_track(context, params, allow_group=True)
     browser, item, item_summary = _resolve_expected_item(context, params)
     root = params["expectedItemRoot"]
+    group = bool(getattr(track, "is_foldable", False))
+    if group and root != "audio_effects":
+        raise ProtocolFailure("conflict", "Group tracks accept only supported Audio Effects items")
     if not item_summary["isLoadableDevice"]:
         raise ProtocolFailure(
             "conflict",
@@ -721,7 +724,7 @@ def load_item(context, params):
     before = _track_load_state(context, track, params)
     previous_selected_track = song_view.selected_track
     track_view = getattr(track, "view", None)
-    previous_device = getattr(track_view, "selected_device", None) if bundled_listener else None
+    previous_device = getattr(track_view, "selected_device", None) if bundled_listener or group else None
     load_error = None
     restore_error = None
     try:
@@ -730,7 +733,7 @@ def load_item(context, params):
             raise ProtocolFailure(
                 "conflict", "Ableton did not select the requested target track"
             )
-        if previous_device is not None and before_devices:
+        if (previous_device is not None or group) and before_devices:
             # A selected device inside a rack is not a top-level insertion point.
             song_view.select_device(before_devices[-1])
         browser.load_item(item)
@@ -764,6 +767,17 @@ def load_item(context, params):
         and before["deviceNames"][index] != after["deviceNames"][index]
     ]
     changed = bool(added) or bool(reconfigured_indices)
+    if group and load_error is None and restore_error is None and not (
+        len(after_devices) == len(before_devices) + 1
+        and len(added) == 1
+        and all(_same_lom_object(old, new) for old, new in zip(before_devices, after_devices))
+        and not reconfigured_indices
+    ):
+        raise ProtocolFailure(
+            "conflict",
+            "Could not verify an append to the group device chain; inspect the Set before retrying",
+            details=_state_details(before, after, "indeterminate"),
+        )
     if load_error is not None or restore_error is not None or not changed:
         outcome = "indeterminate" if changed else "not_observed"
         details = _state_details(before, after, outcome)

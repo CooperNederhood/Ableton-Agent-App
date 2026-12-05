@@ -164,8 +164,11 @@ Device and Browser `load-item` actions use the track identity from
 `ableton_tracks list`. Use `kind: "return"` with the index within return tracks;
 use `kind: "master"` without an index. Neither uses the selected track. After
 loading an effect, use the returned track name for the next operation: Live can
-rename a return automatically when its device chain changes. For
-`ableton_devices delete`, copy the exact `source` location used for a move.
+rename a return automatically when its device chain changes. For a Group Track
+(`isGroup: true`), use its regular-track identity and a supported item from
+`audio_effects`. `load-item` appends to the group's own top-level device chain,
+not to its member tracks or a selected rack. Read it back with `ableton_devices inspect`.
+For `ableton_devices delete`, copy the exact `source` location used for a move.
 Deletion requires destructive approval. Deleting a rack includes its contents;
 Live's remaining device order is checked before reporting success.
 

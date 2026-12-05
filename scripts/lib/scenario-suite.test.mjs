@@ -24,6 +24,27 @@ describe("scenario suite selection", () => {
     ]);
   });
 
+  it("only includes private fixture scenarios when explicitly selected", () => {
+    const privateGroup = {
+      id: "private",
+      scenarios: ["private-edit"],
+      optIn: true,
+    };
+    const mixed = { ...suite, groups: [...suite.groups, privateGroup] };
+    expect(selectScenarioGroups(mixed)).toEqual(suite.groups);
+    expect(selectScenarioGroups(mixed, { resumeFrom: "connection" })).toEqual(
+      suite.groups,
+    );
+    for (const selection of [
+      { group: "private" },
+      { scenario: "private-edit" },
+      { resumeFrom: "private-edit" },
+    ])
+      expect(selectScenarioGroups(mixed, selection)).toEqual([
+        { id: "private", scenarios: ["private-edit"] },
+      ]);
+  });
+
   it("resumes from a scenario while retaining later groups", () => {
     expect(selectScenarioGroups(suite, { resumeFrom: "browser" })).toEqual([
       { id: "inspection", scenarios: ["browser"] },

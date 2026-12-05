@@ -130,6 +130,11 @@
         "native-source-session-override",
         "native-source-explicit-return"
       ]
+    },
+    {
+      "id": "private-group-effects",
+      "optIn": true,
+      "scenarios": ["orchestra-group-glue-compressor"]
     }
   ]
 }

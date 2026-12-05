@@ -358,9 +358,9 @@ def _validate_track_target(params, extra_keys=()):
         return "Exact regular/return track index, or master without an index, and track identity required"
 
 
-def _resolve_track(context, params):
+def _resolve_track(context, params, allow_group=False):
     track = _resolve_core_track(context, _device_track_target(params))
-    if getattr(track, "is_foldable", False):
+    if not allow_group and getattr(track, "is_foldable", False):
         raise ProtocolFailure("conflict", "Group tracks are not supported by this operation")
     return track
 
@@ -453,7 +453,7 @@ def _instrument_tree(context, target, devices):
 
 
 def inspect_devices(context, params):
-    track = _resolve_track(context, params)
+    track = _resolve_track(context, params, allow_group=not params.get("includeInstrumentTree"))
     devices = getattr(track, "devices", ())
     offset = params["offset"]
     limit = params["limit"]

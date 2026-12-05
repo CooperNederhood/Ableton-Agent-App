@@ -4020,6 +4020,49 @@ class BrowserCommandTests(unittest.TestCase):
     def execute(self, command, params=None):
         return self.registry.get(command).execute(self.context, params or {})
 
+    def group_load(self, root="audio_effects", query="Echo"):
+        track = self.context.song.tracks[0]
+        track.is_foldable = True
+        summary = self.execute("tracks.inspect", {"action": "list"})["tracks"][0]
+        target = {"index": 0, "expectedName": track.name, "expectedReference": summary["reference"]}
+        item = self.execute("browser.search", {"query": query, "roots": [root]})["items"][0]
+        return target, dict(target, **{"expectedItem" + key.title(): item[key]
+                                       for key in ("reference", "root", "path", "name", "uri")})
+
+    def test_group_load_appends_to_empty_and_occupied_top_level_chain(self):
+        song = self.context.song
+        group, child = song.tracks
+        song.view.selected_track = child
+        group.devices = []
+        child_devices = list(child.devices)
+        target, params = self.group_load()
+        self.execute("browser.load_item", params)
+        nested = FakeDevice("Nested EQ")
+        group.view = mock.Mock(selected_device=nested)
+        prior = group.devices[-1]
+        song.view.select_device = mock.Mock()
+        loaded = self.execute("browser.load_item", params)
+        self.assertEqual(song.view.select_device.call_args_list, [mock.call(prior), mock.call(nested)])
+        devices = self.execute("devices.inspect", dict(target, offset=0, limit=8))["devices"]
+        self.assertIs(group.devices[0], prior)
+        self.assertEqual(len(devices), 2)
+        self.assertEqual(loaded["addedDevices"], devices[1:])
+        self.assertIs(song.view.selected_track, child)
+        self.assertEqual(child.devices, child_devices)
+
+    def test_group_load_rejects_instrument_and_detects_non_append(self):
+        group = self.context.song.tracks[0]
+        _, params = self.group_load("instruments", "operator")
+        before = list(group.devices)
+        with self.assertRaisesRegex(ProtocolFailure, "Audio Effects"):
+            self.execute("browser.load_item", params)
+        self.assertEqual(group.devices, before)
+        _, params = self.group_load()
+        self.context.song.view.select_device = mock.Mock()
+        self.context.application.browser.load_item = lambda item: group.devices.insert(0, FakeDevice(item.name))
+        with self.assertRaisesRegex(ProtocolFailure, "append"):
+            self.execute("browser.load_item", params)
+
     def test_return_and_master_load_edit_move_delete_without_touching_selected_track(self):
         song = self.context.song
         selected = song.view.selected_track

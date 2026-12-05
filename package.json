@@ -41,6 +41,7 @@
     "live:agent-smoke": "node scripts/agent-smoke.mjs",
     "live:acceptance": "node scripts/acceptance.mjs run",
     "live:acceptance:signature-lfo": "SIGNATURE_LFO_ACCEPTANCE=1 playwright test --project=signature-lfo",
+    "live:acceptance:orchestra-group": "ORCHESTRA_GROUP_ACCEPTANCE=1 playwright test --project=orchestra-group",
     "live:acceptance:suite": "node scripts/acceptance.mjs suite",
     "live:acceptance:verify": "node scripts/acceptance.mjs verify",
     "live:ux-host": "node scripts/live-ux-host.mjs",

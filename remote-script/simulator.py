@@ -3340,6 +3340,8 @@ def handle(request, token, state):
         track, error = _sim_resolve_track(state, params)
         if error:
             return failure(request, error, "Could not resolve browser target")
+        if track.get("isGroup") and root != "audio_effects":
+            return failure(request, "conflict", "Group tracks accept only supported Audio Effects items")
         if root in (
             "drums",
             "instruments",

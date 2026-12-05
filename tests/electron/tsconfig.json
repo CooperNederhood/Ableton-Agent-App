@@ -10,6 +10,7 @@
     "agent-history.spec.ts",
     "packaged-desktop.spec.ts",
     "signature-lfo.spec.ts",
+    "orchestra-group.spec.ts",
     "packaged-cleanup.ts",
     "packaged-paths.ts",
     "acceptance-source.ts",

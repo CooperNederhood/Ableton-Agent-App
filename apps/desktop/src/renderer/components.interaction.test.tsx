@@ -2871,6 +2871,70 @@ describe("desktop component interactions", () => {
     );
   });
 
+  it("steers on Enter and queues from the clock without stopping the active agent", async () => {
+    const send = vi
+      .fn()
+      .mockResolvedValue({ accepted: true, messageId: "followup" });
+    Object.defineProperty(window, "desktop", {
+      configurable: true,
+      value: desktopApi({ send }),
+    });
+    const state = rendererState();
+    state.sessions[0]!.activeAgents = [activeAgent({ lifecycle: "busy" })];
+    await act(async () =>
+      root.render(
+        <DesktopComposer
+          state={state}
+          value="Use the kick"
+          composerRef={createRef()}
+          dispatch={vi.fn()}
+          error=""
+          onValueChange={vi.fn()}
+          onErrorChange={vi.fn()}
+        />,
+      ),
+    );
+    const input = container.querySelector("textarea")!;
+    const enter = (shiftKey: boolean) =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          shiftKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await act(async () => {
+      enter(true);
+    });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      enter(false);
+    });
+    expect(send).toHaveBeenLastCalledWith(
+      agentId,
+      "Use the kick",
+      [],
+      "interactive",
+      undefined,
+      "immediate",
+    );
+    const clock = container.querySelector('[aria-label="Queue message"]')!;
+    expect(clock.nextElementSibling?.getAttribute("aria-label")).toBe(
+      "Stop agent",
+    );
+    await clickAria(container, "Queue message");
+    expect(send).toHaveBeenLastCalledWith(
+      agentId,
+      "Use the kick",
+      [],
+      "interactive",
+      undefined,
+      "enqueue",
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it("stages the destination in the composer without sending or editing the definition", async () => {
     const send = vi
       .fn()
@@ -2906,6 +2970,7 @@ describe("desktop component interactions", () => {
       [],
       "interactive",
       "model-b",
+      undefined,
     );
     expect(saveDefinition).not.toHaveBeenCalled();
   });

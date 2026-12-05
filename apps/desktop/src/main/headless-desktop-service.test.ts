@@ -4447,6 +4447,53 @@ describe("desktop adapter over the shared application", () => {
     await service.stop();
   });
 
+  it("delivers follow-ups against the running agent without replacing its active turn", async () => {
+    const { service, application, agent } = await harness({
+      agent: { block: true },
+    });
+    await service.start();
+    const [instance] = await service.listActiveAgents();
+    const id = instance!.id;
+    const delivery = vi
+      .spyOn(application, "deliverManagedAgentMessage")
+      .mockResolvedValue();
+    try {
+      await service.sendToActiveAgent(id, "First");
+      for (const mode of ["immediate", "enqueue"] as const) {
+        await expect(
+          service.sendToActiveAgent(
+            id,
+            "Follow up",
+            [],
+            "interactive",
+            undefined,
+            mode,
+          ),
+        ).resolves.toMatchObject({ accepted: true });
+        expect(delivery).toHaveBeenLastCalledWith(id, "Follow up", mode);
+      }
+      expect(agent.managedPrompts.get(id)).toEqual(["First"]);
+      expect((await service.listActiveAgents())[0]?.lifecycle).toBe("busy");
+      delivery.mockRejectedValueOnce(new Error("Delivery failed"));
+      await expect(
+        service.sendToActiveAgent(
+          id,
+          "Retry",
+          [],
+          "interactive",
+          undefined,
+          "immediate",
+        ),
+      ).rejects.toThrow("Delivery failed");
+    } finally {
+      agent.release();
+      await vi.waitFor(async () =>
+        expect((await service.listActiveAgents())[0]?.lifecycle).toBe("ready"),
+      );
+      await service.stop();
+    }
+  });
+
   it("rejects overlapping sends and surfaces turn failures", async () => {
     const { service, agent, events } = await harness({
       agent: { block: true },

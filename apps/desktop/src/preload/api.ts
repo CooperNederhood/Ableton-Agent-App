@@ -138,6 +138,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
         context,
         agentMode = "interactive",
         targetModel,
+        deliveryMode,
       ) =>
         invoke("agents:send", {
           instanceId,
@@ -145,6 +146,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
           context,
           agentMode,
           ...(targetModel && { targetModel }),
+          ...(deliveryMode && { deliveryMode }),
         }),
       setMode: (instanceId, mode) =>
         invoke("agents:set-mode", { instanceId, mode }),

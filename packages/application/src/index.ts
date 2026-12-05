@@ -469,6 +469,12 @@ export interface AgentService
     agentMode?: AgentMode,
     modelSwitch?: ChatModelSwitch,
   ): Promise<string>;
+  /** Admits a follow-up without starting a second turn-completion listener. */
+  deliverManagedAgentMessage?(
+    instanceId: string,
+    prompt: string,
+    mode: "immediate" | "enqueue",
+  ): Promise<void>;
   /** Explicitly invokes one configured skill for a managed agent instance. */
   invokeManagedAgentSkill?(
     instanceId: string,
@@ -751,7 +757,11 @@ interface CopilotSessionAdapter {
     model: string,
     options?: { reasoningEffort?: AgentReasoningEffort },
   ): Promise<void>;
-  send(options: { prompt: string; agentMode?: AgentMode }): Promise<string>;
+  send(options: {
+    prompt: string;
+    agentMode?: AgentMode;
+    mode?: "immediate" | "enqueue";
+  }): Promise<string>;
   abort(): Promise<void>;
   disconnect(): Promise<void>;
   on(listener: (event: SessionEvent) => void): () => void;
@@ -1549,6 +1559,7 @@ interface PendingListeningApproval {
 }
 
 interface InstrumentedTurn {
+  onPromptSent?: (turn?: InstrumentedTurn) => void;
   modelSwitchCancelled?: boolean;
   compacting?: boolean;
   id: string;
@@ -1596,6 +1607,7 @@ interface ManagedSessionState {
   activeAgentMode: AgentMode | undefined;
   preparedContextListener: AgentEventListener | undefined;
   activeTurn: InstrumentedTurn | undefined;
+  userTurnReady?: Promise<InstrumentedTurn | undefined>;
   automaticDrainScheduled: boolean;
   readonly pendingAutomatic: Map<string, PendingAutomaticTurn>;
   readonly operations: Map<string, ObservedOperation>;
@@ -7198,6 +7210,7 @@ export class CopilotAgentService implements AgentService {
       if (initialOutcome.kind === "completed") {
         response = initialOutcome.response;
       } else {
+        turn.onPromptSent?.(turn);
         const completedOutcome = await Promise.race([
           completion.promise.then(
             (completedResponse) => ({
@@ -7422,6 +7435,16 @@ export class CopilotAgentService implements AgentService {
     turn?: InstrumentedTurn,
   ): Promise<T> {
     state.queuedTurns += 1;
+    // Desktop admits the turn before skill preparation or a model switch finishes.
+    // A follow-up must not reach the SDK ahead of the original prompt.
+    const ready =
+      state.exposeInstanceId &&
+      (turn?.origin === "user" || turn?.origin === "skill")
+        ? new Promise<InstrumentedTurn | undefined>((resolve) => {
+            turn.onPromptSent = resolve;
+          })
+        : undefined;
+    if (ready) state.userTurnReady = ready;
     if (turn !== undefined) {
       this.#recordRuntime(
         state,
@@ -7461,6 +7484,8 @@ export class CopilotAgentService implements AgentService {
         }
         throw error;
       } finally {
+        turn?.onPromptSent?.();
+        if (ready && state.userTurnReady === ready) delete state.userTurnReady;
         state.queuedTurns -= 1;
       }
     };
@@ -7520,6 +7545,54 @@ export class CopilotAgentService implements AgentService {
       },
       turn,
     );
+  }
+
+  public async deliverManagedAgentMessage(
+    instanceId: string,
+    prompt: string,
+    mode: "immediate" | "enqueue",
+  ): Promise<void> {
+    const state = this.#requireManagedState(instanceId);
+    const turn = await state.userTurnReady;
+    const attribution = { trace: turn?.trace };
+    this.#recordRuntime(
+      state,
+      "agent.message.delivery.started",
+      { mode },
+      attribution,
+    );
+    try {
+      if (
+        !state.session ||
+        !turn ||
+        turn !== state.activeTurn ||
+        turn.modelSwitchCancelled
+      ) {
+        throw new Error(
+          "The current turn ended before delivery. Send your message again.",
+        );
+      }
+      const agentMode = state.activeAgentMode;
+      const messageId = await state.session.send({
+        prompt: composeAgentTurnPrompt(prompt, agentMode),
+        mode,
+        ...(agentMode && { agentMode }),
+      });
+      this.#recordRuntime(
+        state,
+        "agent.message.delivery.completed",
+        { mode, messageId },
+        attribution,
+      );
+    } catch (error) {
+      this.#recordRuntime(
+        state,
+        "agent.message.delivery.failed",
+        { mode, error: error instanceof Error ? error.message : String(error) },
+        attribution,
+      );
+      throw error;
+    }
   }
 
   public async resolveManagedAgentArtifactReview(
@@ -8044,6 +8117,7 @@ export class HeadlessApplication {
       | "reconfigureManagedAgent"
       | "deactivateManagedAgent"
       | "sendToManagedAgent"
+      | "deliverManagedAgentMessage"
       | "invokeManagedAgentSkill"
       | "cancelManagedAgent"
       | "getManagedAgentSessionId"
@@ -8237,6 +8311,18 @@ export class HeadlessApplication {
       prompt,
       agentMode,
       ...(modelSwitch ? [modelSwitch] : []),
+    );
+  }
+
+  public deliverManagedAgentMessage(
+    instanceId: string,
+    prompt: string,
+    mode: "immediate" | "enqueue",
+  ): Promise<void> {
+    return this.#requireManagedAgentMethod("deliverManagedAgentMessage")(
+      instanceId,
+      prompt,
+      mode,
     );
   }
 

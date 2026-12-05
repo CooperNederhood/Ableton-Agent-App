@@ -1766,6 +1766,78 @@ describe("CopilotAgentService managed sessions", () => {
     await service.stop();
   });
 
+  it("admits steering and queued messages on the same session before the user turn finishes", async () => {
+    const session = createFakeSession("mix-session");
+    const admitted = deferred<string>();
+    session.send
+      .mockReturnValueOnce(admitted.promise)
+      .mockResolvedValueOnce("steer-id")
+      .mockResolvedValueOnce("queue-id");
+    const service = new CopilotAgentService(
+      baseOptions({
+        clientFactory: () => ({
+          createSession: vi
+            .fn()
+            .mockResolvedValueOnce(createFakeSession("default"))
+            .mockResolvedValueOnce(session),
+          resumeSession: vi.fn(),
+          stop: vi.fn(),
+        }),
+      }),
+    );
+    await service.start();
+    await service.createManagedAgent(configuration("mix"));
+    const turn = service.sendToManagedAgent("mix", "Listen", "interactive");
+    try {
+      const steer = service.deliverManagedAgentMessage(
+        "mix",
+        "Only the kick",
+        "immediate",
+      );
+      await vi.waitFor(() => expect(session.send).toHaveBeenCalledTimes(1));
+      admitted.resolve("first-id");
+      await steer;
+      await service.deliverManagedAgentMessage(
+        "mix",
+        "Check the bass next",
+        "enqueue",
+      );
+      expect(session.send.mock.calls.map(([options]) => options)).toEqual([
+        { prompt: "Listen", agentMode: "interactive" },
+        {
+          prompt: "Only the kick",
+          agentMode: "interactive",
+          mode: "immediate",
+        },
+        {
+          prompt: "Check the bass next",
+          agentMode: "interactive",
+          mode: "enqueue",
+        },
+      ]);
+      expect(session.abort).not.toHaveBeenCalled();
+    } finally {
+      session.emit(
+        assistantMessage(
+          "final",
+          "reply",
+          "Finished",
+          new Date().toISOString(),
+        ),
+      );
+      session.emit({
+        type: "session.idle",
+        id: "idle",
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        ephemeral: true,
+        data: { mode: "interactive" },
+      });
+      await turn;
+      await service.stop();
+    }
+  });
+
   it("orders deactivation after an in-progress reconfiguration", async () => {
     const defaultSession = createFakeSession("default-session");
     const originalSession = createFakeSession("managed-sdk");

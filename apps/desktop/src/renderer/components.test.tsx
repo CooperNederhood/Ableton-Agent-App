@@ -798,6 +798,8 @@ describe("desktop components", () => {
       "Inspect the drums",
       state.context,
       "interactive",
+      undefined,
+      undefined,
     );
     expect(setContext).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledWith(secondAgentId);
@@ -966,12 +968,16 @@ describe("desktop components", () => {
         "First",
         [{ id: "track:1", kind: "track", label: "Drums" }],
         "interactive",
+        undefined,
+        undefined,
       ],
       [
         secondAgentId,
         "Second",
         [{ id: "track:2", kind: "track", label: "Bass" }],
         "interactive",
+        undefined,
+        undefined,
       ],
     ]);
   });

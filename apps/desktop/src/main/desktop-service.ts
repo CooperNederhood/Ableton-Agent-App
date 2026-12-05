@@ -51,6 +51,7 @@ import type {
   DesktopAgentModel,
   DesktopCopilotAuthStatus,
   DesktopAgentMode,
+  MessageDeliveryMode,
   DesktopAgentArtifactReviewResolution,
   DesktopAgentArtifactReviewResult,
   DesktopPlanArtifactSnapshot,
@@ -150,6 +151,7 @@ export interface DesktopService {
     context?: ContextChip[],
     agentMode?: DesktopAgentMode,
     targetModel?: string,
+    deliveryMode?: MessageDeliveryMode,
   ): Promise<{ accepted: true; messageId: string }>;
   getActiveAgentModel(instanceId: string): Promise<string | null>;
   setActiveAgentMode(

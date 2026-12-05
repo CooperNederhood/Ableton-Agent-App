@@ -117,6 +117,7 @@ import {
   type DesktopAgentModel,
   type DesktopCopilotAuthStatus,
   type DesktopAgentMode,
+  type MessageDeliveryMode,
   type DesktopAgentArtifactReviewResolution,
   type DesktopAgentArtifactReviewResult,
   type DesktopPlanArtifactSnapshot,
@@ -1705,33 +1706,38 @@ export class HeadlessDesktopService implements DesktopService {
     context: ContextChip[] = [],
     agentMode: DesktopAgentMode = "interactive",
     targetModel?: string,
+    deliveryMode?: MessageDeliveryMode,
   ): Promise<{ accepted: true; messageId: string }> {
     this.#assertSendAvailable();
     const messageId = randomUUID();
     await this.#waitForLiveSetOwnershipTransitions(messageId);
     this.#assertAccepting();
-    const send = () => {
-      const prompt = composeAgentPrompt(
-        message,
-        this.#withPinnedContext(context),
+    const prompt = composeAgentPrompt(
+      message,
+      this.#withPinnedContext(context),
+    );
+    const target = this.#captureActiveAgentTarget(instanceId);
+    if (deliveryMode && this.#managedTurns.has(instanceId)) {
+      this.#resolveActiveAgentTarget(target);
+      await this.#application.deliverManagedAgentMessage(
+        instanceId,
+        prompt,
+        deliveryMode,
       );
-      const target = this.#captureActiveAgentTarget(instanceId);
-      return this.#beginManagedTurn(
-        target,
-        () =>
-          this.#application.sendToManagedAgent(
-            instanceId,
-            prompt,
-            agentMode,
-            ...(targetModel
-              ? [this.#chatModelSwitch(target, targetModel)]
-              : []),
-          ),
-        undefined,
-        messageId,
-      );
-    };
-    return send();
+      return { accepted: true, messageId };
+    }
+    return this.#beginManagedTurn(
+      target,
+      () =>
+        this.#application.sendToManagedAgent(
+          instanceId,
+          prompt,
+          agentMode,
+          ...(targetModel ? [this.#chatModelSwitch(target, targetModel)] : []),
+        ),
+      undefined,
+      messageId,
+    );
   }
 
   public setActiveAgentMode(

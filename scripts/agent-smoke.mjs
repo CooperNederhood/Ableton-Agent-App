@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, writeFile, stat } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { cp, mkdir, readFile, rm, writeFile, stat } from "node:fs/promises";
+import { dirname, extname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   describeScenarioError as describeError,
@@ -23,6 +23,7 @@ import {
   shouldRetryAgentScenario,
 } from "./lib/scenario-evidence.mjs";
 import { createIsolatedScenarioSession } from "./lib/scenario-session.mjs";
+import { checkGroupEffectAppend } from "./lib/orchestra-group-smoke.mjs";
 import {
   SCENARIO_RECEIPT_VERSION,
   finalizeScenarioRecord,
@@ -90,6 +91,8 @@ let failed = false;
 let activeGroup;
 let activeScenario;
 let activeScenarioPhase;
+let privateProject;
+let privateFixturePath;
 try {
   const suite = await loadScenarioSuite();
   const selectedGroups = selectScenarioGroups(suite, evidence.selection);
@@ -149,6 +152,31 @@ try {
     inputV4: option("native-v4-fixture-input"),
     inputV5: option("native-v5-fixture-input"),
   });
+  if (selectedGroups.some(({ id }) => id === "private-group-effects")) {
+    if (hasFlag("computer-use"))
+      throw new Error(
+        "The group-effect fixture requires the exact-PID shell launch path",
+      );
+    const source = option("group-effect-fixture");
+    if (!source || extname(source).toLowerCase() !== ".als")
+      throw new Error(
+        "Provide the private Live Set with --group-effect-fixture <file.als>",
+      );
+    const project = resolve(
+      ".test-artifacts",
+      `group-effect-${evidence.runId} Project`,
+    );
+    await mkdir(dirname(project), { recursive: true });
+    await mkdir(project, { mode: 0o700 });
+    privateProject = project;
+    await mkdir(resolve(project, "Ableton Project Info"));
+    privateFixturePath = resolve(project, "Group Effect.als");
+    await cp(resolve(source), privateFixturePath, {
+      dereference: true,
+      force: false,
+      errorOnExist: true,
+    });
+  }
   await controller.assertNoPreExistingLive();
   if (!hasFlag("skip-build")) {
     const build = await runProcess("pnpm", ["build"], { timeoutMs: 600_000 });
@@ -229,7 +257,8 @@ try {
       }
       continue;
     }
-    let fixturePath;
+    let fixturePath =
+      group === "private-group-effects" ? privateFixturePath : undefined;
     if (group === "modulation") {
       const { buildSignatureLfo, lfoDeviceFile } =
         await import("./signature-lfo-device.mjs");
@@ -284,6 +313,7 @@ try {
       controller,
       evidence,
       hasFlag("computer-use") ? 600_000 : 120_000,
+      group === "private-group-effects" ? fixturePath : undefined,
     );
     let groupPassed = true;
     for (const manifest of scenarios) {
@@ -308,6 +338,7 @@ try {
       if (
         manifest.execution === "live-event-runtime" ||
         manifest.execution === "capability-surface" ||
+        manifest.execution === "group-effect-runtime" ||
         manifest.execution === "cue-point-runtime" ||
         manifest.execution === "routing-runtime"
       ) {
@@ -317,8 +348,10 @@ try {
         const result =
           manifest.execution === "live-event-runtime"
             ? await runLiveEventRuntimeScenario(manifest, environment)
-            : manifest.execution === "capability-surface"
-              ? await runCapabilitySurfaceScenario(manifest, environment)
+            : ["capability-surface", "group-effect-runtime"].includes(
+                  manifest.execution,
+                )
+              ? await runDirectCheckScenario(manifest, environment, fixturePath)
               : manifest.execution === "cue-point-runtime"
                 ? await runCuePointRuntimeScenario(manifest, environment)
                 : await runRoutingRuntimeScenario(manifest, environment);
@@ -453,7 +486,7 @@ try {
     }
 
     if (groupPassed) {
-      await cleanupOwnedLive(false);
+      await cleanupOwnedLive(group === "private-group-effects");
       if (group === "modulation" && hasFlag("verify-saved-mapping")) {
         await controller.launch(applicationPath, undefined, { fixturePath });
         await waitForBridge(environment, controller, evidence, 120_000);
@@ -555,6 +588,8 @@ try {
 } finally {
   try {
     await controller.close();
+    if (privateProject)
+      await rm(privateProject, { recursive: true, force: true });
   } catch (error) {
     failed = true;
     evidence.cleanupError ??= describeError(error);
@@ -735,6 +770,7 @@ async function loadManifest(id) {
     manifest.execution !== undefined &&
     manifest.execution !== "live-event-runtime" &&
     manifest.execution !== "capability-surface" &&
+    manifest.execution !== "group-effect-runtime" &&
     manifest.execution !== "cue-point-runtime" &&
     manifest.execution !== "routing-runtime" &&
     manifest.execution !== "native-listening-runtime"
@@ -746,6 +782,7 @@ async function loadManifest(id) {
   if (
     (manifest.execution === "live-event-runtime" ||
       manifest.execution === "capability-surface" ||
+      manifest.execution === "group-effect-runtime" ||
       manifest.execution === "cue-point-runtime" ||
       manifest.execution === "routing-runtime") &&
     (!Number.isInteger(manifest.timeoutMs) ||
@@ -757,7 +794,7 @@ async function loadManifest(id) {
   return manifest;
 }
 
-async function loadNativeDevicePair(app, track, name, className) {
+async function findNativeAudioEffect(app, name) {
   const search = await app.searchBrowser({
     query: name,
     roots: ["audio_effects"],
@@ -775,7 +812,11 @@ async function loadNativeDevicePair(app, track, name, className) {
   );
   if (matches.length !== 1)
     throw new Error(`Expected one native ${name} Browser item`);
-  const [item] = matches;
+  return matches[0];
+}
+
+async function loadNativeDevicePair(app, track, name, className) {
+  const item = await findNativeAudioEffect(app, name);
   for (let n = 0; n < 2; n++) {
     await app.loadBrowserItem({
       ...track,
@@ -1508,7 +1549,7 @@ async function runCuePointRuntimeScenario(manifest, environment) {
   };
 }
 
-async function runCapabilitySurfaceScenario(manifest, environment) {
+async function runDirectCheckScenario(manifest, environment, fixturePath) {
   const { createAgentRuntime, resolveAbletonSettingsFromEnvironment } =
     await import("../packages/runtime/dist/index.js");
   const runtime = createAgentRuntime({
@@ -1518,25 +1559,49 @@ async function runCapabilitySurfaceScenario(manifest, environment) {
   let stopError;
   try {
     await runtime.application.start({ startAgent: false });
-    const status = await runtime.application.getStatus();
-    const capabilities = await runtime.ableton.getCapabilities();
-    const requirement = manifest.assertions.find(
-      ({ type }) => type === "connection-capabilities",
-    );
-    const requiredCapabilities = requirement?.requiredCapabilities ?? [];
-    const missing = requiredCapabilities.filter(
-      (capability) => capabilities.capabilities[capability] !== true,
-    );
-    assertions.push({
-      assertion: "connection-capabilities",
-      passed: status.state === "connected" && missing.length === 0,
-      evidence: {
-        status,
-        selectedProtocolVersion: capabilities.selectedProtocolVersion,
-        requiredCapabilities,
-        missing,
-      },
-    });
+    if (manifest.execution === "group-effect-runtime") {
+      const expectedSetId = createHash("sha256")
+        .update(fixturePath)
+        .digest("hex")
+        .slice(0, 24);
+      const assertOwned = async () => {
+        await controller.validateOwnership();
+        if (
+          (await runtime.ableton.getLiveIdentity()).liveSetId !== expectedSetId
+        )
+          throw new Error(
+            "Refusing to edit outside the staged group-effect Set",
+          );
+      };
+      await assertOwned();
+      const item = await findNativeAudioEffect(
+        runtime.ableton,
+        "Glue Compressor",
+      );
+      assertions.push(
+        await checkGroupEffectAppend(runtime.ableton, item, assertOwned),
+      );
+    } else {
+      const status = await runtime.application.getStatus();
+      const capabilities = await runtime.ableton.getCapabilities();
+      const requirement = manifest.assertions.find(
+        ({ type }) => type === "connection-capabilities",
+      );
+      const requiredCapabilities = requirement?.requiredCapabilities ?? [];
+      const missing = requiredCapabilities.filter(
+        (capability) => capabilities.capabilities[capability] !== true,
+      );
+      assertions.push({
+        assertion: "connection-capabilities",
+        passed: status.state === "connected" && missing.length === 0,
+        evidence: {
+          status,
+          selectedProtocolVersion: capabilities.selectedProtocolVersion,
+          requiredCapabilities,
+          missing,
+        },
+      });
+    }
   } catch (error) {
     assertions.push({
       assertion: "scenario-execution",
@@ -1799,6 +1864,7 @@ async function waitForBridge(
   liveController,
   runEvidence,
   timeoutMs = 120_000,
+  fixturePath,
 ) {
   const deadline = Date.now() + timeoutMs;
   let lastError = "";
@@ -1824,7 +1890,12 @@ async function waitForBridge(
       environment,
       10_000,
     );
-    if (status.status === 0 && status.json?.healthy === true) return;
+    if (
+      status.status === 0 &&
+      status.json?.healthy === true &&
+      (!fixturePath || (await liveController.hasLoadedFixture(fixturePath)))
+    )
+      return;
     lastError = status.stderr || status.stdout;
     await new Promise((resolve_) => setTimeout(resolve_, 1_000));
   }

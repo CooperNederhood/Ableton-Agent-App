@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "id": "orchestra-group-glue-compressor",
+  "group": "private-group-effects",
+  "execution": "group-effect-runtime",
+  "timeoutMs": 60000,
+  "assertions": [{ "type": "orchestra-group-glue-compressor" }]
+}

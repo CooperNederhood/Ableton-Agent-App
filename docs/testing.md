@@ -80,6 +80,19 @@ scenarios start from a fresh default Set; `native-*` listening scenarios need a
 prepared fixture passed on the command line (the runner tells you which flag).
 The JSON receipt and traces go to `.test-artifacts/agent-smoke/`.
 
+The opt-in `orchestra-group-glue-compressor` capability check needs a private
+Live 11 `.als` with the empty `Ambient-orchestra` group and its other tracks.
+On an available Live host, run:
+
+```bash
+pnpm live:agent-smoke --scenario orchestra-group-glue-compressor --group-effect-fixture "$PRIVATE_ORCHESTRA_SET"
+```
+
+Set `PRIVATE_ORCHESTRA_SET` to the local Set file. The runner opens only a
+disposable copy, not the input. This device-chain check doesn't copy samples
+or require audio playback. It loads the stock effect twice and checks the
+group and every other top-level device chain after each load.
+
 ## User-message acceptance
 
 This is the closest thing to a real user. `scripts/acceptance.mjs` launches its
@@ -94,6 +107,15 @@ pnpm test:acceptance:validate --scenario <id>   # check scenario + fixture files
 pnpm live:acceptance --scenario <id>            # run one
 pnpm live:acceptance:suite                      # run the qualification suite
 ```
+
+**Group effect (private fixture):** After `pnpm desktop:dist`, quit Live and
+Signature, then run `ORCHESTRA_GROUP_SET="/path/to/orchestra-groups.als" pnpm live:acceptance:orchestra-group`.
+This opt-in case needs Live 11, its configured Remote Script, and an authenticated
+Default agent. It opens only a disposable copy of the explicitly supplied Set.
+It sends “Add Glue Compressor to the Ambient-orchestra group.”, approves only
+the exact native browser load, and checks the group's new device, every other
+track's device chain, selection, and fold state directly in Live after Desktop
+closes. The Set is not part of the repository or the run receipt.
 
 **Signature LFO:** Run `pnpm live:acceptance:signature-lfo` separately from
 the listening suite. It needs a current `pnpm desktop:dist` package containing

@@ -45,6 +45,8 @@ export function selectScenarioGroups(
         resumeReached = id === resumeFrom;
         if (!resumeReached) continue;
       }
+      if (entry.optIn && !group && !requested.has(id) && resumeFrom !== id)
+        continue;
       if (requested.size > 0 && !requested.has(id)) continue;
       groupScenarios.push(id);
     }

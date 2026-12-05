@@ -7,6 +7,16 @@ export default defineConfig({
   workers: 1,
   reporter: [["list"]],
   projects: [
+    ...(process.env.ORCHESTRA_GROUP_ACCEPTANCE === "1"
+      ? [
+          {
+            name: "orchestra-group",
+            testMatch: /orchestra-group\.spec\.ts$/u,
+            tsconfig: "./tsconfig.test-runtime.json",
+            use: { trace: "off" as const },
+          },
+        ]
+      : []),
     ...(process.env.SIGNATURE_LFO_ACCEPTANCE === "1"
       ? [
           {

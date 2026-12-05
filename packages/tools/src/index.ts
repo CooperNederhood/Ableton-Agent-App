@@ -1430,7 +1430,7 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
     },
   });
   const browserTool = defineTool("ableton_browser", {
-    description: `Inspects, traverses, searches, and loads exact identity-bound Ableton Browser items through strict action variants. For load-item, first inspect the destination track and call roots, children, or search; then copy the selected result's reference, root, path, name, and uri into expectedItemReference, expectedItemRoot, expectedItemPath, expectedItemName, and expectedItemUri. Copy the inspected track's kind, reference, and name into kind, expectedReference, and expectedName. Include its index within regular or return tracks; omit index for master. Never invent identity fields. ${BROWSER_IDENTITY_GUIDANCE}`,
+    description: `Inspects, traverses, searches, and loads exact identity-bound Ableton Browser items through strict action variants. For load-item, first inspect the destination track and call roots, children, or search; then copy the selected result's reference, root, path, name, and uri into expectedItemReference, expectedItemRoot, expectedItemPath, expectedItemName, and expectedItemUri. Copy the inspected track's kind, reference, and name into kind, expectedReference, and expectedName. Include its index within regular or return tracks; omit index for master. To append an inline effect to an existing Group Track, target the regular track with isGroup true and search audio_effects. Never invent identity fields. ${BROWSER_IDENTITY_GUIDANCE}`,
     parameters: abletonBrowserParamsSchema,
     handler: async (params) => {
       switch (params.action) {

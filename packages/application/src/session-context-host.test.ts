@@ -184,7 +184,7 @@ async function streamFixture(
             arrangementRange: { startBeat: 0, endBeat: geometry.endBeat },
           },
           previousRuntimeBindings: [
-            descriptor.source.view === "arrangement"
+            descriptor.source.view !== "session"
               ? descriptor.source.target.expectedReference
               : descriptor.source.clipReference,
           ],
@@ -1011,27 +1011,44 @@ describe("musical analysis host", () => {
     const source = record.descriptor.source;
     if (source.view !== "arrangement" || source.target.kind !== "master")
       throw new Error("Expected Arrangement master fixture");
+    const recordedTarget = {
+      kind: "source" as const,
+      source: {
+        view: "arrangement" as const,
+        track: {
+          kind: "master" as const,
+          expectedReference: source.target.expectedReference,
+          expectedName: record.metadata.subject.binding.semanticLocator.name,
+        },
+      },
+    };
     await expect(
       host.executeContextOperation(
         {
           action: "read",
-          target: {
-            kind: "source",
-            source: {
-              view: "arrangement",
-              track: {
-                kind: "master",
-                expectedReference: source.target.expectedReference,
-                expectedName:
-                  record.metadata.subject.binding.semanticLocator.name,
-              },
-            },
-          },
+          target: recordedTarget,
           includeHistorical: false,
         },
         context,
       ),
     ).rejects.toMatchObject({ code: "analysis_not_found" });
+    await expect(
+      host.executeContextOperation(
+        {
+          action: "read",
+          target: recordedTarget,
+          includeHistorical: true,
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({
+      analyses: [
+        {
+          readTarget: { contextId: record.metadata.id },
+          source: { freshness: "unknown" },
+        },
+      ],
+    });
   });
 
   it("reports spaced attacks on the whole aligned grid and resolves the pinned evidence", async () => {
@@ -1854,6 +1871,7 @@ describe("musical analysis host", () => {
       ...segment,
       coordinate: "clip-local-beats",
     });
+
     const result = await host.executeContextOperation(
       {
         action: "read",
@@ -1878,6 +1896,87 @@ describe("musical analysis host", () => {
         },
       ],
     });
+  });
+
+  it("finds scene measurements by exact scene/track or contributing clip, never an unrelated slot", async () => {
+    const { host, store, segment } = await analysisFixture();
+    const { record: stream } = await streamFixture();
+    const entry = (await store.listEntries({ entryId: "entry" })).items[0]!;
+    const track = {
+      kind: "regular" as const,
+      index: 0,
+      expectedReference: "00000000-0000-4000-8000-000000000001",
+      expectedName: "Known sine",
+    };
+    const scene = {
+      index: 0,
+      expectedReference: "00000000-0000-4000-8000-000000000002",
+      expectedName: "",
+    };
+    const clip = {
+      view: "session" as const,
+      track,
+      sceneIndex: 0,
+      expectedClipName: "Pattern",
+      expectedClipReference: "00000000-0000-4000-8000-000000000003",
+    };
+    const source = {
+      view: "scene" as const,
+      scene,
+      target: track,
+      clip,
+      transport: { startBeat: 0, endBeat: 4 },
+    };
+    const capture = {
+      ...entry,
+      kind: "metric-record-stream-context/v1" as const,
+      payload: {
+        schema: "metric-record-stream-context/v1" as const,
+        captureId: entry.id,
+        descriptorDigest: stream.state.descriptorDigest,
+        descriptor: { ...stream.descriptor, source },
+      },
+    };
+    vi.spyOn(store, "listEntries").mockResolvedValue({ items: [capture] });
+    vi.spyOn(store, "getEntry").mockResolvedValue(capture);
+    vi.spyOn(store, "getSegment").mockResolvedValue({
+      ...segment,
+      coordinate: "scene-relative-beats",
+    });
+    const read = (
+      requested:
+        | typeof clip
+        | { view: "scene"; scene: typeof scene; track: typeof track },
+    ) =>
+      host.executeContextOperation(
+        {
+          action: "read",
+          target: {
+            kind: "source",
+            source: requested,
+            range: { startBeat: 0, endBeat: 1 },
+          },
+          includeHistorical: false,
+        },
+        context,
+      );
+    for (const requested of [clip, { view: "scene" as const, scene, track }])
+      expect(await read(requested)).toMatchObject({
+        analyses: [
+          {
+            readTarget: {
+              contextId: entry.id,
+              coordinate: "scene-relative-beats",
+            },
+          },
+        ],
+      });
+    await expect(read({ ...clip, sceneIndex: 1 })).rejects.toMatchObject({
+      code: "analysis_not_found",
+    });
+    await expect(
+      read({ ...clip, track: { ...track, index: 1 } }),
+    ).rejects.toMatchObject({ code: "analysis_not_found" });
   });
 
   it.each([

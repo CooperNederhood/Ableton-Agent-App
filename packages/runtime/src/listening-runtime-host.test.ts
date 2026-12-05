@@ -17,6 +17,7 @@ import {
 import {
   listenerRegistrationMetricSchema,
   type ListenerDescriptor,
+  type ListenerService,
 } from "@ableton-agent/signal-routing";
 import { createSyntheticMetricWireFixture } from "@ableton-agent/signal-routing/testing";
 import type { ListeningRuntimeDependencies } from "./composition.js";
@@ -346,6 +347,180 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
     maximumDurationMs: 5000,
   };
 
+  it.each([
+    "complete",
+    "queued-after-transport",
+    "source-interrupted",
+  ] as const)(
+    "arms three scene taps before one launch and publishes only after verified release: %s",
+    async (scenario) => {
+      const f = await fixture();
+      const scene = { index: 0, expectedReference: uuid(90), expectedName: "" };
+      const tracks = ["DRUM-A", "DRUM-B", "BUS"].map((expectedName, index) => ({
+        ...sourceTrack,
+        index,
+        expectedName,
+        expectedReference: uuid(10 + index),
+      }));
+      const clips = tracks.slice(0, 2).map((track, index) => ({
+        view: "session" as const,
+        track,
+        sceneIndex: 0,
+        expectedClipName: "",
+        expectedClipReference: uuid(40 + index),
+      }));
+      const log: string[] = [];
+      const peers = tracks.map((track, index) => {
+        const data = createSyntheticMetricWireFixture("session", false, {
+          tempoBpm: 120,
+          startBeat: 0,
+          endBeat: 16,
+          launchBeat: 8,
+        });
+        const trackId = String(500 + index),
+          deviceId = String(600 + index);
+        return createSyntheticMetricListenerPeer(
+          {
+            ...f.listener,
+            connectionId: uuid(50 + index),
+            producer: {
+              ...f.listener.producer,
+              producerId: `l${index}`,
+              instanceId: `instance-${index}`,
+              track: { id: trackId },
+              device: { id: deviceId },
+            },
+            binding: { trackId, deviceId },
+            registration: listenerRegistrationMetricSchema.parse({
+              ...f.listener.registration,
+              connectionEpoch: uuid(60 + index),
+              trackCanonicalPath: `live_set tracks ${track.index}`,
+              deviceCanonicalPath: `live_set tracks ${track.index} devices 0`,
+            }),
+          },
+          data,
+          (action) => log.push(`${action}:${index}`),
+        );
+      });
+      const service: ListenerService = {
+        inspectListeners: () =>
+          peers.flatMap((p) => p.service.inspectListeners()),
+        onListenerResult: (cb) => {
+          const off = peers.map((p) => p.service.onListenerResult(cb));
+          return () => off.forEach((fn) => fn());
+        },
+        requestListenerControl: (id, control) =>
+          peers
+            .find((p) => p.service.inspectListeners()[0]!.connectionId === id)!
+            .service.requestListenerControl(id, control),
+      };
+      const stop = vi.fn(async () => ({
+        schemaVersion: 1 as const,
+        ownership: "owned" as const,
+        stopped: true,
+        covered: scenario !== "source-interrupted",
+      }));
+      const host = createListeningRuntimeHost(
+        {
+          ...f.dependencies,
+          signals: { ...f.dependencies.signals, listeners: service },
+          ableton: {
+            ...f.dependencies.ableton,
+            inspectListeningContext: async (input) => {
+              const snapshot = inspection(input);
+              for (const item of snapshot.listeners) {
+                const index = Number(item.canonicalPath.split(" ")[2]);
+                item.binding.track = tracks[index]!;
+                item.binding.expectedDeviceReference = uuid(20 + index);
+                Object.assign(item.pathAttestation!, {
+                  canonicalTrackPath: `live_set tracks ${index}`,
+                  trackReference: uuid(10 + index),
+                  deviceReference: uuid(20 + index),
+                });
+              }
+              return {
+                ...snapshot,
+                ...(input.scene ? { scene: { target: scene, clips } } : {}),
+              };
+            },
+            stopListeningPlayback: stop,
+            startListeningPlayback: async (input) => {
+              if (input.mode !== "scene") throw new Error("not scene");
+              log.push("launch");
+              peers.forEach((p) => p.launch());
+              peers.forEach((p) => p.complete());
+              return {
+                schemaVersion: 1,
+                mode: "scene",
+                startedAtBeat: scenario === "queued-after-transport" ? 9 : 8,
+                scene: input.scene,
+                cleanupPolicy: "stop-owned",
+                ownership: {
+                  passId: input.passId,
+                  generation: uuid(80),
+                  ownerId: input.ownerId,
+                  liveSetId: owner.liveSetId,
+                },
+              };
+            },
+          },
+        },
+        {
+          independentMetricListeners: true,
+          requestedMetrics: ["level"],
+          resolveOwner: async () => owner,
+          resolveRepository: async () => f.repository,
+          resolveTimingPolicy: () => f.data.config.timingPolicy,
+        },
+      );
+      hosts.push(host);
+      const resolved = await host.resolveListeningOperation(
+        {
+          action: "play-scene-and-listen",
+          scene,
+          sources: tracks.map((track) => ({ track })),
+          durationBeats: 16,
+          maximumDurationMs: 30000,
+        },
+        context,
+      );
+      const started = await host.executeListeningOperation(resolved, context);
+      if (!("job" in started)) throw new Error("no pass");
+      const job = await host.waitForListeningPass(started.job.passId, context);
+      expect(log).toEqual([
+        "prepare:0",
+        "prepare:1",
+        "prepare:2",
+        "arm:0",
+        "arm:1",
+        "arm:2",
+        "launch",
+      ]);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(f.positionListeningPlayback).not.toHaveBeenCalled();
+      if (scenario !== "complete") {
+        expect(job.stage).not.toBe("completed");
+        expect(job.contextIds).toEqual([]);
+        expect(await f.repository.getPass(job.passId)).toBeUndefined();
+        return;
+      }
+      expect(job, JSON.stringify(job)).toMatchObject({
+        stage: "completed",
+        cleanupPolicy: "stop-owned",
+      });
+      expect(job.contextIds).toHaveLength(3);
+      for (const [i, id] of job.contextIds.entries()) {
+        const record = await f.repository.getMetricCapture(id);
+        expect(record?.descriptor.source).toMatchObject({
+          view: "scene",
+          target: tracks[i],
+          scene,
+          clip: clips[i] ?? null,
+        });
+      }
+    },
+  );
+
   it("uses the bound top-level device for both agent and Wiring placement without starting a pass", async () => {
     const f = await fixture();
     Object.assign(f.dependencies.ableton, {
@@ -581,6 +756,34 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
         context,
       ),
     ).toMatchObject({ listenerIds: ["listener-8"] });
+    const snapshot = await f.inspectSession();
+    f.inspectSession.mockResolvedValue({
+      ...snapshot,
+      trackCount: 2,
+      tracks: [
+        ...snapshot.tracks,
+        { ...snapshot.tracks[0]!, index: 8, reference: uuid(18) },
+      ],
+    });
+    const extent = (await f.inspectArrangement()).clips[0]!;
+    expect(
+      await f.host.resolveListeningOperation(
+        {
+          ...sourceRequest,
+          sources: [
+            { track: sourceTrack },
+            {
+              track: { ...sourceTrack, index: 8, expectedReference: uuid(18) },
+            },
+          ],
+        },
+        context,
+      ),
+    ).toMatchObject({
+      listenerIds: ["listener-0", "listener-8"],
+      startBeat: extent.startTime,
+      endBeat: extent.endTime,
+    });
     expect(f.startListeningPlayback).not.toHaveBeenCalled();
   });
 
@@ -684,6 +887,54 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
       tempoEvidence: "message-rate-monitored-constant",
       provenance: "capture-snapshot/v1",
     });
+  });
+  it("links each Arrangement clip only to its own span of the track observation", async () => {
+    const f = await fixture();
+    const { startBeat, endBeat } = f.data.config.geometry;
+    const midpoint = (startBeat + endBeat) / 2;
+    f.dependencies.ableton.inspectListeningContext = async (input) => {
+      const snapshot = inspection(input);
+      const listener = snapshot.listeners[0]!;
+      listener.clips = [startBeat, midpoint].map((start, index) => ({
+        target: {
+          view: "arrangement",
+          track: listener.binding.track,
+          expectedClipReference: uuid(30 + index),
+          expectedClipName: "Repeated pattern",
+          expectedStartTime: start,
+        },
+        interval: {
+          startBeat: start,
+          endBeat: index === 0 ? midpoint : endBeat,
+        },
+        activity: "unknown",
+        isAudioClip: false,
+        isRecording: false,
+        settings: [],
+        fingerprint: listener.fingerprint,
+      }));
+      return snapshot;
+    };
+    const result = await f.run();
+    expect(result.stage).toBe("completed");
+    const { items } = await f.repository.listLinks({
+      entryId: result.contextIds[0]!,
+    });
+    for (const [index, start] of [startBeat, midpoint].entries()) {
+      expect(
+        items.find((link) =>
+          link.sourceFingerprint.previousRuntimeBindings.includes(
+            uuid(30 + index),
+          ),
+        ),
+      ).toMatchObject({
+        relationship: "contributor",
+        coverage: {
+          startBeat: start,
+          endBeat: index === 0 ? midpoint : endBeat,
+        },
+      });
+    }
   });
   it("does not invent musical alignment for an unknown Arrangement meter", async () => {
     const f = await fixture();

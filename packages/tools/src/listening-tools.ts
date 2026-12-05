@@ -8,6 +8,7 @@ import {
   storedAudioObservationSchema,
   clipLocationSchema,
   trackLocationSchema,
+  sceneTargetSchema,
   sessionListeningJobDetailSchema,
   listeningFailureEvidenceSchema,
   metricListeningResultSummariesSchema,
@@ -347,7 +348,27 @@ export const listeningOperationParamsSchema = z.discriminatedUnion("action", [
       track: trackLocationSchema.options[0],
     })
     .describe(
-      "Add or reuse Machine Listening on this regular audio or instrument track. Does not arm, play or record. If placed but not ready, inspect listeners later; do not reload.",
+      "Add or reuse Machine Listening on an audio track, an instrument track, or a group bus. Grouped child tracks are separate targets. Does not arm, play or record. If placed but not ready, inspect listeners later; do not reload.",
+    ),
+  z
+    .strictObject({
+      action: z.literal("play-scene-and-listen"),
+      scene: sceneTargetSchema,
+      sources: z
+        .array(
+          z.strictObject({
+            track: trackLocationSchema.options[0],
+            listenerDeviceReference: id.optional(),
+          }),
+        )
+        .min(1)
+        .max(8),
+      listenerIds: listenerIds.optional(),
+      durationBeats: z.number().finite().positive(),
+      maximumDurationMs: captureDeadlineSchema,
+    })
+    .describe(
+      "Launch one exact Session scene once, and listen simultaneously on the named tracks including group buses for durationBeats. Looping clips continue across wraps. Do not send separate clip listens.",
     ),
 ]);
 
@@ -421,6 +442,7 @@ export const listeningOperationResultSchema = z.discriminatedUnion("action", [
   ...(
     [
       "play-session-and-listen",
+      "play-scene-and-listen",
       "play-arrangement-and-listen",
       "get-pass",
       "cancel",
@@ -825,7 +847,11 @@ export function expandListeningFeatureInventory(
 const comparisonEvidenceSchema = z.strictObject({
   contextId: id,
   segmentId: id,
-  coordinate: z.enum(["clip-local-beats", "transport-beats"]),
+  coordinate: z.enum([
+    "clip-local-beats",
+    "scene-relative-beats",
+    "transport-beats",
+  ]),
   startBeat: z.number().finite().nonnegative(),
   endBeat: z.number().finite().nonnegative(),
   durationSeconds: z.number().finite().positive(),
@@ -1033,7 +1059,7 @@ const LEAVE_RUNNING_GUIDANCE =
   "This capture is complete and intentionally leaves playback running. Do not stop or reposition playback to finish analyzing, comparing, or reporting the capture. Stop only if the user requested it or another requested operation requires stopped transport.";
 
 const CAPTURE_INVOCATION_GUIDANCE =
-  "Use one listening call per source: it positions the Arrangement at startBeat or launches the Session clip itself. Do not separately seek for a specified Arrangement range, launch a Session clip, or stop playback after the final capture just to report results. Supply exact source identities only in the fields needed by that action. For Arrangement, if you have the exact existing listenerIds, use those with startBeat and endBeat; do not also send sources. Omit optional listenerDeviceReference and maximumDurationMs unless needed to disambiguate a source or enforce a requested deadline.";
+  "Use one listening call per performance, not per listener. For a scene, use play-scene-and-listen with the exact scene, all requested tracks in sources, and the full durationBeats. Do not launch clips separately. For Arrangement use one range with all listeners. Omit optional listenerDeviceReference and maximumDurationMs unless needed to disambiguate a source or enforce a requested deadline.";
 
 export function createListeningTools(
   services: ListeningToolServices,

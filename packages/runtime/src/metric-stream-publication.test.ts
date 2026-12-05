@@ -14,7 +14,10 @@ import {
   type MetricRecordChunk,
   type MetricRecordStreamManifest,
 } from "@ableton-agent/protocol";
-import { createSyntheticMetricSpectrumEvidence } from "@ableton-agent/protocol/testing";
+import {
+  createSyntheticMetricSpectrumEvidence,
+  createSyntheticMetricRecordStreamFixture,
+} from "@ableton-agent/protocol/testing";
 import { createSyntheticMetricWireFixture } from "@ableton-agent/signal-routing/testing";
 import { createStorageMetricStreamPublication } from "./metric-stream-publication.js";
 import { MetricRecordIngestion } from "./metric-record-ingestion.js";
@@ -122,6 +125,7 @@ async function fixture() {
     owner,
     trace: { traceId, correlationId, causationId },
     requestedRange,
+    playback: "arrangement" as const,
     createdAt: "2026-11-14T12:00:00.000Z",
     bindings: [
       {
@@ -146,7 +150,7 @@ async function fixture() {
             routingHash: "routing",
             dependencyScope: "unknown",
             previousRuntimeBindings: [
-              descriptor.source.view === "arrangement"
+              descriptor.source.view !== "session"
                 ? descriptor.source.target.expectedReference
                 : descriptor.source.target.track.expectedReference,
             ],
@@ -184,6 +188,140 @@ async function fixture() {
 }
 
 describe("production staged stream publication adapter", () => {
+  it("publishes one scene pass with independent child clips and a clipless bus", async () => {
+    const f = await fixture();
+    const scene = {
+      index: 0,
+      expectedReference: randomUUID(),
+      expectedName: "",
+    };
+    const transport = { startBeat: 0, endBeat: 16 };
+    const sources = ["DRUM-A", "DRUM-B", "BUS"].map((expectedName, index) => {
+      const target = {
+        kind: "regular" as const,
+        index,
+        expectedName,
+        expectedReference: randomUUID(),
+      };
+      const clip =
+        index === 2
+          ? null
+          : {
+              view: "session" as const,
+              track: target,
+              sceneIndex: 0,
+              expectedClipName: "",
+              expectedClipReference: randomUUID(),
+            };
+      return { view: "scene" as const, scene, target, clip, transport };
+    });
+    const streams = await Promise.all(
+      sources.map((source, index) =>
+        createSyntheticMetricRecordStreamFixture({
+          source,
+          seconds: 8,
+          tempoBpm: 120,
+          requestedMetrics: ["level"],
+          launchBeat: 8,
+          ownership: {
+            ...f.descriptor.ownership,
+            listenerId: `listener-${index}`,
+            connectionEpoch: randomUUID(),
+            connectionId: randomUUID(),
+          },
+        }),
+      ),
+    );
+    const bindings = sources.map(({ target, clip }, index) => {
+      const base = f.input.bindings[0]!;
+      const trackId = target.expectedReference;
+      const primary = contextSubjectSchema.parse({
+        ...base.primary,
+        kind: "track",
+        id: trackId,
+        trackId,
+        location: "track",
+        binding: {
+          ...base.primary.binding,
+          semanticLocator: { name: target.expectedName, trackId },
+          previousRuntimeBindings: [trackId],
+        },
+      });
+      return {
+        ...base,
+        listenerId: `listener-${index}`,
+        deviceReference: randomUUID(),
+        connectionEpoch: streams[index]!.descriptor.ownership.connectionEpoch,
+        primary,
+        contributors: clip
+          ? [
+              contextSubjectSchema.parse({
+                ...primary,
+                id: clip.expectedClipReference,
+                kind: "clip",
+                location: "session",
+                binding: {
+                  ...primary.binding,
+                  previousRuntimeBindings: [clip.expectedClipReference],
+                },
+              }),
+            ]
+          : [],
+      };
+    });
+    const publication = createStorageMetricStreamPublication(
+      f.repository,
+      {
+        ...f.input,
+        playback: "scene",
+        requestedRange: transport,
+        scene: {
+          target: scene,
+          clips: sources.flatMap((s) => (s.clip ? [s.clip] : [])),
+        },
+        bindings,
+      },
+      f.abort.signal,
+    );
+    for (const stream of streams) {
+      await publication.sink.begin(stream.descriptor);
+      for await (const chunk of stream.chunks())
+        await publication.sink.append(chunk);
+      await publication.sink.finalize(stream.manifest);
+    }
+    const ids = await publication.publish({
+      ...f.publishInput,
+      sceneStartBeat: 8,
+      manifests: streams.map((s) => s.manifest),
+    });
+    expect(await f.repository.getPass(f.input.passId)).toMatchObject({
+      requestedMode: "session",
+      actualMode: "session",
+      scene: { target: scene },
+      sceneStartBeat: 8,
+      complete: true,
+      listenerIds: bindings.map((b) => b.listenerId),
+      actualRange: transport,
+    });
+    for (const [index, binding] of bindings.entries()) {
+      const links = (
+        await f.repository.listLinks({
+          entryId: ids[index]!,
+          includeHistorical: true,
+        })
+      ).items;
+      expect(links.map((l) => l.subjectId).sort()).toEqual(
+        [binding.primary, ...binding.contributors].map((s) => s.id).sort(),
+      );
+      expect(
+        links.every(
+          (l) =>
+            "coordinate" in l.coverage &&
+            l.coverage.coordinate === "scene-relative-beats",
+        ),
+      ).toBe(true);
+    }
+  });
   it("allocates only on descriptor, seals without publication, then returns real typed context IDs", async () => {
     const f = await fixture();
     const begin = vi.spyOn(f.repository, "beginMetricCapture");
@@ -335,3 +473,4 @@ describe("production staged stream publication adapter", () => {
     await other.ingestion.abort("finished test");
   });
 });
+import { randomUUID } from "node:crypto";

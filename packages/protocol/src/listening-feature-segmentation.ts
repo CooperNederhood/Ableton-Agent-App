@@ -9,7 +9,8 @@ import type { ListeningFeatureRange } from "./listening-feature-arithmetic.js";
 export interface ListeningFeatureSegment extends ListeningFeatureRange {
   readonly order: number;
   readonly kind: "unaligned" | "short" | "bar" | "partial";
-  readonly coordinate: "clip-local-beats" | "transport-beats";
+  readonly coordinate:
+    "clip-local-beats" | "scene-relative-beats" | "transport-beats";
   readonly sampleRate: 44100 | 48000;
   readonly alignment: ListeningMusicalAlignment | null;
   readonly alignmentReason:
@@ -35,7 +36,9 @@ export function segmentListeningObservation(
   const coordinate: ListeningFeatureSegment["coordinate"] =
     observation.source.view === "session"
       ? "clip-local-beats"
-      : "transport-beats";
+      : observation.source.view === "scene"
+        ? "scene-relative-beats"
+        : "transport-beats";
   const base = {
     coordinate,
     sampleRate: geometry.sampleRate,

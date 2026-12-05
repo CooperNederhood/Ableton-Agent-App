@@ -584,6 +584,9 @@ class _Pass(object):
 def clear_session_listening_pass(context):
     """Connection/shutdown hook; never retracts a dispatched fire or stops playback."""
     active = getattr(context, "_session_listening_pass", None)
+    scene = getattr(context, "_scene_listening_lease", None)
+    if scene is not None:
+        scene.release()
     if active is not None:
         active.close("cancelled", "Connection released")
 

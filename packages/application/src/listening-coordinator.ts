@@ -46,6 +46,18 @@ export interface ListeningTrace {
 
 export type ListeningRequest =
   | {
+      readonly mode: "scene";
+      readonly scene: {
+        index: number;
+        expectedReference: string;
+        expectedName: string;
+      };
+      readonly listenerIds: readonly string[];
+      readonly startBeat: 0;
+      readonly endBeat: number;
+      readonly maximumDurationMs: number;
+    }
+  | {
       readonly mode: "session";
       readonly listenerIds: readonly string[];
       readonly clipReference: string;
@@ -639,7 +651,7 @@ function validateRequest(request: ListeningRequest): void {
     );
   }
   if (
-    request.mode === "arrangement" &&
+    request.mode !== "session" &&
     (!Number.isFinite(request.startBeat) ||
       request.startBeat < 0 ||
       !Number.isFinite(request.endBeat) ||
@@ -1209,7 +1221,7 @@ export class ListeningCoordinator {
         facts: [],
       };
       clearTimeout(timer);
-      if (request.mode === "arrangement") {
+      if (request.mode !== "session") {
         timer = setTimeout(() => {
           job.controller.abort(
             new ListeningFailure(

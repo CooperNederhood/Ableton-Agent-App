@@ -5,6 +5,7 @@ import {
   storedAudioObservationSchema,
   listeningMusicalAlignmentSchema,
   metricRecordStreamContextReferenceSchema,
+  inspectListeningContextResultSchema,
 } from "@ableton-agent/protocol";
 
 const listenersPerPass = 8;
@@ -160,6 +161,8 @@ export const listeningPassSchema = z
     initiatorAgentId: id,
     listenerIds: z.array(id).min(1).max(CONTEXT_LIMITS.listenersPerPass),
     requestedMode: z.enum(["session", "arrangement"]),
+    scene: inspectListeningContextResultSchema.shape.scene,
+    sceneStartBeat: beat.optional(),
     actualMode: z.enum(["session", "arrangement", "unknown"]),
     requestedRange: contextRangeSchema,
     actualRange: contextRangeSchema.nullable(),
@@ -178,6 +181,16 @@ export const listeningPassSchema = z
     trace: contextTraceSchema,
   })
   .superRefine((pass, ctx) => {
+    if (
+      (pass.sceneStartBeat !== undefined && !pass.scene) ||
+      (pass.scene &&
+        (pass.requestedMode !== "session" ||
+          (pass.actualMode === "session" && pass.sceneStartBeat === undefined)))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "A published scene pass requires its observed global origin",
+      });
     if (new Set(pass.listenerIds).size !== pass.listenerIds.length) {
       ctx.addIssue({ code: "custom", message: "Listener IDs must be unique" });
     }
@@ -260,7 +273,9 @@ export const contextEntrySchema = z
     const coordinate =
       measurement.source.view === "session"
         ? "clip-local-beats"
-        : "transport-beats";
+        : measurement.source.view === "scene"
+          ? "scene-relative-beats"
+          : "transport-beats";
     if (
       entry.musicalAlignment.coordinate !== coordinate ||
       entry.musicalAlignment.tempoBpm !== measurement.geometry.tempoBpm ||
@@ -291,7 +306,7 @@ export const contextLinkSchema = z.strictObject({
     }),
     z
       .strictObject({
-        coordinate: z.literal("transport-beats"),
+        coordinate: z.enum(["scene-relative-beats", "transport-beats"]),
         startBeat: beat,
         endBeat: beat,
       })

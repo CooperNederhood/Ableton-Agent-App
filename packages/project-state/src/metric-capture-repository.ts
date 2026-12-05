@@ -135,7 +135,13 @@ export class MetricCaptureRepository {
           descriptor.ownership.causationId !== metadata.trace.causationId ||
           canonicalMetricRecordJson(metadata.trace) !==
             canonicalMetricRecordJson(metadata.pass.trace) ||
-          metadata.pass.requestedMode !== descriptor.source.view ||
+          metadata.pass.requestedMode !==
+            (descriptor.source.view === "scene"
+              ? "session"
+              : descriptor.source.view) ||
+          (descriptor.source.view === "scene"
+            ? !this.sceneIdentityMatches(metadata, descriptor.source)
+            : metadata.pass.scene !== undefined) ||
           canonicalMetricRecordJson(metadata.pass.requestedRange) !==
             canonicalMetricRecordJson({
               startBeat:
@@ -405,7 +411,11 @@ export class MetricCaptureRepository {
           const provisional = record.metadata.pass;
           if (
             !["completed", "partial"].includes(pass.status) ||
-            pass.actualMode !== record.descriptor.source.view ||
+            pass.actualMode !==
+              (record.descriptor.source.view === "scene"
+                ? "session"
+                : record.descriptor.source.view) ||
+            JSON.stringify(pass.scene) !== JSON.stringify(provisional.scene) ||
             pass.requestedMode !== provisional.requestedMode ||
             pass.interruptionReason !== null ||
             !["complete", "partial"].includes(manifest.outcome) ||
@@ -521,6 +531,10 @@ export class MetricCaptureRepository {
               for (const subject of subjects) {
                 const primary = subject.id === record.metadata.subject.id;
                 const session = record.descriptor.source.view === "session";
+                const clipRange =
+                  subject.kind === "clip" && subject.location === "arrangement"
+                    ? subject.binding.semanticLocator.arrangementRange
+                    : undefined;
                 const link = contextLinkSchema.parse({
                   id: `link:${entry.id}:${primary ? "primary" : "contributor"}:${subject.id}`,
                   sessionId: pass.sessionId,
@@ -538,7 +552,23 @@ export class MetricCaptureRepository {
                           : "transport-beats",
                         ...(primary ? { iteration: 0 } : {}),
                       }
-                    : record.descriptor.source.transport,
+                    : clipRange
+                      ? {
+                          startBeat: Math.max(
+                            clipRange.startBeat,
+                            record.descriptor.source.transport.startBeat,
+                          ),
+                          endBeat: Math.min(
+                            clipRange.endBeat,
+                            record.descriptor.source.transport.endBeat,
+                          ),
+                        }
+                      : record.descriptor.source.view === "scene"
+                        ? {
+                            ...record.descriptor.source.transport,
+                            coordinate: "scene-relative-beats",
+                          }
+                        : record.descriptor.source.transport,
                   attribution: "unknown",
                   observedContributorIds: subjects
                     .filter((item) => item.id !== record.metadata.subject.id)
@@ -1025,16 +1055,52 @@ export class MetricCaptureRepository {
       metadata.pass.complete ||
       metadata.pass.status === "completed" ||
       !["arrangement", "session"].includes(metadata.pass.requestedMode) ||
-      (metadata.pass.requestedMode === "session"
-        ? metadata.subject.kind !== "clip" ||
-          metadata.subject.location !== "session"
-        : metadata.subject.kind !== "arrangement-range") ||
+      (metadata.pass.scene
+        ? metadata.subject.kind !== "track" ||
+          metadata.pass.requestedMode !== "session"
+        : metadata.pass.requestedMode === "session"
+          ? metadata.subject.kind !== "clip" ||
+            metadata.subject.location !== "session"
+          : metadata.subject.kind !== "arrangement-range") ||
       !metadata.pass.listenerIds.includes(metadata.producer.listenerId)
     )
       throw new TypeError(
         "Staging requires an incomplete Arrangement pass and exact subject",
       );
     return metadata;
+  }
+
+  private sceneIdentityMatches(
+    metadata: MetricCaptureMetadata,
+    source: Extract<MetricRecordStreamDescriptor["source"], { view: "scene" }>,
+  ): boolean {
+    const scene = metadata.pass.scene;
+    if (
+      !scene ||
+      canonicalMetricRecordJson(source.scene) !==
+        canonicalMetricRecordJson(scene.target) ||
+      metadata.subject.trackId !== source.target.expectedReference
+    )
+      return false;
+    const clip =
+      scene.clips.find(
+        (item) =>
+          item.track.expectedReference === source.target.expectedReference,
+      ) ?? null;
+    const contributors = metadata.contributors ?? [];
+    return (
+      canonicalMetricRecordJson(clip) ===
+        canonicalMetricRecordJson(source.clip) &&
+      (clip === null
+        ? contributors.length === 0
+        : contributors.length === 1 &&
+          contributors[0]!.kind === "clip" &&
+          contributors[0]!.location === "session" &&
+          contributors[0]!.trackId === metadata.subject.trackId &&
+          contributors[0]!.binding.previousRuntimeBindings.includes(
+            clip.expectedClipReference,
+          ))
+    );
   }
 
   private assertSanitized(value: unknown): void {

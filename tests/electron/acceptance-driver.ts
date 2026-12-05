@@ -1,4 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import {
+  GroupListeningEvidence,
+  checkGroupBaseline,
+  inspectGroupWorld,
+  checkGroupAnswer,
+  startOwnedGroupPlayback,
+  verifyGroupMonitoring,
+} from "./acceptance-group-listening.js";
 import { lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { awaitElectronLaunch } from "./acceptance-launch.js";
 import { homedir } from "node:os";
@@ -20,7 +29,10 @@ import {
 } from "@ableton-agent/shared";
 import { metricCaptureRecordSchema } from "@ableton-agent/project-state";
 import { resolveBridgeCredential } from "../../apps/desktop/src/main/bridge-credentials.js";
-import { resolveIntegrationLibrary } from "../../apps/desktop/src/main/ableton-integrations-cli.js";
+import {
+  resolveIntegrationLibrary,
+  resolveIntegrationStorage,
+} from "../../apps/desktop/src/main/ableton-integrations-cli.js";
 import { inspectAbletonIntegrations } from "../../apps/desktop/src/main/ableton-integrations-install.js";
 import { preferencesSchema } from "../../apps/desktop/src/contracts.js";
 import {
@@ -297,6 +309,8 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
   #listenerIdentities = new Map<string, string>();
   #dependencies: Readonly<Record<string, string>> = {};
   #preparedProject: string | undefined;
+  #groupWorld?: Awaited<ReturnType<typeof inspectGroupWorld>>;
+  #group?: GroupListeningEvidence;
   #arrangementRamp:
     | {
         parameter: "pan" | "send0";
@@ -496,6 +510,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       throw new Error("Synthetic fixtures cannot qualify real Live");
     if (
       context.fixture.dependencies.includes("machine-listening") &&
+      context.fixture.id !== "group-listening" &&
       !context.fixture.listenerBindings?.length
     )
       throw new Error(
@@ -560,7 +575,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
     const storage = this.#storage();
     const resourcesPath = resolve(dirname(this.#executable), "../Resources");
     // Live loads the Remote Script from the User Library, not from the packaged candidate.
-    const remoteScript = (
+    const installed = (
       await inspectAbletonIntegrations({
         payloadDirectory: join(resourcesPath, "ableton-integrations"),
         remoteScriptSourcePath: join(
@@ -572,10 +587,26 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
           environment: process.env,
           homeDirectory: homedir(),
         }),
-        storage,
+        storage:
+          context.fixture.id === "group-listening"
+            ? await resolveIntegrationStorage({
+                homeDirectory: homedir(),
+                environment: process.env,
+              })
+            : storage,
         remoteScriptVersion: PRODUCT_VERSIONS.remoteScript,
       })
-    ).components.find(({ component }) => component === "remote-script")!;
+    ).components;
+    if (context.fixture.id === "group-listening")
+      assert(
+        installed.some(
+          (c) => c.component === "machine-listening" && c.status === "current",
+        ),
+        "Installed browser listener differs from the packaged candidate; run pnpm desktop:install:mac before acceptance",
+      );
+    const remoteScript = installed.find(
+      ({ component }) => component === "remote-script",
+    )!;
     if (remoteScript.status !== "current")
       throw new Error(
         `Installed Remote Script is ${remoteScript.status}, not the packaged candidate's copy (${remoteScript.destination}). Quit Live and every Signature copy, then run pnpm desktop:install:mac.`,
@@ -631,6 +662,14 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       30_000,
       {
         fixturePath: required(this.#preparedProject, "prepared project"),
+        ...(context.fixture.id === "group-listening"
+          ? {
+              producerDiscovery: {
+                descriptorPath: this.#storage().signalIngressDescriptorPath,
+                secretPath: this.#storage().signalIngressSecretPath,
+              },
+            }
+          : {}),
         signal: context.signal,
       },
     );
@@ -642,11 +681,16 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         Math.min(120_000, context.deadlineAt - Date.now()),
       ),
       discardRecovery: false,
-      requireAudio: (context.fixture.listenerBindings?.length ?? 0) > 0,
+      requireAudio:
+        context.fixture.id === "group-listening" ||
+        (context.fixture.listenerBindings?.length ?? 0) > 0,
       signal: context.signal,
     });
     context.signal.throwIfAborted();
+    if (context.fixture.id === "group-listening")
+      this.#groupWorld = await this.#inspectGroup(true, context);
     if (
+      context.fixture.id === "group-listening" ||
       context.fixture.arrangementSources?.length ||
       context.scenario.steps.some((step) =>
         step.setupActions?.includes("stop-transport"),
@@ -691,6 +735,40 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       agentTurnTimeoutMinutes: preferences.agentTurnTimeoutMinutes,
     };
     await this.#launchDesktop(context);
+  }
+
+  async #inspectGroup(fold: boolean, context: DriverContext) {
+    const project = required(this.#preparedProject, "owned project");
+    if (fold)
+      assert(
+        await this.#live.hasLoadedFixture(project),
+        "Fixture not loaded before setup",
+      );
+    else await this.#live.validateOwnership();
+    const credential = await resolveBridgeCredential({
+      environment: process.env,
+      homeDirectory: homedir(),
+    });
+    const bridge = new AbletonBridgeService({
+      authenticationToken: required(credential.token, "bridge credential"),
+      events: new InMemoryEventPublisher(),
+      reconnect: { maxAttempts: 0 },
+    });
+    try {
+      await observe(() => bridge.start(), context.signal);
+      return await observe(
+        () =>
+          inspectGroupWorld(
+            bridge,
+            fold,
+            required(context.scenario.steps.at(-1)?.id, "group operation"),
+            project,
+          ),
+        context.signal,
+      );
+    } finally {
+      await bridge.stop();
+    }
   }
 
   async ready(context: DriverContext): Promise<SessionIdentity> {
@@ -1206,6 +1284,26 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       throw new Error(
         "Fresh acceptance profile contains an unexpected listening pass",
       );
+    if (context.fixture.id === "group-listening") {
+      const world = required(this.#groupWorld, "folded group fixture");
+      this.#group = new GroupListeningEvidence(snapshot, world);
+      const monitors = await this.#getPage().evaluate(
+        async () => (await window.desktop.events.list()).monitors,
+      );
+      assert.equal(
+        monitors.listeners.length,
+        0,
+        "Fixture must start without listeners",
+      );
+      return {
+        schemaVersion: 1,
+        facts: {
+          ...this.#provenance,
+          ...checkGroupBaseline(snapshot, world.sceneCount),
+        },
+        dependencyHashes: this.#dependencies,
+      };
+    }
     if (!review && context.fixture.arrangementSources?.length) {
       const contextReadsReady = await this.#getPage().evaluate(() => {
         const api = window.desktop
@@ -1564,6 +1662,8 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         "Stream context is missing or not independently committed",
       );
     const descriptor = expandArrangementDescriptor(record.descriptor);
+    if (descriptor.source.view === "scene")
+      throw new Error("Scene passes require the grouped stream verifier");
     const retainRecords = [
       ...context.scenario.assertions,
       ...context.scenario.steps.flatMap((step) => step.assertions),
@@ -2637,6 +2737,13 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         throw new Error("Pan edit requires stopped transport");
     }
     const identity = required(this.#identity, "session identity");
+    if (this.#group && step.id === "monitoring") {
+      await this.#group.observeMonitorPatterns(this.#getPage(), context);
+      this.#group.transportChanges = required(
+        this.#bridgeTiming,
+        "monitor transport observer",
+      ).observeStoppedEdit();
+    }
     const priorPasses = new Set(
       (await this.#jobs(context)).map(({ passId }) => passId),
     );
@@ -2863,6 +2970,42 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       const sdkTurnId = activities.values().next().value;
       if (sdkTurnId) this.#sdkTurns.set(submission.userMessageId, sdkTurnId);
       await this.#handleApprovals(events, submission, context);
+      if (this.#group && link.step.id === "monitoring") {
+        const monitors = await this.#getPage().evaluate(
+          async () => (await window.desktop.events.list()).monitors,
+        );
+        if (!this.#group.startedMonitoring) {
+          if (monitors.status === "armed") {
+            const playing = await this.#getPage().evaluate(
+              async () =>
+                (await window.desktop.ableton.requestSnapshot()).transport
+                  ?.isPlaying,
+            );
+            assert.equal(playing, false, "Monitor arming initiated playback");
+            assert.equal(
+              this.#group.transportChanges?.(),
+              0,
+              "Transport changed while arming",
+            );
+            assert.deepEqual(
+              monitors.listeners
+                .filter((m) => m.armed && !m.pending && m.ready)
+                .map((m) => m.listenerId)
+                .sort(),
+              this.#group.bindings.map((b) => b.listenerId).sort(),
+            );
+            const owned = await this.#live.validateOwnership();
+            this.#group.startedMonitoring = true;
+            await startOwnedGroupPlayback(owned.pid, context.signal);
+          }
+        }
+        if (monitors.status === "failed")
+          throw new Error(`Group monitor failed: ${monitors.error}`);
+        if (monitors.status !== "off") {
+          await pause(context);
+          continue;
+        }
+      }
       const completed = events
         .filter(
           (event) =>
@@ -2933,6 +3076,121 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         const trace = jobs.length
           ? await this.#readTrace(context, sdkTurnId)
           : [];
+        if (this.#group) {
+          const group = this.#group;
+          const facts: Record<string, number | string> = { sdkTurnId };
+          if (link.step.id === "place") {
+            assert.equal(jobs.length, 0);
+            assert.equal(group.approvals.get("add-listener"), 3);
+            await group.checkPlacement(this.#getPage(), context);
+            facts["group.readyBindings"] = group.bindings.length;
+            for (const b of group.bindings)
+              facts[`group.${b.name}.binding`] = JSON.stringify([
+                b.trackId,
+                b.deviceId,
+                b.listenerId,
+              ]);
+          } else {
+            const step = link.step.id;
+            const requests = required(this.#bridgeTiming, "observed playback")
+              .snapshot()
+              .records.filter((r) => r.stage === "request");
+            assert(
+              !requests.some(
+                (r) =>
+                  r.command === "transport.set_playing" && !r.playbackStart,
+              ),
+              "Unexpected transport stop during grouped listen",
+            );
+            const starts = requests.filter((r) => r.playbackStart);
+            if (step === "monitoring") {
+              assert.equal(
+                starts.length,
+                0,
+                "Only the runner may start monitoring playback",
+              );
+              assert.equal(jobs.length, 0);
+              assert(group.startedMonitoring);
+              Object.assign(
+                facts,
+                verifyGroupMonitoring(
+                  await this.#readTrace(context, sdkTurnId),
+                  group.bindings,
+                  (
+                    await this.#getPage().evaluate(() =>
+                      window.desktop.events.list(),
+                    )
+                  ).events,
+                ),
+              );
+              facts["group.observedTracks"] = group.bindings.length;
+            } else {
+              assert(step === "scene" || step === "arrangement");
+              assert.equal(
+                starts.length,
+                1,
+                "Expected one playback start for the pass",
+              );
+              assert(
+                starts[0]!.command === "listening.start_playback" &&
+                  starts[0]!.responseOk &&
+                  starts[0]!.playback?.mode === step,
+              );
+              facts["group.starts"] = starts.length;
+              facts["group.startBeat"] = starts[0]!.playback.startedAtBeat;
+              if (step === "scene") {
+                assert.equal(
+                  starts[0]!.playback.sceneId,
+                  group.world.scene.reference,
+                );
+                assert.deepEqual(
+                  starts[0]!.playback.clipIds?.slice().sort(),
+                  group.baseline.sessionClips!.map((c) => c.id).sort(),
+                );
+                const stops = requests.filter(
+                  (r) => r.command === "listening.stop_playback",
+                );
+                assert(
+                  stops.length === 1 && stops[0]!.sceneCovered,
+                  "Scene playback did not cover the requested window",
+                );
+              } else assert.equal(starts[0]!.playback.startedAtBeat, 0);
+              assert.equal(group.approvals.get(`play-${step}-and-listen`), 1);
+              assert.equal(jobs.length, 1);
+              const job = jobs[0]!;
+              assert(
+                job.trace.traceId === sdkTurnId &&
+                  job.trace.correlationId === sdkTurnId &&
+                  job.sessionId === submission.appSessionId &&
+                  job.agentId === submission.agentId,
+              );
+              checkGroupAnswer(completed.content);
+              facts["group.observedTracks"] = await group.verifyCapture(
+                this.#getPage(),
+                context,
+                job,
+                step,
+                false,
+              );
+              Object.assign(facts, group.observationFacts);
+            }
+            await group.checkPlacement(this.#getPage(), context);
+          }
+          return {
+            schemaVersion: 1,
+            ...submission,
+            assistantMessageId: link.assistantMessageId,
+            terminal: true,
+            status:
+              operation.operation.status === "completed"
+                ? "completed"
+                : "failed",
+            assistantText: completed.content,
+            captures: [],
+            contexts: [],
+            facts,
+          };
+        }
         const arrangementCausationId =
           context.fixture.arrangementSources?.length &&
           jobs.some((job) => !job.session)
@@ -3282,6 +3540,8 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
             ...this.#arrangementSources,
           };
           let approvalArguments = tool.arguments;
+          if (this.#group && tool.name === "ableton_listening")
+            approvalArguments = this.#group.normalizeApproval(tool.arguments);
           if (
             tool.name === "ableton_context" &&
             tool.action === "derive-features"
@@ -3469,6 +3729,11 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       if (invalidArguments) throw invalidArguments;
       if (!permitted)
         throw new Error("Unexpected approval: no reviewed scoped rule matched");
+      if (this.#group && tool?.action)
+        this.#group.approvals.set(
+          tool.action,
+          (this.#group.approvals.get(tool.action) ?? 0) + 1,
+        );
       if (
         this.#arrangementRamp &&
         tool?.name === "ableton_arrangement_automation" &&
@@ -3570,6 +3835,50 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       context.scenario.requiredCapabilities.includes("persistence");
     if (afterRestart && !this.#afterOwnedRestart)
       await this.#restartDesktop(context);
+    let restoredGroupContexts: number | undefined;
+    if (this.#group) {
+      const capture = this.#group.capture;
+      const page = await this.#getPage().evaluate(
+        (q) => window.desktop.entityContext.list(q),
+        {
+          sessionId: previous.appSessionId,
+          includeHistorical: true,
+          limit: 100,
+        },
+      );
+      assert.equal(
+        page.entries.length,
+        capture ? 3 : 0,
+        "Unexpected durable observation count",
+      );
+      assert(!page.nextCursor);
+      restoredGroupContexts = capture
+        ? await this.#group.verifyCapture(
+            this.#getPage(),
+            context,
+            capture.job,
+            capture.mode,
+            true,
+          )
+        : 0;
+      const final = await required(
+        this.#bridgeTiming,
+        "group bridge",
+      ).withExclusiveUpstream(
+        context.signal,
+        () => this.#inspectGroup(false, context),
+        {
+          traceId: context.traceId,
+          correlationId: context.correlationId,
+          causationId: randomUUID(),
+        },
+      );
+      assert.deepEqual(
+        final.tracks,
+        this.#group.world.tracks,
+        "Fixture clips, mixer state or routing changed",
+      );
+    }
     for (const [contextId, original] of this.#arrangementCaptures) {
       if (!afterRestart) continue;
       await this.#readArrangementCapture(
@@ -3670,6 +3979,9 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         ...this.#provenance,
         ...savedRamp,
         persistedContexts: contexts.length,
+        ...(restoredGroupContexts === undefined
+          ? {}
+          : { "group.restoredContexts": restoredGroupContexts }),
       },
       contexts,
       ...(context.scenario.assertions.some(

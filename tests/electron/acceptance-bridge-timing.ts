@@ -12,6 +12,11 @@ import {
 } from "../../packages/protocol/src/constants.js";
 import { FrameDecoder } from "../../packages/protocol/src/framing.js";
 import { commandCatalog } from "../../packages/protocol/src/catalog.js";
+import { sanitizeTelemetryAttributes } from "../../packages/observability/src/sanitizer.js";
+import {
+  startListeningPlaybackResultSchema,
+  stopListeningPlaybackResultSchema,
+} from "../../packages/protocol/src/listening-live-schemas.js";
 import type { MessageEnvelope } from "../../packages/protocol/src/schemas.js";
 
 const READ_COMMANDS = new Set([
@@ -47,6 +52,15 @@ export interface AcceptanceBridgeTimingRecord {
   readOnly?: boolean;
   minimumReadMs?: number;
   responseOk?: boolean;
+  playbackStart?: true;
+  browserLoadFailure?: Record<string, unknown>;
+  playback?: {
+    mode: "scene" | "arrangement";
+    startedAtBeat: number;
+    sceneId?: string;
+    clipIds?: string[];
+  };
+  sceneCovered?: boolean;
   observedResponseMs?: number;
   deliveredRoundTripMs?: number;
   failure?: string;
@@ -312,17 +326,30 @@ export class AcceptanceBridgeTimingProxy {
             this.#fail("duplicate_request_id");
             return;
           }
+          const playbackStart =
+            message.command === "listening.start_playback" ||
+            message.command === "listening.launch_session_pass" ||
+            message.command === "clips.launch" ||
+            (message.command === "transport.set_playing" &&
+              message.params.isPlaying === true) ||
+            (message.command === "scenes.mutate" &&
+              message.params.action === "fire");
           const receipt = this.#record("request", {
             tunnelId: record.id,
             requestId: message.requestId,
             command:
               READ_COMMANDS.has(message.command) ||
+              playbackStart ||
+              message.command === "listening.stop_playback" ||
+              message.command === "transport.set_playing" ||
+              message.command === "browser.load_item" ||
               message.command === "system.hello" ||
               message.command === "system.ping" ||
               message.command === "system.authenticate"
                 ? message.command
                 : "[other]",
             readOnly: READ_ONLY_COMMANDS.has(message.command),
+            ...(playbackStart ? { playbackStart: true } : {}),
             minimumReadMs: READ_COMMANDS.has(message.command)
               ? this.#minimumReadMs
               : 0,
@@ -361,6 +388,49 @@ export class AcceptanceBridgeTimingProxy {
             }
             receipt.observedResponseMs = this.#now() - receipt.queuedMs;
             receipt.responseOk = message.ok;
+            if (!message.ok && receipt.command === "browser.load_item") {
+              const {
+                outcome,
+                before,
+                after,
+                loadError,
+                selectionRestoreError,
+              } = message.error.details;
+              receipt.browserLoadFailure = sanitizeTelemetryAttributes(
+                {
+                  code: message.error.code,
+                  outcome,
+                  before,
+                  after,
+                  loadError,
+                  selectionRestoreError,
+                },
+                { maxBytes: 4096, maxStringCharacters: 256, maxArrayItems: 16 },
+              );
+            }
+            if (message.ok && receipt.command === "listening.start_playback") {
+              const start = startListeningPlaybackResultSchema.parse(
+                message.result,
+              );
+              receipt.playback = {
+                mode: start.mode,
+                startedAtBeat: start.startedAtBeat,
+                ...(start.mode === "scene"
+                  ? {
+                      sceneId: start.scene.target.expectedReference,
+                      clipIds: start.scene.clips.map(
+                        (c) => c.expectedClipReference,
+                      ),
+                    }
+                  : {}),
+              };
+            }
+            if (message.ok && receipt.command === "listening.stop_playback") {
+              const stop = stopListeningPlaybackResultSchema.parse(
+                message.result,
+              );
+              receipt.sceneCovered = stop.stopped && stop.covered === true;
+            }
             this.#emit(receipt, "progress");
           } else if (message.kind === "event") {
             if (

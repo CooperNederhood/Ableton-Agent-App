@@ -44,6 +44,24 @@ describe("saved fixture dependency admission", () => {
       ),
     ).toThrow("reference count");
   });
+  it("admits duplicate references from both 808 racks only when the installed samples are declared", () => {
+    const ref =
+      '<FileRef><RelativePathType Value="5"/><RelativePath Value="Samples/hat.wav"/><Path Value="/Core/Samples/hat.wav"/></FileRef>';
+    const bytes = gzipSync(
+      `<Ableton Version="11">${ref.repeat(138)}</Ableton>`,
+    );
+    const sample = {
+      path: "Samples/hat.wav",
+      bytes: 42,
+      sha256: "f".repeat(64),
+    };
+    expect(
+      inspectAcceptanceProject(bytes, new Set(), false, [], [sample]),
+    ).toEqual([]);
+    expect(() => inspectAcceptanceProject(bytes, new Set(), false)).toThrow(
+      "reference count",
+    );
+  });
   it.each(["Audio", "Midi"])(
     "reads the exact saved %s Session follow-action flag without substituting missing evidence",
     (kind) => {

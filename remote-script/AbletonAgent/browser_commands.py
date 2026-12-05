@@ -674,7 +674,12 @@ def load_item(context, params):
     browser, item, item_summary = _resolve_expected_item(context, params)
     root = params["expectedItemRoot"]
     group = bool(getattr(track, "is_foldable", False))
-    if group and root != "audio_effects":
+    bundled_listener = (
+        root == "user_library"
+        and item_summary["name"] in (_LISTENER_PRESET, _LISTENER_PRESET + ".amxd")
+        and [part["name"] for part in item_summary["path"][:-1]] == _LISTENER_FOLDER
+    )
+    if group and root != "audio_effects" and not bundled_listener:
         raise ProtocolFailure("conflict", "Group tracks accept only supported Audio Effects items")
     if not item_summary["isLoadableDevice"]:
         raise ProtocolFailure(
@@ -703,16 +708,9 @@ def load_item(context, params):
             "conflict",
             "Browser hotswap is active; refusing an ambiguous replacement",
         )
-    bundled_listener = (
-        root == "user_library"
-        and item_summary["name"] in (_LISTENER_PRESET, _LISTENER_PRESET + ".amxd")
-        and [part["name"] for part in item_summary["path"][:-1]] == _LISTENER_FOLDER
-    )
-    if bundled_listener and (
-        not getattr(track, "has_audio_output", False) or getattr(track, "is_foldable", False)
-    ):
+    if bundled_listener and not getattr(track, "has_audio_output", False):
         raise ProtocolFailure(
-            "conflict", "Machine Listening needs a regular audio track or a MIDI track with an instrument"
+            "conflict", "Machine Listening needs a group or audio track with audio output, or a MIDI track with an instrument"
         )
     song_view = getattr(context.song, "view", None)
     if song_view is None or not hasattr(song_view, "selected_track"):
@@ -727,7 +725,17 @@ def load_item(context, params):
     previous_device = getattr(track_view, "selected_device", None) if bundled_listener or group else None
     load_error = None
     restore_error = None
+    folded_parents = []
     try:
+        if bundled_listener:
+            # Live's Browser cannot insert on an invisible child track.
+            parent = getattr(track, "group_track", None) if getattr(track, "is_grouped", False) else None
+            while parent is not None:
+                if parent.fold_state:
+                    folded_parents.append(parent)
+                parent = getattr(parent, "group_track", None) if getattr(parent, "is_grouped", False) else None
+            for parent in reversed(folded_parents):
+                parent.fold_state = False
         song_view.selected_track = track
         if not _same_lom_object(song_view.selected_track, track):
             raise ProtocolFailure(
@@ -751,6 +759,11 @@ def load_item(context, params):
             song_view.selected_track = previous_selected_track
         except Exception as exc:
             restore_error = exc
+        for parent in folded_parents:
+            try:
+                parent.fold_state = True
+            except Exception as exc:
+                restore_error = exc
     after_devices = list(getattr(track, "devices", ()))
     after = _track_load_state(context, track, params)
     added = [
@@ -787,7 +800,11 @@ def load_item(context, params):
             details["selectionRestoreError"] = str(restore_error)
         raise ProtocolFailure(
             "lom_error",
-            "Browser load did not produce a fully verified outcome",
+            "Browser load did not produce a fully verified outcome: " + (
+                str(load_error) if load_error is not None else
+                "selection restore failed: " + str(restore_error) if restore_error is not None else
+                "no change observed in the target device chain"
+            ),
             details=details,
         )
     track_reference = _track_reference(context, track)

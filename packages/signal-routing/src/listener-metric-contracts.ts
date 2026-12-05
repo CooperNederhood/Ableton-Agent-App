@@ -305,7 +305,9 @@ export const listenerResultMetricSchema = z
       const owner = streamedBody.ownership;
       if (
         (value.metricStream !== undefined &&
-          value.metricStream.source.view !== value.mode) ||
+          (value.metricStream.source.view === "scene"
+            ? "session"
+            : value.metricStream.source.view) !== value.mode) ||
         value.observation !== undefined ||
         value.nativeSourceCoverage !== undefined ||
         value.nativeLaunch !== undefined ||

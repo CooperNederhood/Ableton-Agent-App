@@ -55,7 +55,11 @@ export class LiveProcessController {
   launch(
     applicationPath: string,
     timeoutMs?: number,
-    options?: { fixturePath?: string; signal?: AbortSignal },
+    options?: {
+      fixturePath?: string;
+      signal?: AbortSignal;
+      producerDiscovery?: { descriptorPath: string; secretPath: string };
+    },
   ): Promise<OwnedLiveRecord>;
   validateOwnership(): Promise<{
     pid: number;

@@ -9,7 +9,7 @@ import re
 
 from .core_domain_commands import (
     _clip_reference, _integer, _name, _number, _resolve_clip, _resolve_track, _strict,
-    _track_reference, _track_target, _uuid,
+    _track_reference, _track_target, _uuid, _scene_target, _resolve_scene,
 )
 from .device_commands import (
     _device_reference, _parameter_reference, _resolve_identity,
@@ -38,11 +38,13 @@ TRACK_FIELDS = (
 def validate_listening_context(params):
     if not _strict(
         params, ("schemaVersion", "listeners", "range"),
-        ("maxClips", "maxParameters", "bindingQueryId"),
+        ("maxClips", "maxParameters", "bindingQueryId", "scene"),
     ) or params.get("schemaVersion") != 1 or isinstance(params.get("schemaVersion"), bool):
         return "Unsupported or invalid listening context schema"
     if "bindingQueryId" in params and not _uuid(params["bindingQueryId"]):
         return "Invalid listening binding query identity"
+    if "scene" in params and not _scene_target(params["scene"]):
+        return "Invalid listening scene identity"
     listeners = params.get("listeners")
     if not isinstance(listeners, list) or not 1 <= len(listeners) <= 8:
         return "Listening requires 1..8 exact listener bindings"
@@ -389,7 +391,8 @@ def _listener(context, target, params, transport):
                 ) else "unknown"
             )
             clips.append(_clip(context, clip, clip_target, None, activity))
-        arrangement, arrangement_truncated = _bounded_collection(track, "arrangement_clips", SCAN_LIMIT)
+        # Live 11 group tracks carry summed audio but have no Arrangement clip lane.
+        arrangement, arrangement_truncated = ([], False) if _safe_lom_getattr(track, "is_foldable", False) else _bounded_collection(track, "arrangement_clips", SCAN_LIMIT)
         truncated = truncated or arrangement_truncated
         for clip in arrangement:
             start, end = _beat(clip, "start_time"), _beat(clip, "end_time")
@@ -461,6 +464,40 @@ def _listener(context, target, params, transport):
     }
 
 
+def scene_sources(context, target):
+    scene = _resolve_scene(context, target)
+    clips = []
+    for index, track in enumerate(_placement_collection(context.song, "tracks", 256)):
+        slots = _placement_collection(track, "clip_slots", 256)
+        if target["index"] >= len(slots):
+            raise ProtocolFailure("stale_reference", "Scene slot disappeared")
+        slot = slots[target["index"]]
+        has_clip = _boolean(slot, "has_clip")
+        if has_clip is None:
+            raise ProtocolFailure("conflict", "Scene slot occupancy is unknown")
+        if not has_clip:
+            # Scene launch can record in an armed empty slot on ANY track.
+            if (_boolean(track, "can_be_armed") is not False and _boolean(track, "arm") is not False
+                    or _safe_lom_getattr(track, "implicit_arm", False)
+                    or _safe_lom_getattr(slot, "will_record_on_start", False)):
+                raise ProtocolFailure("conflict", "Scene launch could record into an empty slot")
+            continue
+        clip = slot.clip
+        if _boolean(clip, "is_recording") is not False:
+            raise ProtocolFailure("conflict", "Scene clip recording state is unsafe or unknown")
+        clips.append({
+            "view": "session", "sceneIndex": target["index"],
+            "track": {"kind": "regular", "index": index,
+                      "expectedReference": _track_reference(context, track, bounded=True),
+                      "expectedName": track.name},
+            "expectedClipReference": _clip_reference(context, clip, bounded=True),
+            "expectedClipName": clip.name,
+        })
+    if not 1 <= len(clips) <= 64:
+        raise ProtocolFailure("conflict", "Scene requires one to 64 verifiable source clips")
+    return scene, {"target": target, "clips": clips}
+
+
 def inspect_listening_context(context, params):
     error = validate_listening_context(params)
     if error:
@@ -508,6 +545,11 @@ def inspect_listening_context(context, params):
     }
     if "bindingQueryId" in params:
         result["bindingQueryId"] = params["bindingQueryId"]
+    if "scene" in params:
+        scene, result["scene"] = scene_sources(context, params["scene"])
+        for field in ("tempo_enabled", "time_signature_enabled"):
+            if _boolean(scene, field) is not False:
+                raise ProtocolFailure("conflict", "Scene clock override enabled or unknown: " + field)
     return result
 
 

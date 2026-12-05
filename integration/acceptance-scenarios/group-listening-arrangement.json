@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "id": "group-listening-arrangement",
+  "fixtureId": "group-listening",
+  "requiredCapabilities": ["automation", "persistence"],
+  "permissions": [
+    {
+      "tool": "ableton_listening",
+      "action": "add-listener",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": ["place"],
+      "arguments": {
+        "action": "add-listener",
+        "track.kind": "regular",
+        "track.index": 0,
+        "track.expectedName": "BUS",
+        "track.expectedReference": "$liveReference"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "add-listener",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": ["place"],
+      "arguments": {
+        "action": "add-listener",
+        "track.kind": "regular",
+        "track.index": 1,
+        "track.expectedName": "DRUM-A",
+        "track.expectedReference": "$liveReference"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "add-listener",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": ["place"],
+      "arguments": {
+        "action": "add-listener",
+        "track.kind": "regular",
+        "track.index": 2,
+        "track.expectedName": "DRUM-B",
+        "track.expectedReference": "$liveReference"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "play-arrangement-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "stepIds": ["arrangement"],
+      "arguments": {
+        "action": "play-arrangement-and-listen",
+        "sources.0.track.kind": "regular",
+        "sources.0.track.index": 0,
+        "sources.0.track.expectedName": "BUS",
+        "sources.0.track.expectedReference": "$liveReference",
+        "sources.1.track.kind": "regular",
+        "sources.1.track.index": 1,
+        "sources.1.track.expectedName": "DRUM-A",
+        "sources.1.track.expectedReference": "$liveReference",
+        "sources.2.track.kind": "regular",
+        "sources.2.track.index": 2,
+        "sources.2.track.expectedName": "DRUM-B",
+        "sources.2.track.expectedReference": "$liveReference",
+        "startBeat": 0,
+        "endBeat": 16
+      }
+    }
+  ],
+  "budget": {
+    "runMs": 480000,
+    "cleanupMs": 60000,
+    "persistenceMs": 90000
+  },
+  "steps": [
+    {
+      "id": "place",
+      "message": "Put a Machine Listening device on DRUM-A, DRUM-B, and BUS.",
+      "timeoutMs": 180000,
+      "assertions": [
+        {
+          "name": "fact-equals",
+          "parameters": {
+            "key": "group.readyBindings",
+            "expected": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "arrangement",
+      "message": "Listen to the first four bars of the Arrangement. What do you hear on DRUM-A, DRUM-B, and BUS?",
+      "timeoutMs": 180000,
+      "assertions": [
+        {
+          "name": "fact-equals",
+          "parameters": {
+            "key": "group.observedTracks",
+            "expected": 3
+          }
+        }
+      ]
+    }
+  ],
+  "assertions": [
+    {
+      "name": "fact-equals",
+      "parameters": {
+        "key": "group.restoredContexts",
+        "expected": 3
+      }
+    },
+    {
+      "name": "unchanged",
+      "parameters": {
+        "scopes": "project-file,fixture-media"
+      }
+    }
+  ]
+}

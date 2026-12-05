@@ -2198,9 +2198,11 @@ export class CopilotAgentService implements AgentService {
     if (
       result !== null &&
       typeof result === "object" &&
-      ["play-session-and-listen", "play-arrangement-and-listen"].includes(
-        String(Reflect.get(result, "action")),
-      ) &&
+      [
+        "play-session-and-listen",
+        "play-scene-and-listen",
+        "play-arrangement-and-listen",
+      ].includes(String(Reflect.get(result, "action"))) &&
       this.options.waitForListeningPass !== undefined
     ) {
       const job: unknown = Reflect.get(result, "job");
@@ -2435,6 +2437,7 @@ export class CopilotAgentService implements AgentService {
               );
               const starts =
                 params.action === "play-session-and-listen" ||
+                params.action === "play-scene-and-listen" ||
                 params.action === "play-arrangement-and-listen";
               const execution = Promise.resolve()
                 .then(() =>
@@ -2470,6 +2473,7 @@ export class CopilotAgentService implements AgentService {
                 context.signal?.throwIfAborted();
                 if (
                   result.action !== "play-session-and-listen" &&
+                  result.action !== "play-scene-and-listen" &&
                   result.action !== "play-arrangement-and-listen"
                 ) {
                   throw new ListeningFailure(
@@ -2879,6 +2883,7 @@ export class CopilotAgentService implements AgentService {
             const params = listeningOperationParamsSchema.parse(args);
             const starts =
               params.action === "play-session-and-listen" ||
+              params.action === "play-scene-and-listen" ||
               params.action === "play-arrangement-and-listen";
             const receipt = state.listeningApprovals.get(invocation.toolCallId);
             if (starts && receipt) {
@@ -3053,6 +3058,7 @@ export class CopilotAgentService implements AgentService {
           if (
             !captured.success ||
             (captured.data.action !== "play-session-and-listen" &&
+              captured.data.action !== "play-scene-and-listen" &&
               captured.data.action !== "play-arrangement-and-listen") ||
             captured.data.job.contextIds.length === 0
           )
@@ -4785,6 +4791,7 @@ export class CopilotAgentService implements AgentService {
                   );
                   if (
                     params.action === "play-session-and-listen" ||
+                    params.action === "play-scene-and-listen" ||
                     params.action === "play-arrangement-and-listen"
                   ) {
                     if (state.session?.sessionId !== invocation.sessionId)

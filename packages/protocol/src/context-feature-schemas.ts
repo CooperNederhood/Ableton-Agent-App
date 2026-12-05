@@ -36,7 +36,11 @@ export const contextSegmentSchema = z
     liveSetId: id,
     order: z.number().int().min(0).max(511),
     kind: z.enum(["unaligned", "short", "bar", "partial"]),
-    coordinate: z.enum(["clip-local-beats", "transport-beats"]),
+    coordinate: z.enum([
+      "clip-local-beats",
+      "scene-relative-beats",
+      "transport-beats",
+    ]),
     startBeat: z.number().finite().nonnegative(),
     endBeat: z.number().finite().nonnegative(),
     startSample: sample,

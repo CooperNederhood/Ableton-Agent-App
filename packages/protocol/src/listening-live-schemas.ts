@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { sceneTargetSchema } from "./core-domain-schemas.js";
+import { inspectSessionListeningSourceParamsSchema } from "./session-listening-source-schemas.js";
 import { NATIVE_LISTENER_SCOPE } from "./native-listening-schemas.js";
 import { listeningMusicalAlignmentSchema } from "./listening-musical-alignment.js";
 import {
@@ -165,6 +167,7 @@ export const inspectListeningContextParamsSchema = z
   .object({
     schemaVersion: z.literal(1),
     bindingQueryId: z.string().uuid().optional(),
+    scene: sceneTargetSchema.optional(),
     listeners: z
       .array(z.union([workflowDeviceTargetSchema, listeningPathSelectorSchema]))
       .min(1)
@@ -249,6 +252,15 @@ export const inspectListeningContextResultSchema = z
   .object({
     schemaVersion: z.literal(1),
     bindingQueryId: z.string().uuid().optional(),
+    scene: z
+      .strictObject({
+        target: sceneTargetSchema,
+        clips: z
+          .array(inspectSessionListeningSourceParamsSchema.shape.target)
+          .min(1)
+          .max(64),
+      })
+      .optional(),
     projectRevision: z.number().int().nonnegative(),
     bindingScope: z.literal("live-connection"),
     transport: z
@@ -400,6 +412,11 @@ const playbackStart = {
 export const startListeningPlaybackParamsSchema = z
   .discriminatedUnion("mode", [
     z.object({ ...playbackStart, mode: z.literal("arrangement") }).strict(),
+    z.strictObject({
+      ...playbackStart,
+      mode: z.literal("scene"),
+      scene: inspectListeningContextResultSchema.shape.scene.unwrap(),
+    }),
     z
       .object({
         ...playbackStart,
@@ -456,15 +473,25 @@ export const listeningPlaybackOwnershipSchema = z
     liveSetId: playbackIdentity,
   })
   .strict();
-export const startListeningPlaybackResultSchema = z
-  .object({
+export const startListeningPlaybackResultSchema = z.discriminatedUnion("mode", [
+  z
+    .object({
+      schemaVersion: z.literal(1),
+      mode: z.literal("arrangement"),
+      cleanupPolicy: z.literal("leave-running"),
+      startedAtBeat: beat,
+      sourceOnset: z.literal("unverified"),
+    })
+    .strict(),
+  z.strictObject({
     schemaVersion: z.literal(1),
-    mode: z.literal("arrangement"),
-    cleanupPolicy: z.literal("leave-running"),
+    mode: z.literal("scene"),
+    cleanupPolicy: z.literal("stop-owned"),
     startedAtBeat: beat,
-    sourceOnset: z.literal("unverified"),
-  })
-  .strict();
+    ownership: listeningPlaybackOwnershipSchema,
+    scene: inspectListeningContextResultSchema.shape.scene.unwrap(),
+  }),
+]);
 export const stopListeningPlaybackParamsSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -476,6 +503,7 @@ export const stopListeningPlaybackResultSchema = z
     schemaVersion: z.literal(1),
     ownership: z.enum(["owned", "lost"]),
     stopped: z.boolean(),
+    covered: z.boolean().optional(),
   })
   .strict()
   .refine((value) => value.stopped === (value.ownership === "owned"));

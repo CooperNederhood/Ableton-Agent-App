@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sceneTargetSchema } from "./core-domain-schemas.js";
 import { MAX_METRIC_OBSERVATION_BYTES } from "./audio-observation-limits.js";
 import {
   METRIC_FFT_SAMPLES,
@@ -321,6 +322,27 @@ export const metricObservationSourceSchema = z.discriminatedUnion("view", [
     clipStartTimeBeats: beat,
     synchronization: z.literal("transport-coupled-first-iteration"),
   }),
+  z
+    .strictObject({
+      view: z.literal("scene"),
+      scene: sceneTargetSchema,
+      target:
+        inspectSessionListeningSourceParamsSchema.shape.target.shape.track,
+      clip: inspectSessionListeningSourceParamsSchema.shape.target.nullable(),
+      transport: z.strictObject({
+        startBeat: beat.max(0),
+        endBeat: beat.positive(),
+      }),
+    })
+    .refine(
+      ({ clip, scene, target }) =>
+        !clip ||
+        (clip.sceneIndex === scene.index &&
+          clip.track.expectedReference === target.expectedReference &&
+          clip.track.index === target.index &&
+          clip.track.expectedName === target.expectedName),
+      "Scene contributor must belong to this exact slot and listener track",
+    ),
 ]);
 
 const body = z.strictObject({

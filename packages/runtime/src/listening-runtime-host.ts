@@ -27,6 +27,7 @@ import {
 import {
   DEFAULT_LISTENING_TIMING_POLICY,
   listeningTimingPolicySchema,
+  nativeMetricLaunchBeat,
   listeningMusicalAlignmentSchema,
   readListeningFailureEvidence,
   listeningRecordingBlockers,
@@ -104,6 +105,8 @@ export interface ListeningRuntimeHostOptions {
     repository: Repository,
     input: {
       readonly passId: string;
+      readonly playback: "session" | "scene" | "arrangement";
+      readonly scene?: NonNullable<InspectListeningContextResult["scene"]>;
       readonly owner: ListeningOwner;
       readonly trace: ListeningPassContext["trace"];
       readonly requestedRange: {
@@ -122,6 +125,7 @@ export interface MetricStreamPublication {
   /** finalize seals staging only; publication occurs through publish after the coordinator gate. */
   readonly sink: MetricRecordStagedSink;
   publish(input: {
+    readonly sceneStartBeat?: number;
     readonly manifests: readonly MetricRecordStreamManifest[];
     readonly startedAt: string;
     readonly endedAt: string;
@@ -143,7 +147,7 @@ export interface ConcreteListeningRuntimeHost extends ListeningRuntimeHost {
 
 interface CaptureState {
   readonly owner: ListeningOwner;
-  readonly request: ListeningRequest & { mode: "arrangement" };
+  readonly request: Exclude<ListeningRequest, { mode: "session" }>;
   readonly descriptors: readonly ListenerDescriptor[];
   readonly connections: readonly ConnectedListenerBinding[];
   inspection: InspectListeningContextResult;
@@ -154,6 +158,7 @@ interface CaptureState {
   repositoryIdentity?: object;
   reserved: boolean;
   startedAt?: string;
+  sceneOrigin?: number;
   endedAt?: string;
   captureFailure?: ListeningFailure;
   nativeLaunch?: Promise<void>;
@@ -184,7 +189,7 @@ function sameOwner(a: ListeningOwner, b: ListeningOwner): boolean {
 }
 
 function assertCaptureDuration(
-  request: ListeningRequest & { mode: "arrangement" },
+  request: Exclude<ListeningRequest, { mode: "session" }>,
   inspection: InspectListeningContextResult,
 ): void {
   const tempo = inspection.transport.tempo;
@@ -366,6 +371,66 @@ export function listeningSubject(
   };
 }
 
+function scenePublicationBindings(
+  state: CaptureState,
+): ListeningPublicationBinding[] {
+  const scene = state.inspection.scene!;
+  const range = { startBeat: 0, endBeat: state.request.endBeat };
+  return state.connections.map((connection, index) => {
+    const listener = state.inspection.listeners.find(
+      (item) => item.canonicalPath === connection.canonicalPath,
+    )!;
+    const primary = listeningSubject(state.owner, listener, range, "track");
+    const clip = scene.clips.find(
+      (item) => item.track.expectedReference === primary.trackId,
+    );
+    const binding = clip && {
+      ...primary.binding,
+      semanticLocator: {
+        ...primary.binding.semanticLocator,
+        sceneIndex: scene.target.index,
+        name: sanitizePersistedText(clip.expectedClipName).slice(0, 128),
+      },
+      sourceIdentity: `live-connection:${clip.expectedClipReference}`,
+      previousRuntimeBindings: [clip.expectedClipReference],
+    };
+    return {
+      listenerId: connection.producerId,
+      deviceReference: listener.binding.expectedDeviceReference,
+      connectionEpoch: connection.connectionEpoch,
+      version: state.descriptors[index]!.registration.algorithmVersion,
+      primary,
+      attribution: "unknown",
+      contributors: binding
+        ? [
+            {
+              ...primary,
+              kind: "clip",
+              location: "session",
+              binding,
+              id: createHash("sha256")
+                .update(JSON.stringify([primary.id, scene.target, binding]))
+                .digest("hex"),
+            },
+          ]
+        : [],
+      ...(state.inspection.transport.timeSignature
+        ? {
+            musicalAlignment: listeningMusicalAlignmentSchema.parse({
+              version: 1,
+              coordinate: "scene-relative-beats",
+              meter: state.inspection.transport.timeSignature,
+              barOriginBeat: 0,
+              tempoBpm: state.inspection.transport.tempo,
+              tempoEvidence: "message-rate-monitored-constant",
+              provenance: "capture-snapshot/v1",
+            }),
+          }
+        : {}),
+    };
+  });
+}
+
 function publicationBindings(
   state: CaptureState,
 ): ListeningPublicationBinding[] {
@@ -389,6 +454,38 @@ function publicationBindings(
     const listener = state.inspection.listeners.find(
       (item) => item.canonicalPath === connection.canonicalPath,
     )!;
+    const track = listeningSubject(state.owner, listener, range, "track");
+    const contributors = [track];
+    for (const { target, interval, fingerprint } of listener.clips) {
+      if (
+        target.view !== "arrangement" ||
+        target.track.expectedReference !== track.trackId ||
+        !interval ||
+        interval.endBeat <= range.startBeat ||
+        interval.startBeat >= range.endBeat
+      )
+        continue;
+      const binding = {
+        ...track.binding,
+        semanticLocator: {
+          ...track.binding.semanticLocator,
+          name: sanitizePersistedText(target.expectedClipName).slice(0, 128),
+          arrangementRange: interval,
+        },
+        sourceIdentity: `live-connection:${target.expectedClipReference}`,
+        playbackSettingsHash: fingerprint.digest,
+        previousRuntimeBindings: [target.expectedClipReference],
+      };
+      contributors.push({
+        ...track,
+        id: createHash("sha256")
+          .update(JSON.stringify([track.id, binding]))
+          .digest("hex"),
+        kind: "clip",
+        location: "arrangement",
+        binding,
+      });
+    }
     return {
       listenerId: connection.producerId,
       deviceReference: listener.binding.expectedDeviceReference,
@@ -401,7 +498,7 @@ function publicationBindings(
         range,
         "arrangement-range",
       ),
-      contributors: [listeningSubject(state.owner, listener, range, "track")],
+      contributors,
       // An independently inspected bus can be mixed; never infer exclusive clip audio.
       attribution:
         listener.binding.track.kind !== "regular" &&
@@ -713,6 +810,7 @@ export function createListeningRuntimeHost(
         | "post-arm-inspection";
     },
     sourceMode: "arrangement" | "session" = "arrangement",
+    scene?: NonNullable<InspectListeningContextResult["scene"]>["target"],
   ): Promise<
     Pick<CaptureState, "owner" | "descriptors" | "connections" | "inspection">
   > {
@@ -820,6 +918,7 @@ export function createListeningRuntimeHost(
           .inspectListeningContext({
             schemaVersion: 1,
             bindingQueryId: queryId,
+            ...(scene ? { scene } : {}),
             listeners: selected.map(({ connection }) => ({
               canonicalPath: connection.canonicalPath,
             })),
@@ -1262,6 +1361,11 @@ export function createListeningRuntimeHost(
       }
       if (
         previous &&
+        !isDeepStrictEqual(inspection.scene, previous.inspection.scene)
+      )
+        deny("scene_source_changed");
+      if (
+        previous &&
         previous.inspection.projectRevision !== inspection.projectRevision &&
         !allowPositionRevision
       )
@@ -1447,14 +1551,32 @@ export function createListeningRuntimeHost(
             passId: pass.passId,
             boundary: previous ? "post-arm-inspection" : "initial-inspection",
           },
+          request.mode === "scene" ? "session" : "arrangement",
+          request.mode === "scene" ? request.scene : undefined,
         );
         assertCaptureDuration(request, snapshot.inspection);
-        if (!dependencies.ableton.positionListeningPlayback)
+        if (
+          request.mode === "scene" &&
+          (!snapshot.inspection.scene ||
+            !isDeepStrictEqual(
+              snapshot.inspection.scene.target,
+              request.scene,
+            ) ||
+            !dependencies.ableton.stopListeningPlayback)
+        )
+          deny("scene_source_unavailable");
+        if (
+          request.mode === "arrangement" &&
+          !dependencies.ableton.positionListeningPlayback
+        )
           deny("listening_positioning_unavailable", undefined, [
             failureFact("playback.positioningAvailable", false, true),
           ]);
         const metricBindings = snapshot.descriptors.map((descriptor, index) => {
-          const track = snapshot.inspection.listeners[index]!.binding.track;
+          const track = snapshot.inspection.listeners.find(
+            (item) =>
+              item.canonicalPath === snapshot.connections[index]!.canonicalPath,
+          )!.binding.track;
           const targetIndex = track.kind === "master" ? null : track.index;
           if (targetIndex === undefined)
             deny("listener_track_index_unknown", undefined, [
@@ -1467,18 +1589,39 @@ export function createListeningRuntimeHost(
             descriptor,
             tempoBpm: snapshot.inspection.transport.tempo!,
             timingPolicy,
-            source: {
-              view: "arrangement",
-              target: {
-                kind: track.kind,
-                index: targetIndex,
-                expectedReference: track.expectedReference,
-              },
-              transport: {
-                startBeat: request.startBeat,
-                endBeat: request.endBeat,
-              },
-            },
+            source:
+              request.mode === "scene"
+                ? {
+                    view: "scene",
+                    scene: request.scene,
+                    target: {
+                      ...track,
+                      kind:
+                        track.kind === "regular"
+                          ? "regular"
+                          : deny("scene_listener_requires_regular_track"),
+                      index: track.index!,
+                    },
+                    clip:
+                      snapshot.inspection.scene!.clips.find(
+                        (clip) =>
+                          clip.track.expectedReference ===
+                          track.expectedReference,
+                      ) ?? null,
+                    transport: { startBeat: 0, endBeat: request.endBeat },
+                  }
+                : {
+                    view: "arrangement",
+                    target: {
+                      kind: track.kind,
+                      index: targetIndex,
+                      expectedReference: track.expectedReference,
+                    },
+                    transport: {
+                      startBeat: request.startBeat,
+                      endBeat: request.endBeat,
+                    },
+                  },
           });
         });
         assertMetricDspGeometry(metricBindings);
@@ -1573,8 +1716,10 @@ export function createListeningRuntimeHost(
             false,
             false,
             { passId: input.passId, boundary: "preparation-inspection" },
+            cached.request.mode === "scene" ? "session" : "arrangement",
+            cached.request.mode === "scene" ? cached.request.scene : undefined,
           );
-          {
+          if (cached.request.mode === "arrangement") {
             const params = playbackParameters(cached, input);
             await stage(
               "source-positioning",
@@ -1651,12 +1796,19 @@ export function createListeningRuntimeHost(
                     passId: input.passId,
                     owner: input.owner,
                     trace: input.trace,
+                    playback: cached.request.mode,
+                    ...(cached.inspection.scene
+                      ? { scene: cached.inspection.scene }
+                      : {}),
                     requestedRange: {
                       startBeat: cached.request.startBeat,
                       endBeat: cached.request.endBeat,
                     },
                     createdAt: cached.createdAt,
-                    bindings: publicationBindings(cached),
+                    bindings:
+                      cached.request.mode === "scene"
+                        ? scenePublicationBindings(cached)
+                        : publicationBindings(cached),
                   },
                   input.signal,
                 ),
@@ -1722,9 +1874,57 @@ export function createListeningRuntimeHost(
             deny("source_onset_unverified", undefined, [
               failureFact("playback.nativeLaunchPresent", false, true),
             ]);
+          const params = playbackParameters(cached, input);
           const playback = await dependencies.ableton.startListeningPlayback(
-            playbackParameters(cached, input),
+            cached.request.mode === "scene"
+              ? { ...params, mode: "scene", scene: cached.inspection.scene! }
+              : params,
           );
+          if (playback.mode === "scene") {
+            let cleanup: Promise<void> | undefined;
+            const stop = () =>
+              (cleanup ??= (async () => {
+                const status = await dependencies.ableton
+                  .stopListeningPlayback!({
+                  schemaVersion: 1,
+                  ownership: playback.ownership,
+                });
+                if (!status.stopped || (cached.endedAt && !status.covered))
+                  deny("scene_source_coverage_unverified", undefined, [
+                    failureFact("scene.stopped", status.stopped, true),
+                    failureFact(
+                      "scene.covered",
+                      status.covered,
+                      !!cached.endedAt,
+                    ),
+                    failureFact("scene.ownership", status.ownership, "owned"),
+                  ]);
+              })());
+            try {
+              if (
+                cached.request.mode !== "scene" ||
+                !isDeepStrictEqual(playback.scene, cached.inspection.scene)
+              )
+                deny("scene_launch_identity_changed");
+              input.signal.throwIfAborted();
+              await stage(
+                "native-onset",
+                execution(input, input.signal),
+                () => nativeLaunch,
+              );
+              cached.startedAt = new Date().toISOString();
+              cached.sceneOrigin = playback.startedAtBeat;
+              return {
+                cleanupPolicy: "stop-owned" as const,
+                isOwned: () => true,
+                stop,
+              };
+            } catch (error) {
+              await stop();
+              throw error;
+            }
+          }
+          if (cached.request.mode === "scene") deny("scene_launch_unverified");
           if (playback.startedAtBeat !== cached.request.startBeat)
             deny("source_onset_unverified", undefined, [
               failureFact(
@@ -1836,7 +2036,7 @@ export function createListeningRuntimeHost(
       const cached = states.get(passId);
       if (
         !cached ||
-        request.mode !== "arrangement" ||
+        request.mode !== cached.request.mode ||
         !cached.startedAt ||
         !cached.streamPublication ||
         !cached.streamManifests ||
@@ -1855,6 +2055,23 @@ export function createListeningRuntimeHost(
         );
         if (binding === undefined) deny("invalid_stream_publication_identity");
         const owner = manifest.ownership;
+        if (cached.request.mode === "scene") {
+          const { before, launch } = manifest.nativeProof;
+          const geometry = binding.config.geometry;
+          const onset = nativeMetricLaunchBeat(geometry, before, launch);
+          // A queued launch can start transport before the scene; never label a
+          // different grid cell scene beat zero. The clocks are descriptive.
+          if (
+            cached.sceneOrigin === undefined ||
+            Math.round(
+              (onset - cached.sceneOrigin) / binding.config.grid.beats,
+            ) !== 0
+          )
+            deny("scene_native_onset_mismatch", undefined, [
+              failureFact("scene.startBeat", cached.sceneOrigin),
+              failureFact("listener.nativeLaunchBeat", onset),
+            ]);
+        }
         if (
           !["complete", "partial"].includes(manifest.outcome) ||
           manifest.nativeProof.status !== "completed" ||
@@ -1878,7 +2095,7 @@ export function createListeningRuntimeHost(
         const cached = state(input);
         const resolved = await repository(input);
         if (
-          input.request.mode !== "arrangement" ||
+          input.request.mode !== cached.request.mode ||
           !cached.reserved ||
           !cached.startedAt ||
           !cached.endedAt ||
@@ -1892,6 +2109,9 @@ export function createListeningRuntimeHost(
         input.signal.throwIfAborted();
         return cached.streamPublication.publish({
           manifests: input.manifests,
+          ...(cached.sceneOrigin === undefined
+            ? {}
+            : { sceneStartBeat: cached.sceneOrigin }),
           startedAt: cached.startedAt,
           endedAt: cached.endedAt,
           signal: input.signal,
@@ -2180,7 +2400,7 @@ export function createListeningRuntimeHost(
             deny("arrangement_range_unavailable");
         }
         let offset = 0;
-        const extents: { reference: string; start: number; end: number }[] = [];
+        const extents: { start: number; end: number }[] = [];
         const clips = new Set<string>();
         let total: number | undefined;
         do {
@@ -2221,7 +2441,6 @@ export function createListeningRuntimeHost(
               )
                 deny("arrangement_inventory_changed");
               extents.push({
-                reference: clip.trackReference,
                 start: clip.startTime,
                 end: clip.endTime,
               });
@@ -2229,15 +2448,7 @@ export function createListeningRuntimeHost(
           }
           offset += page.clips.length;
         } while (offset < total);
-        if (
-          sources.some(
-            ({ track }) =>
-              !extents.some(
-                (extent) => extent.reference === track.expectedReference,
-              ),
-          )
-        )
-          deny("arrangement_source_has_no_clips");
+        if (extents.length === 0) deny("arrangement_source_has_no_clips");
         if (
           (await dependencies.ableton.getLiveIdentity()).liveSetId !==
           resolved.liveSetId

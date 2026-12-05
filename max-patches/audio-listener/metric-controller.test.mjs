@@ -51,6 +51,7 @@ async function controllerHarness({
   suppressSpectrumCleanup = false,
   engineeringRuntime = false,
   session = false,
+  scene = false,
   // Song beats Live reports: Session geometry stays clip-local regardless.
   sessionLaunchBeat = 0,
   // Arrangement beat where Live starts playing, and whether the plan lets
@@ -172,6 +173,16 @@ async function controllerHarness({
       clipStartTimeBeats: startBeat,
       synchronization: "transport-coupled-first-iteration",
     };
+    if (scene) {
+      delete config.source;
+      config.sourceContext = {
+        view: "scene",
+        scene: { index: 0, expectedReference: GENERATION, expectedName: "" },
+        target: target.track,
+        clip: null,
+        transport: { startBeat, endBeat },
+      };
+    }
   }
   const command = {
     type: "listener.control",
@@ -3489,6 +3500,19 @@ test("a diagnostic rejection stays failed even when physical cleanup subsequentl
     h.controls.some((c) => c.selector === "release"),
     true,
   );
+});
+
+test("scene listener captures the BUS without inventing a clip or using global song beats", async () => {
+  const h = await controllerHarness({
+    session: true,
+    scene: true,
+    sessionLaunchBeat: 12,
+  });
+  h.launch();
+  await h.until(() => h.controller.snapshot().state === "completed");
+  const { descriptor } = await verifiedStream(h);
+  assert.deepEqual(descriptor.source, h.config.sourceContext);
+  assert.equal(descriptor.geometry.startBeat, 0);
 });
 
 test("Session capture completes with independently advancing host-clock snapshots", async () => {

@@ -39,6 +39,7 @@ export interface SavedProjectReference {
 export function readAcceptanceProjectReferences(
   bytes: Uint8Array,
   activeOnly = false,
+  installedCoreFiles: ReadonlySet<string> = new Set(),
 ): readonly SavedProjectReference[] {
   if (bytes.byteLength === 0 || bytes.byteLength > 8 * 1024 * 1024)
     throw new Error("Fixture Set exceeds its input bound");
@@ -77,17 +78,29 @@ export function readAcceptanceProjectReferences(
   const blocks = [
     ...xml.matchAll(/<FileRef(?:\s[^>]*)?>([\s\S]*?)<\/FileRef>/gu),
   ];
-  if (blocks.length > (activeOnly ? 128 : 512))
-    throw new Error("Fixture reference count exceeded");
+  if (blocks.length > 512) throw new Error("Fixture reference count exceeded");
   const resources: SavedProjectReference[] = [];
+  const seenCore = new Set<string>();
+  let activeCount = 0;
   for (const [, block] of blocks) {
     const path = attribute(block!, "Path");
     const relative = attribute(block!, "RelativePath");
+    const relativePathType = attribute(block!, "RelativePathType");
+    // Two racks can use the same verified installed Core sample.
+    const installed =
+      relativePathType === "5" && installedCoreFiles.has(relative);
+    if (
+      activeOnly &&
+      (!installed || !seenCore.has(relative)) &&
+      ++activeCount > 128
+    )
+      throw new Error("Fixture reference count exceeded");
+    if (installed) seenCore.add(relative);
     if (path === "" && relative === "") continue;
     resources.push({
       path,
       relativePath: relative,
-      relativePathType: attribute(block!, "RelativePathType"),
+      relativePathType,
     });
   }
   return Object.freeze(resources);
@@ -103,7 +116,11 @@ export function inspectAcceptanceProject(
     FixtureManifest["coreLibraryResources"]
   > = [],
 ): readonly string[] {
-  const references = readAcceptanceProjectReferences(bytes, true);
+  const references = readAcceptanceProjectReferences(
+    bytes,
+    true,
+    new Set(coreLibraryResources.map((r) => r.path)),
+  );
   const resources: string[] = [];
   for (const reference of references) {
     const relative = reference.relativePath;

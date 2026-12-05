@@ -38,7 +38,8 @@ export const acceptanceArtifactRetention = Object.freeze({
   directories: 64,
   entries: 16384,
   workingCopyEntries: 8192,
-  totalBytes: 8 * 1024 * 1024 * 1024,
+  // 27 registered scenarios at 256 MiB each, plus 2 GiB of retained evidence.
+  totalBytes: 9 * 1024 ** 3,
   reservedRunBytes: 256 * 1024 * 1024,
 });
 const receiptOwnership = Object.freeze({

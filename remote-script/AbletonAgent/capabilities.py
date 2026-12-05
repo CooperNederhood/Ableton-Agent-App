@@ -801,9 +801,9 @@ def build_capability_document(
     for name in PLAYBACK_CAPABILITIES:
         if name in capabilities:
             capabilities[name] = (
-                name in ("listening.position_playback", "listening.start_playback")
-                and live_version.startswith("11.")
-                and guarded_arrangement_start_supported(song)
+                live_version.startswith("11.")
+                and (guarded_arrangement_start_supported(song) if name != "listening.stop_playback"
+                     else callable(getattr(song, "stop_playing", None)) and hasattr(song, "scenes"))
             )
     capability_details = {}
     for name, detected in capabilities.items():

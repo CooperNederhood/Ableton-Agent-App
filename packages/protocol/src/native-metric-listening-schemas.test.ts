@@ -442,7 +442,8 @@ describe("frozen admitted metric source context", () => {
         if (f.observation.source.view === "arrangement")
           f.observation.source.target.expectedReference =
             "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-        else f.observation.source.kind = "warped-audio";
+        else if (f.observation.source.view === "session")
+          f.observation.source.kind = "warped-audio";
         expect(
           metricAudioObservationSchema.safeParse(f.observation).success,
         ).toBe(true);

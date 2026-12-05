@@ -1,6 +1,6 @@
 # Machine listening
 
-The agent can play a Session clip or an Arrangement range and "hear" it: it gets
+The agent can play a Session clip, a Session scene, or an Arrangement range and "hear" it: it gets
 back audio measurements such as loudness, brightness, attacks, pitch and
 spectral shape, laid out on a musical grid. This page explains why listening
 needs a special device, which pieces are involved, how one listen runs from
@@ -37,10 +37,17 @@ Only processed measurements leave the device. Raw audio is never stored.
 
 Wiring's **Add listener** and `ableton_listening` action `add-listener`
 share the same placement path. Pass `track: {kind: "regular", index,
-expectedReference, expectedName}` from track inspection. On an audio track
-or a MIDI track with an instrument, placement reuses a top-level listener in
-place or adds the bundled effect at the end. Multiple matching devices are
+expectedReference, expectedName}` from track inspection. On an audio track,
+a MIDI track with an instrument, or a group bus, placement reuses a top-level
+listener in place or adds the bundled effect at the end. Multiple matching devices are
 ambiguous: no new device is added. Neither placement nor reuse starts a pass.
+Use separate listeners for a child and its group: the bus measures the audio
+that actually reaches that device, not a combination of the children's feature
+tables. If no Arrangement bounds are given, clips on the selected tracks
+determine the range for all listeners, including a bus with no clip lane.
+Supply explicit bounds if none of the selected tracks has clips.
+Overlapping Arrangement clips are linked to their own track's observation
+for their part of the range, not to the bus observation.
 
 The result reports `placement` (`added` or `reused`), `deviceReference`,
 `deviceIndex`, and `ready`. A placed device may not have registered yet:
@@ -118,6 +125,17 @@ not predicting it:
   checked against a prediction.
 
 ## Session flow, start to finish
+
+For a whole scene, use `play-scene-and-listen` with one scene target, all
+requested listening tracks, and a duration in beats. The runtime arms the
+listeners before firing the scene once. Scenes with their own tempo or meter
+override are not supported: capture uses the Set's clock and does not launch
+the scene if that clock would change. A one-bar clip can loop throughout a
+four-bar pass without being launched four times. The pass records the scene and
+its launched clips; each listener publishes a separate track observation.
+Looking up a child clip can find that child's observation without returning
+the bus mix as if the clip had produced it. Monitoring uses those same
+listening points but does not launch the scene or save a capture.
 
 The agent calls `ableton_listening` with `action: "play-session-and-listen"` and
 a target clip (track index and reference, scene index, clip reference). The
@@ -388,7 +406,9 @@ The agent reads results without replaying:
 
 - The `ableton_listening` result includes a compact summary and a `readTarget`.
 - `ableton_context` with `action: "read"` reads stored values for a capture or
-  for a source and beat range, page by page (`nextCursor`). `detail: "evidence"`
+  for a source and beat range, page by page (`nextCursor`). Source lookup normally
+  requires positive freshness. Set `includeHistorical: true` to read what was
+  recorded without claiming the source is unchanged. `detail: "evidence"`
   or `"original-measurements"` give deeper data when needed.
 - `action: "compare"` compares features between ranges; `action: "search"`
   finds similar passages (mel-grid by default).

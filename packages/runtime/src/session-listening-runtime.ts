@@ -834,6 +834,7 @@ export function createSessionListeningServices(
                 passId: input.passId,
                 owner: input.owner,
                 trace: input.trace,
+                playback: "session",
                 requestedRange: {
                   startBeat: 0,
                   endBeat: cached.expected.durationBeats,

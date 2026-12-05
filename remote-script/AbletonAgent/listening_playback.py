@@ -1,7 +1,8 @@
-"""Guarded Arrangement positioning/start; deliberately never stops playback."""
+"""Guarded Arrangement positioning/start and exact Scene launch."""
+
 
 from .core_domain_commands import (
-    _clip_target, _integer, _name, _number, _strict, _track_target, _uuid,
+    _clip_target, _integer, _name, _number, _strict, _track_target, _uuid, _scene_target,
 )
 from .errors import ProtocolFailure
 from .executor import DeferredResult
@@ -12,8 +13,8 @@ from .listening_commands import (
 from .system_commands import _safe_lom_getattr
 
 OWNERSHIP_LIMITATION = (
-    "A verified transport seek/source-retrigger ownership adapter is unavailable; "
-    "state snapshots and ordinary position callbacks cannot certify exclusive ownership."
+    "Only a connection-owned scene pass can release its observed playback. "
+    "Arrangement playback has no stop token; message-rate checks cannot certify exclusive ownership."
 )
 SESSION_LIMITATION = (
     "Session listening playback is unsupported until actual quantized source onset is verified."
@@ -27,9 +28,9 @@ POSITION_LIMITATION = (
     "or grant transport ownership."
 )
 START_LIMITATION = (
-    "Arrangement only; the existing insert marker must match the requested start. "
-    "Seek/start readbacks are deferred; playback continues after completion/cancellation. "
-    "No ownership or verified source-onset/timing claim; Session start and stop are unsupported."
+    "Arrangement requires a matching insert marker and leaves transport running. "
+    "Scene launch requires stopped transport and recording safety across all slots; "
+    "its clip identities and onset are observed at message rate."
 )
 
 
@@ -139,8 +140,8 @@ def validate_start(params):
     required = (
         "schemaVersion", "mode", "ownerId", "passId", "expectedLiveSetId",
         "expectedProjectRevision", "listeners", "range",
-    ) + (("clip",) if mode == "session" else ())
-    if not _strict(params, required) or mode not in ("arrangement", "session"):
+    ) + (("clip",) if mode == "session" else ("scene",) if mode == "scene" else ())
+    if not _strict(params, required) or mode not in ("arrangement", "session", "scene"):
         return "Invalid listening playback mode or parameters"
     listeners = params["listeners"]
     window = params["range"]
@@ -158,6 +159,10 @@ def validate_start(params):
         and _number(window["endBeat"], 0, 1576800)
         and window["endBeat"] > window["startBeat"]
         and (mode != "session" or (_clip_target(params["clip"]) and params["clip"]["view"] == "session"))
+        and (mode != "scene" or (_strict(params["scene"], ("target", "clips"))
+             and _scene_target(params["scene"]["target"]) and isinstance(params["scene"]["clips"], list)
+             and 1 <= len(params["scene"]["clips"]) <= 64 and window["startBeat"] == 0
+             and all(_clip_target(clip) and clip["view"] == "session" for clip in params["scene"]["clips"])))
     ):
         return "Invalid listening playback bounds, version, or identities"
     return None
@@ -326,6 +331,9 @@ def start_listening_playback(context, params, identity_builder=build_live_identi
         raise ProtocolFailure("unsupported_capability", SESSION_LIMITATION, details={
             "reason": "session_source_onset_unverified", "mutated": False,
         })
+    if params["mode"] == "scene":
+        from .scene_listening_playback import start_scene
+        return start_scene(context, params, identity_builder)
     song = context.song
     if (not guarded_arrangement_start_supported(song)
             or not callable(getattr(context, "schedule_message", None))):
@@ -410,10 +418,12 @@ def start_listening_playback(context, params, identity_builder=build_live_identi
 
 
 def stop_listening_playback(context, params):
-    del context
     error = validate_stop(params)
     if error:
         raise ProtocolFailure("invalid_params", error)
+    lease = getattr(context, "_scene_listening_lease", None)
+    if lease is not None and lease.token == params["ownership"]:
+        return lease.release(confirm_stop=True)
     raise ProtocolFailure("unsupported_capability", OWNERSHIP_LIMITATION, details={
         "reason": "transport_ownership_unverified", "mutated": False,
     })

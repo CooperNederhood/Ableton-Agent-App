@@ -1152,6 +1152,12 @@ const forkedAgentHistoryMessageSchema = z.object({
 });
 
 export const desktopActiveAgentSchema = activeAgentInstanceSchema.extend({
+  chatModel: z
+    .object({
+      model: z.string().min(1),
+      reasoningEffort: agentReasoningEffortSchema.optional(),
+    })
+    .optional(),
   mode: agentModeSchema.optional(),
   boundTracks: activeAgentInstanceSchema.shape.boundTracks.default([]),
   outputSubscriptions: z.array(desktopOutputAssignmentSchema).default([]),
@@ -1803,6 +1809,12 @@ export const appEventSchema = z.discriminatedUnion("type", [
     messageId: z.string(),
     update: z.discriminatedUnion("kind", [
       z.object({
+        kind: z.literal("model_step"),
+        activityId: z.string().uuid(),
+        content: z.string(),
+        occurredAt: z.string().datetime(),
+      }),
+      z.object({
         kind: z.literal("started"),
         activityId: z.string().uuid(),
         occurredAt: z.string().datetime(),
@@ -1972,6 +1984,7 @@ export const appEventSchema = z.discriminatedUnion("type", [
       "lifecycle",
       "session-rotated",
       "conversation-settings-changed",
+      "chat-model-changed",
       "mode-changed",
     ]),
   }),
@@ -2158,6 +2171,10 @@ export const ipcSchemas = {
     request: z.object({}).strict(),
     response: desktopAgentModelsSchema,
   },
+  "agents:current-model": {
+    request: z.object({ instanceId: z.string().uuid() }).strict(),
+    response: z.string().nullable(),
+  },
   "agents:auth-status": {
     request: z.object({}).strict(),
     response: desktopCopilotAuthStatusSchema,
@@ -2229,6 +2246,7 @@ export const ipcSchemas = {
         message: z.string().trim().min(1).max(20_000),
         context: z.array(contextChipSchema).max(20),
         agentMode: agentModeSchema.optional(),
+        targetModel: z.string().trim().min(1).max(256).optional(),
       })
       .strict(),
     response: z.object({ accepted: z.literal(true), messageId: z.string() }),
@@ -2319,6 +2337,7 @@ export const ipcSchemas = {
         request: z.string().max(20_000).default(""),
         context: z.array(contextChipSchema).max(20),
         agentMode: agentModeSchema.optional(),
+        targetModel: z.string().trim().min(1).max(256).optional(),
       })
       .strict(),
     response: z.object({ accepted: z.literal(true), messageId: z.string() }),
@@ -2815,6 +2834,7 @@ export interface DesktopApi {
     }>;
     listActive(): Promise<DesktopActiveAgent[]>;
     listModels(): Promise<DesktopAgentModel[]>;
+    getCurrentModel(instanceId: string): Promise<string | null>;
     getAuthStatus(): Promise<DesktopCopilotAuthStatus>;
     refreshAuthentication(): Promise<DesktopCopilotAuthStatus>;
     create(definitionName: string): Promise<DesktopActiveAgent>;
@@ -2840,6 +2860,7 @@ export interface DesktopApi {
       message: string,
       context: ContextChip[],
       agentMode?: AgentMode,
+      targetModel?: string,
     ): Promise<{ accepted: true; messageId: string }>;
     setMode(
       instanceId: string,
@@ -2880,6 +2901,7 @@ export interface DesktopApi {
       request: string,
       context: ContextChip[],
       agentMode?: AgentMode,
+      targetModel?: string,
     ): Promise<{ accepted: true; messageId: string }>;
     cancel(
       instanceId: string,

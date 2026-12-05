@@ -2396,6 +2396,66 @@ describe("desktop adapter over the shared application", () => {
     await service.stop();
   });
 
+  it.each(["model-a", null])(
+    "keeps a chat model separate from the %s definition default across restart",
+    async (defaultModel) => {
+      const catalog = defaultCatalog();
+      catalog.definitions[0]!.model = defaultModel;
+      const agentCatalog = { current: catalog, refresh: async () => catalog };
+      const first = await harness({}, { agentCatalog });
+      await first.service.start();
+      const original = (await first.service.listActiveAgents())[0]!;
+      vi.spyOn(first.application, "sendToManagedAgent").mockImplementation(
+        async (_id, _message, _mode, handoff) => {
+          await handoff!.applied(
+            { model: handoff!.model },
+            original.sdkSessionId!,
+          );
+          return "reply";
+        },
+      );
+      await first.service.sendToActiveAgent(
+        original.id,
+        "Remember the drum track",
+        [],
+        "interactive",
+        "model-b",
+      );
+      await vi.waitFor(async () =>
+        expect((await first.service.listActiveAgents())[0]).toMatchObject({
+          chatModel: { model: "model-b" },
+          lifecycle: "ready",
+          sdkSessionId: original.sdkSessionId,
+        }),
+      );
+      await first.service.stop();
+      const second = createFakeApplication();
+      const reopened = new HeadlessDesktopService({
+        application: second.application,
+        approvals: new ApprovalCoordinator(),
+        preferencesStore: first.preferencesStore,
+        sessionStore: first.sessionStore,
+        liveSetSessionStore: first.liveSetSessionStore,
+        agentCatalog,
+      });
+      await reopened.start();
+      expect(second.agent.managedConfigurations.get(original.id)?.model).toBe(
+        "model-b",
+      );
+      expect(catalog.definitions[0]?.model).toBe(defaultModel);
+      const fresh = await reopened.createActiveAgent("default");
+      expect(second.agent.managedConfigurations.get(fresh.id)?.model).toBe(
+        defaultModel ?? undefined,
+      );
+      expect(
+        (await reopened.listActiveAgents()).find(
+          (agent) => agent.id === original.id,
+        )?.sdkSessionId,
+      ).toBe(original.sdkSessionId);
+      await reopened.stop();
+    },
+  );
+
   it("restores persisted per-agent conversation settings after a desktop restart", async () => {
     const directory = await temporaryDirectory();
     const preferencesStore = new JsonPreferencesStore(

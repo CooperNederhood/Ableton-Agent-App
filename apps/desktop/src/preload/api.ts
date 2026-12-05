@@ -110,6 +110,8 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
         invoke("agents:create-definition", { definition, expectedRevision }),
       listActive: () => invoke("agents:active", {}),
       listModels: () => invoke("agents:models", {}),
+      getCurrentModel: (instanceId) =>
+        invoke("agents:current-model", { instanceId }),
       getAuthStatus: () => invoke("agents:auth-status", {}),
       refreshAuthentication: () => invoke("agents:auth-refresh", {}),
       create: (definitionName) => invoke("agents:create", { definitionName }),
@@ -130,8 +132,20 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
         await invoke("agents:deactivate", { instanceId });
       },
       hydrateHistory: (instanceId) => invoke("agents:history", { instanceId }),
-      send: (instanceId, message, context, agentMode = "interactive") =>
-        invoke("agents:send", { instanceId, message, context, agentMode }),
+      send: (
+        instanceId,
+        message,
+        context,
+        agentMode = "interactive",
+        targetModel,
+      ) =>
+        invoke("agents:send", {
+          instanceId,
+          message,
+          context,
+          agentMode,
+          ...(targetModel && { targetModel }),
+        }),
       setMode: (instanceId, mode) =>
         invoke("agents:set-mode", { instanceId, mode }),
       resolvePlan: async (instanceId, request) =>
@@ -169,6 +183,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
         argumentsText,
         context,
         agentMode = "interactive",
+        targetModel,
       ) =>
         invoke("agents:invoke-skill", {
           instanceId,
@@ -176,6 +191,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
           request: argumentsText,
           context,
           agentMode,
+          ...(targetModel && { targetModel }),
         }),
       cancel: (instanceId, options) =>
         invoke("agents:cancel", {

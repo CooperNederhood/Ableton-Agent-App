@@ -336,7 +336,7 @@ class MetricCapture {
       });
       const source = config.sourceContext;
       const target =
-        source.view === "arrangement" ? source.target : source.target.track;
+        source.view === "session" ? source.target.track : source.target;
       if ((target.kind === "master") !== (target.index === null))
         throw new ListeningCaptureError("invalid-source-target");
       const path =
@@ -368,12 +368,16 @@ class MetricCapture {
         g.startBeat,
         g.endBeat,
         g.tempoBpm,
-        source.view === "session" ? source : null,
+        source.view === "session"
+          ? source
+          : source.view === "scene"
+            ? source.scene
+            : null,
       ]);
       if (common !== undefined && common !== shared)
         throw new ListeningCaptureError("metric-pass-intent-mismatch");
       common = shared;
-      if (config.mode === "arrangement") {
+      if (source.view !== "session") {
         const key = `${target.kind}:${target.index}`;
         if (targets.has(key) || targets.has(target.expectedReference))
           throw new ListeningCaptureError("duplicate-source-target");

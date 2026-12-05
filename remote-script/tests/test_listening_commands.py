@@ -121,6 +121,12 @@ class ListeningCommandsTest(unittest.TestCase):
             selector["canonicalPath"],
         )
 
+    def test_group_without_an_arrangement_lane_is_not_a_truncated_inventory(self):
+        del self.track.arrangement_clips
+        self.assertFalse(self.inspect()["transport"]["safeToStart"])
+        self.track.is_foldable = True
+        self.assertTrue(self.inspect()["transport"]["safeToStart"])
+
     def test_exact_bindings_transport_and_content_evidence(self):
         result = self.inspect()
         self.assertEqual(result["projectRevision"], 7)

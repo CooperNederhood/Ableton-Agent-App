@@ -46,7 +46,7 @@ export const metricCaptureMetadataSchema = z.strictObject({
   id: contextSubjectSchema.shape.id,
   pass: listeningPassSchema,
   subject: contextSubjectSchema,
-  contributors: z.array(contextSubjectSchema).max(8).optional(),
+  contributors: z.array(contextSubjectSchema).max(64).optional(),
   producer: contextEntrySchema.shape.producer,
   trace: contextTraceSchema,
   musicalAlignment: listeningMusicalAlignmentSchema.optional(),

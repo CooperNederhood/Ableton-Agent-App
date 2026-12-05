@@ -101,7 +101,7 @@ async function fixture(
           routingHash: "routing",
           dependencyScope: "unknown",
           previousRuntimeBindings: [
-            descriptor.source.view === "arrangement"
+            descriptor.source.view !== "session"
               ? descriptor.source.target.expectedReference
               : descriptor.source.clipReference,
           ],

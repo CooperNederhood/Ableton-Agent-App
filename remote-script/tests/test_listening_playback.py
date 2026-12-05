@@ -14,10 +14,13 @@ from AbletonAgent.listening_playback import (
 from AbletonAgent.registry import CommandRegistry
 from simulator import handle
 import test_listening_commands as fixtures
+from test_session_listening_pass import Observable
 from AbletonAgent.identity import build_live_identity
 from AbletonAgent.capabilities import build_capability_document
 from AbletonAgent import listening_playback as playback
 from AbletonAgent.executor import DeferredResult
+from AbletonAgent.core_domain_commands import _scene_reference
+from AbletonAgent.listening_commands import inspect_listening_context
 
 
 def start_listening_playback(context, params, **kwargs):
@@ -88,6 +91,164 @@ class ListeningPlaybackTest(unittest.TestCase):
         self.song.continue_playing = lambda: self.song.start_playing()
         self.params = dict(START, expectedProjectRevision=7, listeners=[fixture.target],
                            expectedLiveSetId=build_live_identity(self.song)["liveSetId"])
+
+    def scene_params(self):
+        song, context = self.song, self.context
+        tracks = [Observable(**copy.deepcopy(vars(song.tracks[0]))) for _ in range(3)]
+        for index, name in enumerate(("DRUM-A", "DRUM-B", "BUS")):
+            track = tracks[index]
+            track.name, track.devices[0].name = name, name + " listener"
+            track.clip_slots = [types.SimpleNamespace(has_clip=index < 2, is_triggered=False)]
+            if index < 2:
+                track.clip_slots[0].clip = Observable(**vars(fixtures.audio_clip(name + " pattern", end=4)),
+                                                      is_triggered=False, playing_status=0, playing_position=0)
+                track.clip_slots[0].clip.loop_end = 4
+        song.tracks = tracks
+        def fire():
+            self.calls.append("scene.fire")
+            song.is_playing, song.current_song_time = True, 0
+            for track in tracks[:2]:
+                track.change("fired_slot_index", 0)
+                track.clip_slots[0].clip.change("is_triggered", True)
+                track.playing_slot_index = 0
+                track.clip_slots[0].clip.change("is_triggered", False)
+                track.change("fired_slot_index", -1)
+        scene = types.SimpleNamespace(name="", fire=fire, tempo_enabled=False, time_signature_enabled=False)
+        song.scenes, song.stop_playing = [scene], lambda: setattr(song, "is_playing", False)
+        target = {"index": 0, "expectedName": "", "expectedReference": _scene_reference(context, scene)}
+        inspection = inspect_listening_context(context, {
+            "schemaVersion": 1, "scene": target, "range": {"startBeat": 0, "endBeat": 16},
+            "listeners": [{"canonicalPath": "live_set tracks %d devices 0" % index} for index in range(3)],
+        })
+        return dict(self.params, mode="scene", scene=inspection["scene"], range={"startBeat": 0, "endBeat": 16},
+                    expectedLiveSetId=build_live_identity(song)["liveSetId"],
+                    listeners=[item["binding"] for item in inspection["listeners"]])
+
+    def test_one_scene_fire_covers_two_four_beat_loops_and_a_bus_for_sixteen_beats(self):
+        params = self.scene_params()
+        successes, failures = [], []
+        deferred_start(self.context, params).start(successes.append, failures.append)
+        self.context.pending_callbacks.pop(0)()
+        self.assertEqual(failures, [])
+        self.assertEqual(len(successes[0]["scene"]["clips"]), 2)
+        for beat in (3, 5, 9, 13, 16):
+            self.song.current_song_time = beat
+            for track in self.song.tracks[:2]:
+                track.clip_slots[0].clip.start_time = 4 * (beat // 4)
+            self.context.pending_callbacks.pop(0)()
+        self.assertEqual(self.calls, ["scene.fire"])
+        self.assertEqual(stop_listening_playback(self.context, {
+            "schemaVersion": 1, "ownership": successes[0]["ownership"],
+        }), {"schemaVersion": 1, "stopped": True, "covered": True, "ownership": "owned"})
+
+    def test_scene_waits_for_live_to_confirm_stop_after_native_capture(self):
+        self.assert_delayed_scene_stop(19.458321995464853, True)
+
+    def test_scene_refuses_tempo_and_meter_override_before_native_preparation_or_fire(self):
+        params = self.scene_params()
+        scene = self.song.scenes[0]
+        for field in ("tempo_enabled", "time_signature_enabled"):
+            setattr(scene, field, True)
+            with self.assertRaisesRegex(ProtocolFailure, field):
+                inspect_listening_context(self.context, {
+                    "schemaVersion": 1, "scene": params["scene"]["target"],
+                    "range": params["range"], "listeners": params["listeners"],
+                })
+            started, failed = [], []
+            deferred_start(self.context, params).start(started.append, failed.append)
+            self.assertEqual((self.calls, started, len(failed)), ([], [], 1))
+            setattr(scene, field, False)
+
+    def run_natural_end(self, clip_end, expected_coverage):
+        params = self.scene_params()
+        track = self.song.tracks[0]
+        clip = track.clip_slots[0].clip
+        clip.looping, clip.end_marker = False, clip_end
+        started, failed = [], []
+        deferred_start(self.context, params).start(started.append, failed.append)
+        self.context.pending_callbacks.pop(0)()
+        self.assertEqual(failed, [])
+        self.song.current_song_time = clip_end
+        clip.change("is_playing", False)
+        track.playing_slot_index = -2
+        self.context.pending_callbacks.pop(0)()
+        self.song.current_song_time = 16
+        result = stop_listening_playback(self.context, {"schemaVersion": 1, "ownership": started[0]["ownership"]})
+        self.assertEqual((result["stopped"], result["covered"]), (True, expected_coverage))
+        self.assertFalse(self.song.is_playing)
+        self.assertFalse(any(clip.callbacks.values()))
+
+    def test_scene_nonlooping_end_at_capture_boundary_keeps_owned_coverage(self):
+        self.run_natural_end(16, True)
+
+    def test_scene_short_one_shot_still_releases_owned_transport(self):
+        self.run_natural_end(4, False)
+
+    def run_wrap_relaunch(self, clip_trigger):
+        params = self.scene_params()
+        started, failed = [], []
+        deferred_start(self.context, params).start(started.append, failed.append)
+        self.context.pending_callbacks.pop(0)()
+        track = self.song.tracks[0]
+        clip = track.clip_slots[0].clip
+        self.song.current_song_time = clip.start_time = 4
+        if clip_trigger:
+            clip.change("is_triggered", True)
+            clip.change("is_triggered", False)
+        else:
+            track.change("fired_slot_index", 0)
+            track.change("fired_slot_index", -1)
+        self.song.current_song_time = 16
+        result = stop_listening_playback(self.context, {"schemaVersion": 1, "ownership": started[0]["ownership"]})
+        self.assertEqual((result["stopped"], result["covered"]), (False, False))
+        self.assertTrue(self.song.is_playing)
+        self.assertFalse(any(track.callbacks.values()))
+
+    def test_scene_clip_trigger_between_polls_at_exact_wrap_is_a_takeover(self):
+        self.run_wrap_relaunch(True)
+
+    def test_scene_same_slot_refire_between_polls_at_exact_wrap_is_a_takeover(self):
+        self.run_wrap_relaunch(False)
+
+    def test_waiting_for_scene_stop_cannot_complete_short_capture(self):
+        self.assert_delayed_scene_stop(15.9, False)
+
+    def assert_delayed_scene_stop(self, last_beat, covered):
+        params = self.scene_params()
+        started, released, failures = [], [], []
+        deferred_start(self.context, params).start(started.append, failures.append)
+        self.context.pending_callbacks.pop(0)()
+        self.song.current_song_time = last_beat
+        stops = []
+        self.song.stop_playing = lambda: stops.append("stop")
+        release = stop_listening_playback(self.context, {
+            "schemaVersion": 1, "ownership": started[0]["ownership"],
+        })
+        release.start(released.append, failures.append)
+        for _ in range(len(self.context.pending_callbacks)):
+            self.context.pending_callbacks.pop(0)()
+        self.assertEqual(released, [])
+        self.song.current_song_time = 20
+        self.song.is_playing = False
+        self.context.pending_callbacks.pop(0)()
+        self.assertEqual(released, [{"schemaVersion": 1, "ownership": "owned",
+                                     "stopped": True, "covered": covered}])
+        self.assertEqual((stops, failures), (["stop"], []))
+
+    def test_scene_refuses_changed_slot_missing_listener_and_record_destination(self):
+        for change in ("record", "device", "clip"):
+            with self.subTest(change=change):
+                params = self.scene_params()
+                if change == "record":
+                    self.song.tracks[2].arm = True
+                elif change == "device":
+                    self.song.tracks[2].devices = []
+                else:
+                    self.song.tracks[0].clip_slots[0].has_clip = False
+                successes, failures = [], []
+                deferred_start(self.context, params).start(successes.append, failures.append)
+                self.assertEqual((self.calls, successes), ([], []))
+                self.assertEqual(len(failures), 1)
 
     def test_success_leaves_running_without_ownership_or_cleanup_mutations(self):
         result = start_listening_playback(self.context, self.params)

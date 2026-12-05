@@ -714,7 +714,7 @@ describe("acceptance catalog admission", () => {
         directories: 64,
         entries: 16384,
         workingCopyEntries: 8192,
-        totalBytes: 8 * 1024 ** 3,
+        totalBytes: 9 * 1024 ** 3,
         reservedRunBytes: 256 * 1024 ** 2,
       });
       for (

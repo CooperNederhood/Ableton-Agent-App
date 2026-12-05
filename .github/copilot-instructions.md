@@ -66,6 +66,11 @@ Make failures easy to diagnose without front-loading work:
   `author-integration-test` to build a new scenario with the user.
 - Automation uses an isolated Desktop profile and its own Live process. Never
   close or change the user's own Live session or work.
+- If acceptance reports an outdated Remote Script or listener, treat it as
+  setup: run `pnpm desktop:install:mac --no-launch` from the worktree under
+  test, then rerun the scenario. Do not waive the version check or hand the
+  install back to the user. If the installer finds a user-owned Live or
+  Signature process, leave it alone and ask the user to quit it.
 
 ## Documentation
 

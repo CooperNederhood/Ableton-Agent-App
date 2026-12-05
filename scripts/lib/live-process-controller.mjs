@@ -161,7 +161,7 @@ export class LiveProcessController {
   async #launchUnderLease(
     applicationPath,
     timeoutMs,
-    { fixturePath, signal } = {},
+    { fixturePath, signal, producerDiscovery } = {},
   ) {
     if (this.#owned !== undefined) {
       throw new Error("This controller already owns a Live process");
@@ -196,6 +196,14 @@ export class LiveProcessController {
         "open",
         [
           "-n",
+          ...(producerDiscovery
+            ? [
+                "--env",
+                `ABLETON_AGENT_SIGNAL_INGRESS_DESCRIPTOR=${producerDiscovery.descriptorPath}`,
+                "--env",
+                `ABLETON_AGENT_SIGNAL_INGRESS_SECRET_PATH=${producerDiscovery.secretPath}`,
+              ]
+            : []),
           "-a",
           applicationPath,
           ...(fixturePath === undefined ? [] : [fixturePath]),

@@ -55,6 +55,7 @@ import {
   storedObservationCoordinates,
   storedObservationIdentity,
   type MetricAudioObservation,
+  type SessionAudioObservation,
   projectMetricListeningReport,
   LISTENING_FEATURE_DEFINITIONS,
   compareListeningFeatures,
@@ -81,6 +82,42 @@ const inventoryCursorSchema = z.strictObject({
 });
 function fingerprint(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+function matchesAnalysisSource(
+  observed:
+    MetricAudioObservation["source"] | SessionAudioObservation["source"],
+  requested: Extract<PassageAnalysisTarget, { kind: "source" }>["source"],
+): boolean {
+  const track =
+    observed.view === "session" ? observed.target.track : observed.target;
+  if (
+    track.expectedReference !== requested.track.expectedReference ||
+    track.kind !== requested.track.kind ||
+    ("index" in requested.track && track.index !== requested.track.index)
+  )
+    return false;
+  if (requested.view === "arrangement") return observed.view === "arrangement";
+  if (requested.view === "scene")
+    return (
+      observed.view === "scene" &&
+      observed.scene.index === requested.scene.index &&
+      observed.scene.expectedReference === requested.scene.expectedReference &&
+      observed.scene.expectedName === requested.scene.expectedName &&
+      observed.target.expectedName === requested.track.expectedName
+    );
+  const clip =
+    observed.view === "session"
+      ? observed.target
+      : observed.view === "scene"
+        ? observed.clip
+        : null;
+  return (
+    !!clip &&
+    clip.sceneIndex === requested.sceneIndex &&
+    clip.expectedClipReference === requested.expectedClipReference &&
+    clip.expectedClipName === requested.expectedClipName &&
+    clip.track.expectedName === requested.track.expectedName
+  );
 }
 function encodeCursor(value: unknown): string {
   const encoded = Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -252,7 +289,7 @@ async function summarize(
         `${subject.kind}: ${subject.binding.semanticLocator.name}`,
         `Derived features ${derivation?.status ?? "not-derived"}${derivation?.reason ? `: ${derivation.reason}` : ""}; discovery and comparisons use typed feature actions, not new capture`,
         `Observed ${"coordinate" in link.coverage ? link.coverage.coordinate : "beats"} ${link.coverage.startBeat}-${link.coverage.endBeat}`,
-        `${source.view} source; measured global beats ${source.transport.startBeat}-${source.transport.endBeat}; native samples ${geometry.startSample}-${geometry.endSample} at ${geometry.sampleRate} Hz`,
+        `${source.view === "scene" ? `Scene ${source.scene.index + 1}, ${source.target.expectedName}; measured scene-relative beats` : `${source.view} source; measured global beats`} ${source.transport.startBeat}-${source.transport.endBeat}; native samples ${geometry.startSample}-${geometry.endSample} at ${geometry.sampleRate} Hz`,
         ...(source.view === "session"
           ? [
               `Session first iteration (0), clip-local beats ${source.coordinate.startBeat}-${source.coordinate.endBeat}`,
@@ -805,7 +842,9 @@ export function createSessionContextHost(
     const coordinate =
       source?.view === "session"
         ? ("clip-local-beats" as const)
-        : ("transport-beats" as const);
+        : source?.view === "scene"
+          ? ("scene-relative-beats" as const)
+          : ("transport-beats" as const);
     const observedRange = {
       startBeat: link.coverage.startBeat,
       endBeat: link.coverage.endBeat,
@@ -885,7 +924,7 @@ export function createSessionContextHost(
     let scanned = 0;
     do {
       const page = await repository.listEntries(
-        { includeHistorical: false, limit: 100, ...(cursor ? { cursor } : {}) },
+        { includeHistorical, limit: 100, ...(cursor ? { cursor } : {}) },
         operation,
       );
       scanned += page.items.length;
@@ -898,29 +937,7 @@ export function createSessionContextHost(
                 payload.schema === "session-audio-observation/v1"
               ? payload.source
               : undefined;
-        if (!source || source.view !== target.source.view) continue;
-        const track =
-          source.view === "session" ? source.target.track : source.target;
-        if (
-          track.expectedReference !== target.source.track.expectedReference ||
-          track.kind !== target.source.track.kind ||
-          ("index" in track &&
-            "index" in target.source.track &&
-            track.index !== target.source.track.index)
-        )
-          continue;
-        if (source.view === "session") {
-          if (
-            target.source.view !== "session" ||
-            source.target.expectedClipReference !==
-              target.source.expectedClipReference ||
-            source.target.expectedClipName !== target.source.expectedClipName ||
-            source.target.sceneIndex !== target.source.sceneIndex ||
-            source.target.track.expectedName !==
-              target.source.track.expectedName
-          )
-            continue;
-        }
+        if (!source || !matchesAnalysisSource(source, target.source)) continue;
         const extent =
           source.view === "session" ? source.coordinate : source.transport;
         if (
@@ -948,10 +965,14 @@ export function createSessionContextHost(
         const source = await captureSource(
           repository,
           entry.id,
-          false,
+          includeHistorical,
           operation,
           undefined,
-          target.source.view === "session"
+          target.source.view === "session" &&
+            !(
+              entry.payload.schema === "metric-record-stream-context/v1" &&
+              entry.payload.descriptor.source.view === "scene"
+            )
             ? target.source.expectedClipName
             : target.source.track.expectedName,
           true,
@@ -973,7 +994,9 @@ export function createSessionContextHost(
     }
     throw new ListeningFailure(
       "analysis_not_found",
-      "No positively fresh covering capture matches this exact source. No playback was started",
+      includeHistorical
+        ? "No recorded covering capture matches this exact source. No playback was started"
+        : "No positively fresh covering capture matches this exact source. Use includeHistorical to read previously recorded evidence without playback",
     );
   };
   const assertAnalysisBinding = async (
@@ -1003,22 +1026,9 @@ export function createSessionContextHost(
             payload?.schema === "session-audio-observation/v1"
           ? payload.source
           : undefined;
-    const track =
-      source?.view === "session" ? source.target.track : source?.target;
     if (
       !source ||
-      source.view !== original.source.view ||
-      track?.expectedReference !== original.source.track.expectedReference ||
-      track.kind !== original.source.track.kind ||
-      ("index" in track &&
-        "index" in original.source.track &&
-        track.index !== original.source.track.index) ||
-      (source.view === "session" &&
-        (original.source.view !== "session" ||
-          source.target.expectedClipReference !==
-            original.source.expectedClipReference ||
-          source.target.expectedClipName !== original.source.expectedClipName ||
-          source.target.sceneIndex !== original.source.sceneIndex)) ||
+      !matchesAnalysisSource(source, original.source) ||
       fingerprint(analysisSource.requestedRange) !==
         fingerprint(original.range ?? analysisSource.observedRange) ||
       fingerprint(analysisSource.readTarget.featureTypes ?? []) !==
@@ -1034,7 +1044,7 @@ export function createSessionContextHost(
       includeHistorical,
       operation,
       analysisSource.readTarget,
-      original.source.view === "session"
+      original.source.view === "session" && source.view !== "scene"
         ? original.source.expectedClipName
         : original.source.track.expectedName,
       true,

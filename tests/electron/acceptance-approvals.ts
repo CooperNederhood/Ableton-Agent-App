@@ -138,6 +138,7 @@ export class ScopedApprovalPolicy {
         );
         if (
           rule.action === "play-arrangement-and-listen" &&
+          !Object.hasOwn(rule.arguments, "sources.0.track.index") &&
           selectors.length > 0
         ) {
           const parsed = operation?.safeParse(request.arguments);

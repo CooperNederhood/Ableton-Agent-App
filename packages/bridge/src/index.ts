@@ -1108,9 +1108,22 @@ export class AbletonBridgeService implements AbletonService {
   ): Promise<StartListeningPlaybackResult> {
     const validated = startListeningPlaybackParamsSchema.parse(params);
     this.#requireCapability("listening.start_playback");
-    return startListeningPlaybackResultSchema.parse(
+    const result = startListeningPlaybackResultSchema.parse(
       await this.#mutationRequest("listening.start_playback", validated),
     );
+    if (
+      result.mode !== validated.mode ||
+      (result.mode === "scene" &&
+        (result.ownership.ownerId !== validated.ownerId ||
+          result.ownership.passId !== validated.passId ||
+          result.ownership.liveSetId !== validated.expectedLiveSetId))
+    )
+      throw new AbletonBridgeError(
+        "invalid_response",
+        "Playback receipt belongs to a different source or pass",
+        false,
+      );
+    return result;
   }
 
   public async stopListeningPlayback(

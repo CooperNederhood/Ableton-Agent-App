@@ -50,6 +50,7 @@ type CaptureParams = Extract<
   {
     action:
       | "play-session-and-listen"
+      | "play-scene-and-listen"
       | "play-arrangement-and-listen"
       | "start-monitoring";
   }
@@ -252,7 +253,8 @@ export function createListeningHost(options: ListeningHostOptions): Required<
           ) &&
           !listener.limitations.includes("listener_not_idle") &&
           !(
-            params.action === "play-session-and-listen" &&
+            (params.action === "play-session-and-listen" ||
+              params.action === "play-scene-and-listen") &&
             listener.limitations.includes("session_mode_unsupported")
           ) &&
           (selectedId === undefined || listener.listenerId === selectedId) &&
@@ -336,6 +338,7 @@ export function createListeningHost(options: ListeningHostOptions): Required<
       }
       if (
         params.action !== "play-session-and-listen" &&
+        params.action !== "play-scene-and-listen" &&
         params.action !== "play-arrangement-and-listen"
       ) {
         emit("completed");
@@ -641,7 +644,8 @@ export function createListeningHost(options: ListeningHostOptions): Required<
               "Capture listener identities and range must be resolved before approval",
             );
           if (
-            (params.action === "play-arrangement-and-listen" &&
+            ((params.action === "play-arrangement-and-listen" ||
+              params.action === "play-scene-and-listen") &&
               params.sources !== undefined) ||
             (params.action === "play-session-and-listen" &&
               params.listenerDeviceReference !== undefined)
@@ -684,33 +688,47 @@ export function createListeningHost(options: ListeningHostOptions): Required<
               : undefined;
           coordinatorAdmission = true;
           const job =
-            params.action === "play-arrangement-and-listen"
+            params.action === "play-scene-and-listen"
               ? coordinator.start(
                   {
-                    mode: "arrangement",
+                    mode: "scene",
+                    scene: params.scene,
+                    startBeat: 0,
+                    endBeat: params.durationBeats,
                     listenerIds: params.listenerIds,
-                    startBeat: params.startBeat!,
-                    endBeat: params.endBeat!,
                     maximumDurationMs: params.maximumDurationMs,
                   },
                   owner,
                   context.trace,
                   context.signal,
                 )
-              : coordinator.start(
-                  {
-                    mode: "session",
-                    listenerIds: params.listenerIds,
-                    ...sessionTarget!,
-                    ...(params.durationBeats === undefined
-                      ? {}
-                      : { durationBeats: params.durationBeats }),
-                    maximumDurationMs: params.maximumDurationMs,
-                  },
-                  owner,
-                  context.trace,
-                  context.signal,
-                );
+              : params.action === "play-arrangement-and-listen"
+                ? coordinator.start(
+                    {
+                      mode: "arrangement",
+                      listenerIds: params.listenerIds,
+                      startBeat: params.startBeat!,
+                      endBeat: params.endBeat!,
+                      maximumDurationMs: params.maximumDurationMs,
+                    },
+                    owner,
+                    context.trace,
+                    context.signal,
+                  )
+                : coordinator.start(
+                    {
+                      mode: "session",
+                      listenerIds: params.listenerIds,
+                      ...sessionTarget!,
+                      ...(params.durationBeats === undefined
+                        ? {}
+                        : { durationBeats: params.durationBeats }),
+                      maximumDurationMs: params.maximumDurationMs,
+                    },
+                    owner,
+                    context.trace,
+                    context.signal,
+                  );
           result = { action: params.action, job: publicJob(job) };
           coordinatorAdmission = false;
         }

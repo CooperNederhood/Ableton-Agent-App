@@ -64,7 +64,9 @@ export function createMetricCaptureBinding(input: {
   if (
     registration.nativeStatus.scope !==
       NATIVE_CONTINUOUS_METRIC_LISTENING_SCOPE ||
-    !registration.nativeStatus.supportedModes.includes(input.source.view) ||
+    !registration.nativeStatus.supportedModes.includes(
+      input.source.view === "scene" ? "session" : input.source.view,
+    ) ||
     (registration.nativeStatus.readiness !== "READY" &&
       registration.nativeStatus.reason !==
         "fresh_per_pass_native_validation_required")
@@ -157,22 +159,24 @@ export function createMetricCaptureBinding(input: {
       : {}),
   };
   const config = nativeMetricListeningConfigSchema.parse(
-    input.source.view === "session"
-      ? {
-          ...shared,
-          mode: "session",
-          sourceEvidence: "expected-context-only",
-          source: {
+    input.source.view === "scene"
+      ? { ...shared, mode: "session", sourceEvidence: "expected-context-only" }
+      : input.source.view === "session"
+        ? {
+            ...shared,
             mode: "session",
-            synchronization: "transport-coupled-first-iteration",
-            target: input.source.target,
+            sourceEvidence: "expected-context-only",
+            source: {
+              mode: "session",
+              synchronization: "transport-coupled-first-iteration",
+              target: input.source.target,
+            },
+          }
+        : {
+            ...shared,
+            mode: "arrangement",
+            sourceEvidence: "transport-only",
           },
-        }
-      : {
-          ...shared,
-          mode: "arrangement",
-          sourceEvidence: "transport-only",
-        },
   );
   return freeze({ descriptor, config });
 }

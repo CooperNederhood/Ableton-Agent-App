@@ -768,6 +768,21 @@ export function nativeMetricLiveChoosesStart(config: {
   );
 }
 
+/** Global beat at native capture onset, projected from the observed host clock. */
+export function nativeMetricLaunchBeat(
+  geometry: { sampleRate: number; tempoBpm: number },
+  before: { frames: readonly (readonly number[])[] },
+  launch: { timing: readonly number[]; clock: readonly number[] },
+): number {
+  const first = before.frames[0]!;
+  const hostStartSample = launch.timing[6]! + first[2]! - first[4]!;
+  return (
+    launch.clock[1]! -
+    (launch.clock[2]! - hostStartSample) /
+      ((geometry.sampleRate * 60) / geometry.tempoBpm)
+  );
+}
+
 /**
  * Beats the captured audio actually covers. A live-chosen Arrangement start is
  * measured from the launch clock and snapped to the planned 0.25-beat grid, so
@@ -800,11 +815,7 @@ export function nativeMetricObservedPlayback<
   // on the 16th-note grid and Live's start is labelled on that same grid.
   if (g.startBeat * 4 !== Math.floor(g.startBeat * 4))
     throw new Error("metric_live_chosen_start_off_grid");
-  const first = armed.before.frames[0]!;
-  const hostStartSample = launch.timing[6]! + first[2]! - first[4]!;
-  const samplesPerBeat = (g.sampleRate * 60) / g.tempoBpm;
-  const estimate =
-    launch.clock[1]! - (launch.clock[2]! - hostStartSample) / samplesPerBeat;
+  const estimate = nativeMetricLaunchBeat(g, armed.before, launch);
   const startBeat = Math.max(0, Math.round(estimate * 4) / 4);
   const endBeat = startBeat + (g.endBeat - g.startBeat);
   return {

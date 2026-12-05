@@ -230,6 +230,24 @@ async function waitFor(check: () => void): Promise<void> {
 }
 
 describe("AcceptanceBridgeTimingProxy", () => {
+  it("counts additional clip launches and scene fires alongside the owned listening start", async () => {
+    const h = await harness(0);
+    for (const req of [
+      request("listening.start_playback"),
+      request("clips.launch"),
+      request("scenes.mutate", { action: "fire" }),
+      request("scenes.mutate", { action: "rename" }),
+      request("transport.set_playing", { isPlaying: false }),
+    ])
+      h.client.write(rawFrame(req));
+    await waitFor(() => expect(h.messages).toHaveLength(5));
+    expect(
+      h.proxy
+        .snapshot()
+        .records.filter((r) => r.playbackStart)
+        .map((r) => r.command),
+    ).toEqual(["listening.start_playback", "clips.launch", "scenes.mutate"]);
+  });
   it("counts even transient transport changes and rejects incomplete observation", async () => {
     const { proxy, client, upstream, messages } = await harness(0);
     expect(() => proxy.observeStoppedEdit()).toThrow("subscribed");

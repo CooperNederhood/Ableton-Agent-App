@@ -1250,7 +1250,10 @@ function createMetricController(options) {
       "metric_continuous_producer_unavailable",
     );
     requireValue(
-      command.config.mode === command.config.sourceContext.view,
+      command.config.mode ===
+        (command.config.sourceContext.view === "scene"
+          ? "session"
+          : command.config.sourceContext.view),
       "metric_stream_source_view_mismatch",
     );
     for (const key of [

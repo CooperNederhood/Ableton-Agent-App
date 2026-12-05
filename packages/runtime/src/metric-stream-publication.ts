@@ -40,17 +40,17 @@ export const createStorageMetricStreamPublication: Factory = (
   if (!storage || frozen.bindings.length < 1 || frozen.bindings.length > 8)
     throw new Error("metric_persistence_unavailable");
   const captures = new Map<string, Capture>();
-  const modes = new Set<"session" | "arrangement">();
+  const mode = frozen.playback === "arrangement" ? "arrangement" : "session";
   for (const binding of frozen.bindings) {
     const subject = contextSubjectSchema.parse(binding.primary);
-    const mode =
-      subject.kind === "clip" && subject.location === "session"
-        ? "session"
-        : "arrangement";
     if (
       captures.has(binding.listenerId) ||
       subject.sessionId !== frozen.owner.sessionId ||
       subject.liveSetId !== frozen.owner.liveSetId ||
+      (frozen.playback === "session" &&
+        (subject.kind !== "clip" || subject.location !== "session")) ||
+      (frozen.playback === "scene" &&
+        (subject.kind !== "track" || !frozen.scene)) ||
       (mode === "arrangement" &&
         (subject.kind !== "arrangement-range" ||
           !isDeepStrictEqual(
@@ -59,16 +59,14 @@ export const createStorageMetricStreamPublication: Factory = (
           )))
     )
       throw new Error("invalid_stream_publication_subject");
-    modes.add(mode);
     captures.set(binding.listenerId, {
       binding,
       subject,
       contextId: randomUUID(),
     });
   }
-  if (modes.size !== 1 || (modes.has("session") && captures.size !== 1))
+  if (frozen.playback === "session" && captures.size !== 1)
     throw new Error("invalid_stream_publication_mode");
-  const mode = modes.has("session") ? "session" : "arrangement";
   const operation = {
     trace: frozen.trace,
     activeAgentId: frozen.owner.agentId,
@@ -84,6 +82,7 @@ export const createStorageMetricStreamPublication: Factory = (
     initiatorAgentId: frozen.owner.agentId,
     listenerIds: [...captures.keys()],
     requestedMode: mode,
+    ...(frozen.scene ? { scene: frozen.scene } : {}),
     actualMode: "unknown",
     requestedRange: frozen.requestedRange,
     actualRange: null,
@@ -139,7 +138,7 @@ export const createStorageMetricStreamPublication: Factory = (
             identity.traceId !== frozen.trace.traceId ||
             identity.correlationId !== frozen.trace.correlationId ||
             identity.causationId !== frozen.trace.causationId ||
-            descriptor.source.view !== mode ||
+            descriptor.source.view !== frozen.playback ||
             range.startBeat !== frozen.requestedRange.startBeat ||
             range.endBeat !== frozen.requestedRange.endBeat ||
             !capture.subject.binding.previousRuntimeBindings.includes(
@@ -262,6 +261,9 @@ export const createStorageMetricStreamPublication: Factory = (
       const pass = listeningPassSchema.parse({
         ...provisional,
         actualMode: mode,
+        ...(publication.sceneStartBeat === undefined
+          ? {}
+          : { sceneStartBeat: publication.sceneStartBeat }),
         actualRange: frozen.requestedRange,
         status: complete ? "completed" : "partial",
         complete,

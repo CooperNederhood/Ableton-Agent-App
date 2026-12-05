@@ -72,11 +72,14 @@ export function toDesktopApproval(
     id,
     title: sanitizePersistedText(request.metadata.title).slice(0, 256),
     risk,
-    summary: sessionLaunch
-      ? "Launches the selected Session clip and starts transport. Playback stays running after completion, failure or cancellation; other selected Session sources may resume. Cancel stops capture only and cannot retract an accepted launch."
-      : sanitizePersistedText(
-          `The agent requested ${request.metadata.title} (${request.metadata.risk}, ${request.metadata.duration} operation).`,
-        ).slice(0, 512),
+    summary:
+      name === "ableton_listening" && action === "play-scene-and-listen"
+        ? "Fires the selected Scene once and measures the requested tracks together. Stops transport on release only while the scene playback is still owned."
+        : sessionLaunch
+          ? "Launches the selected Session clip and starts transport. Playback stays running after completion, failure or cancellation; other selected Session sources may resume. Cancel stops capture only and cannot retract an accepted launch."
+          : sanitizePersistedText(
+              `The agent requested ${request.metadata.title} (${request.metadata.risk}, ${request.metadata.duration} operation).`,
+            ).slice(0, 512),
     changes: Object.entries(args).map(([name, value]) =>
       `${name}: ${JSON.stringify(value)}`.slice(0, 4_096),
     ),

@@ -501,8 +501,8 @@ def _validate_device_target(params, extra_keys=None):
     return None
 
 
-def _resolve_device(context, params):
-    track = _resolve_track(context, params)
+def _resolve_device(context, params, allow_group=False):
+    track = _resolve_track(context, params, allow_group=allow_group)
     devices = getattr(track, "devices", ())
     index = params["deviceIndex"]
     if index >= len(devices):
@@ -686,7 +686,7 @@ def _inspect_device_parameters_params(params):
 
 
 def inspect_device_parameters(context, params):
-    track, device, _devices = _resolve_device(context, params)
+    track, device, _devices = _resolve_device(context, params, allow_group=True)
     parameters = getattr(device, "parameters", ())
     device_reference = _device_reference(context, device)
     offset = params["offset"]

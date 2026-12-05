@@ -1283,7 +1283,7 @@ export function metricRecordStreamAlignment(
       hostOffsetSamples,
     },
     additionalClocks: [launch.clock],
-    ...(descriptor.source.view === "session" ||
+    ...(descriptor.source.view !== "arrangement" ||
     descriptor.source.launch === "live-chosen"
       ? { stoppedBeat: before.frames[0]![1] }
       : {}),

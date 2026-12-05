@@ -4172,13 +4172,24 @@ class BrowserCommandTests(unittest.TestCase):
         self.assertEqual(list(track.devices), before)
         track.has_audio_output = True
         nested_selection = FakeDevice("Selected rack child")
+        selected.fold_state = True
+        track.is_grouped = True
+        track.group_track = selected
         track.view = mock.Mock(selected_device=nested_selection)
-        self.context.song.view.select_device = mock.Mock()
+        self.context.song.view.select_device = mock.Mock(side_effect=lambda device: self.assertFalse(selected.fold_state))
         result = self.execute("browser.load_item", params)
+        self.assertTrue(selected.fold_state)
         self.assertEqual(self.context.song.view.select_device.call_args_list, [
             mock.call(before[-1]), mock.call(nested_selection),
         ])
         self.assertEqual(result["addedDevices"][0]["index"], len(before))
+        self.assertEqual(result["track"]["reference"], reference)
+        self.assertIs(self.context.song.view.selected_track, selected)
+
+        track.is_foldable = True
+        track.devices = []
+        result = self.execute("browser.load_item", params)
+        self.assertEqual(result["addedDevices"][0]["index"], 0)
         self.assertEqual(result["track"]["reference"], reference)
         self.assertIs(self.context.song.view.selected_track, selected)
 

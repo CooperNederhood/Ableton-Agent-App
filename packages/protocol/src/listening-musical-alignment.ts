@@ -2,7 +2,11 @@ import { z } from "zod";
 
 export const listeningMusicalAlignmentSchema = z.strictObject({
   version: z.literal(1),
-  coordinate: z.enum(["clip-local-beats", "transport-beats"]),
+  coordinate: z.enum([
+    "clip-local-beats",
+    "scene-relative-beats",
+    "transport-beats",
+  ]),
   meter: z.strictObject({
     numerator: z.number().int().min(1).max(128),
     denominator: z

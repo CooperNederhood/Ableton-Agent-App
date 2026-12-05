@@ -14,6 +14,7 @@ import {
   type ContextSegment,
   clipLocationSchema,
   trackLocationSchema,
+  sceneTargetSchema,
   analysisRangeSchema,
   listeningFeatureTypeSchema,
   listeningSummaryContentSchema,
@@ -39,13 +40,22 @@ export const captureAnalysisTargetSchema = z.strictObject({
   sessionId: analysisId,
   liveSetId: analysisId,
   contextId: analysisId,
-  coordinate: z.enum(["clip-local-beats", "transport-beats"]),
+  coordinate: z.enum([
+    "clip-local-beats",
+    "scene-relative-beats",
+    "transport-beats",
+  ]),
   range: analysisRangeSchema,
   featureTypes: featureSelection.optional(),
 });
 export const sourceAnalysisTargetSchema = z.strictObject({
   kind: z.literal("source"),
   source: z.union([
+    z.strictObject({
+      view: z.literal("scene"),
+      scene: sceneTargetSchema,
+      track: trackLocationSchema.options[0],
+    }),
     clipLocationSchema.options[0],
     z.strictObject({
       view: z.literal("arrangement"),

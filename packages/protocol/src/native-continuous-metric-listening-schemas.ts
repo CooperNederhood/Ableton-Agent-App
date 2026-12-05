@@ -109,23 +109,27 @@ export const nativeContinuousMetricListeningConfigSchema = z
     const source = value.sourceContext;
     if (
       source === undefined ||
-      source.view !== value.mode ||
+      (source.view === "scene" ? "session" : source.view) !== value.mode ||
       source.transport.startBeat !== g.startBeat ||
       source.transport.endBeat !== g.endBeat ||
       (source.view === "arrangement" &&
         (source.target.kind === "master") !== (source.target.index === null)) ||
-      (value.mode === "session"
+      (source.view === "scene"
         ? value.sourceEvidence !== "expected-context-only" ||
-          g.startBeat !== 0 ||
-          value.source === undefined ||
-          source?.view !== "session" ||
-          Math.abs(source.coordinate.endBeat - (g.endBeat - g.startBeat)) >
-            1e-8 ||
-          source.clipReference !== value.source.target.expectedClipReference ||
-          canonicalMetricRecordJson(source.target) !==
-            canonicalMetricRecordJson(value.source.target)
-        : value.sourceEvidence !== "transport-only" ||
-          value.source !== undefined)
+          value.source !== undefined
+        : value.mode === "session"
+          ? value.sourceEvidence !== "expected-context-only" ||
+            g.startBeat !== 0 ||
+            value.source === undefined ||
+            source?.view !== "session" ||
+            Math.abs(source.coordinate.endBeat - (g.endBeat - g.startBeat)) >
+              1e-8 ||
+            source.clipReference !==
+              value.source.target.expectedClipReference ||
+            canonicalMetricRecordJson(source.target) !==
+              canonicalMetricRecordJson(value.source.target)
+          : value.sourceEvidence !== "transport-only" ||
+            value.source !== undefined)
     )
       ctx.addIssue({
         code: "custom",

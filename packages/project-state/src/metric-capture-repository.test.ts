@@ -166,7 +166,7 @@ function fixture(seconds = 0.5): MetricCaptureStart {
           routingHash: "routing:1",
           dependencyScope: "unknown",
           previousRuntimeBindings: [
-            descriptor.source.view === "arrangement"
+            descriptor.source.view !== "session"
               ? descriptor.source.target.expectedReference
               : descriptor.source.clipReference,
           ],

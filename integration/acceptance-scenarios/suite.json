@@ -25,6 +25,9 @@
     "monitoring-arrangement-two-tracks",
     "monitoring-session",
     "monitoring-mixed",
-    "monitoring-stop-resume"
+    "monitoring-stop-resume",
+    "group-listening-scene",
+    "group-listening-arrangement",
+    "group-listening-monitoring"
   ]
 }

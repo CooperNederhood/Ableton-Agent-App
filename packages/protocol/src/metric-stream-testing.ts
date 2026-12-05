@@ -560,10 +560,11 @@ export async function createSyntheticMetricRecordStreamFixture(
     scope: NATIVE_CONTINUOUS_METRIC_LISTENING_SCOPE,
     capability: METRIC_CONTINUOUS_LISTENING_CAPABILITY,
     algorithmVersion: "3.0.0",
-    mode: descriptor.source.view,
+    mode:
+      descriptor.source.view === "scene" ? "session" : descriptor.source.view,
     captureMode: geometry.captureMode,
     sourceEvidence:
-      descriptor.source.view === "session"
+      descriptor.source.view !== "arrangement"
         ? "expected-context-only"
         : "transport-only",
     ...(descriptor.source.view === "session"

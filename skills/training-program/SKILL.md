@@ -101,10 +101,18 @@ progress can be tracked over time by program, topic, and difficulty.
   to the next round (or Step 7 if this was the final round).
 - **If `isCorrect` is `false`:** Right away — before moving to the next round —
   follow `ifWrongInstructions` from the tool result to inspect the ground truth
-  in Live and compare it against what misled you. Then load the `update-memory`
-  skill and immediately update the relevant memory topic with a concise,
-  general domain lesson (what to know, what to do, and what to avoid) with no
-  mention of the quiz, question, answer choices, or this session.
+  in Live and compare it against what misled you. Ask whether this reveals a
+  **new, broadly transferable** musical, acoustic, or Live-device principle
+  that will help on unrelated future Live Sets:
+  - **If yes:** Load `update-memory` and distill that general principle into
+    the relevant topic (tightening/merging existing bullets rather than
+    appending a one-off note). **Never** save details overfit to the current
+    test — no specific note sequences, beat positions, preset names,
+    process-of-elimination or multiple-choice tactics, and no mention of the
+    quiz, question, answer choices, or session.
+  - **If no** (the existing memory already covers the principle and this was
+    just an execution miss): skip `update-memory` and move on so memory stays
+    crisp and general.
 
 ## 7. Wrap up (only after all `iters` rounds finish)
 

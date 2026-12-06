@@ -215,9 +215,10 @@ keeps the locator at the requested beat and returns Live's actual name in
 `cuePoint.name`. The locator can be renamed manually in Arrangement View.
 
 Besides Ableton tools, the agent also gets application tools (`skill`,
-`read_plan`, `write_plan`, `answer_mc_question`, and sub-agent-only
-`create_mc_question` / `list_mc_questions`) and approved SDK built-ins such as
-`ask_user`; see [agent.md](agent.md).
+`read_plan`, `write_plan`, `answer_mc_question`, `grade_recreation_challenge`,
+and sub-agent-only `create_mc_question` / `list_mc_questions` /
+`create_recreation_challenge` / `list_recreation_challenges`) and approved SDK
+built-ins such as `ask_user`; see [agent.md](agent.md).
 
 ### Automation ramps
 

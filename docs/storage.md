@@ -52,7 +52,7 @@ directories with owner-only (`0700`) permissions.
     │   └── artifact-workspaces/    per-session scratch copies of memory and skills
     ├── observability/
     │   ├── agent-set-event-history.sqlite   the journal
-    │   └── quiz-history.sqlite              MC quiz instances and results
+    │   └── quiz-history.sqlite              MC quiz & recreation challenge results
     ├── logs/desktop.log            Desktop diagnostic log (JSON lines)
     ├── agents/  skills/  artifact-state/    Profile-scope agents/skills
     ├── memory/                     Profile-scope memory topics + INDEX.md
@@ -84,7 +84,7 @@ directories with owner-only (`0700`) permissions.
 | `copilot/` | Copilot SDK conversations and session state | Copilot SDK, via `CopilotAgentService` in `packages/application` |
 | `copilot/artifact-workspaces/` | Scratch copies of memory and skills the agent edits before review; reseeded from the real folders and removed when the session ends | `packages/application/src/artifact-workspace.ts` |
 | `system/memory/`, `*/memory/` | Memory topics and generated `INDEX.md`, written only after the user approves a draft | `packages/agent-config/src/memory.ts` |
-| `observability/` | Profile-wide history journal and MC quiz database (`quiz-history.sqlite`) | `packages/observability` (see [Observability](observability.md)), `packages/project-state` (`mc-quiz-store.ts`) |
+| `observability/` | Profile-wide history journal and quiz database (`quiz-history.sqlite`, storing MC and recreation challenges) | `packages/observability` (see [Observability](observability.md)), `packages/project-state` (`mc-quiz-store.ts`) |
 | `logs/` | Redacted Desktop log | `apps/desktop/src/main/logger.ts` |
 | `*/session-state/{id}/context/` | Listening passes and derived audio features | `packages/project-state` (`context-repository.ts`) |
 | `*/session-state/{id}/artifacts/plan.md` | The session's plan | `packages/application/src/plan-artifact.ts` |

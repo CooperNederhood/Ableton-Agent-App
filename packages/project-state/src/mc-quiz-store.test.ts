@@ -288,4 +288,95 @@ describe("SqliteMcQuizStore", () => {
       "legacy-1",
     ]);
   });
+
+  it("creates, retrieves sanitized payloads, grades once, and filters recreation challenges", async () => {
+    const store = new SqliteMcQuizStore(await tempDbPath());
+
+    const created = await store.createRecreationChallenge({
+      program: "listening",
+      topic: "808-drums",
+      difficulty: "hard",
+      whatItTests: "Full 2-bar groove transcription with crash masking.",
+      envSetup: "Kick on 1/3, snare on 2/4, crash on bar 2 beat 1.",
+      setupInstructions:
+        "Listen to Ref 1 (slot 0) and recreate in Attempt 1 (slot 1).",
+      targetSpec: {
+        referenceTrackIndex: 0,
+        referenceClipSlotIndex: 0,
+        workspaceTrackIndex: 0,
+        workspaceClipSlotIndex: 1,
+        timingToleranceBeats: 0.05,
+      },
+      ifWrongInstructions: "Compare missing/extra notes against audio metrics.",
+      subagentId: "sub-rec-1",
+      appSessionId: "sess-1",
+      quizzerModel: "claude-sonnet-4.6",
+    });
+
+    expect(created.passThreshold).toBe(0.9);
+    expect(created).not.toHaveProperty("envSetup");
+    expect(created).not.toHaveProperty("targetSpec");
+    expect(created).not.toHaveProperty("ifWrongInstructions");
+
+    const bySubagent =
+      await store.getPublicRecreationChallengeBySubagentId("sub-rec-1");
+    expect(bySubagent).toEqual(created);
+
+    const graded = await store.recordRecreationGrade({
+      challengeId: created.challengeId,
+      score: 0.72,
+      isPassed: false,
+      gradeDetailsJson: JSON.stringify({ matchedCount: 18 }),
+      reasoning: "Transcribed main groove, missed quiet hats.",
+      answererModel: "gpt-5.3-codex",
+    });
+    expect(graded.score).toBe(0.72);
+    expect(graded.isPassed).toBe(false);
+    expect(graded.gradedAt).not.toBeNull();
+
+    await expect(
+      store.recordRecreationGrade({
+        challengeId: created.challengeId,
+        score: 1,
+        isPassed: true,
+        gradeDetailsJson: "{}",
+      }),
+    ).rejects.toThrow(/already been graded/i);
+
+    const retry = await store.createRecreationChallenge({
+      program: "patch",
+      topic: "analog-bass",
+      difficulty: "medium",
+      whatItTests: "Recreate warm low-pass filtered bass patch.",
+      envSetup: "Loaded Analog preset Warm Sub.",
+      setupInstructions: "Listen to track 0 and match on track 1.",
+      targetSpec: {
+        referenceTrackIndex: 0,
+        referenceClipSlotIndex: 0,
+        workspaceTrackIndex: 1,
+        workspaceClipSlotIndex: 0,
+        referenceDeviceIndex: 0,
+        workspaceDeviceIndex: 0,
+      },
+      ifWrongInstructions: "Compare filter cutoff and resonance diffs.",
+      retryOfQuestionId: created.challengeId,
+    });
+    expect(retry.passThreshold).toBe(0.8);
+
+    const failedListening = await store.listRecreationChallenges({
+      program: "listening",
+      outcome: "failed",
+    });
+    expect(failedListening.map((r) => r.challengeId)).toEqual([
+      created.challengeId,
+    ]);
+
+    const ungradedPatch = await store.listRecreationChallenges({
+      program: "patch",
+      outcome: "ungraded",
+    });
+    expect(ungradedPatch.map((r) => r.challengeId)).toEqual([
+      retry.challengeId,
+    ]);
+  });
 });

@@ -119,6 +119,8 @@ export interface AgentPolicyServices {
     phase?: "read" | "write",
   ) => string | undefined;
   onHiddenSubagentFollowUp?: (agentName: string, agentId: string) => void;
+  /** Optional custom pre-tool-use guard returning a denial reason when blocked. */
+  checkPreToolUse?: (toolName: string, toolArgs: unknown) => string | undefined;
   identityContext?: {
     readonly initial: AgentIdentityContext | undefined;
     current(): AgentIdentityContext | undefined;
@@ -486,6 +488,17 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
         if (matched !== undefined) {
           services.onHiddenSubagentFollowUp?.(matched.name, matched.id);
         }
+      }
+      const customDenial = services.checkPreToolUse?.(
+        input.toolName,
+        input.toolArgs,
+      );
+      if (customDenial !== undefined) {
+        return {
+          permissionDecision: "deny",
+          permissionDecisionReason: customDenial,
+          additionalContext: customDenial,
+        };
       }
       const operation = resolveInvocationOperation(
         input.toolName,

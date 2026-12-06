@@ -7165,6 +7165,9 @@ describe("CopilotAgentService sub-agents", () => {
       onSend?: NonNullable<Parameters<typeof createFakeSession>[1]>["onSend"];
       requestToolApproval?: CopilotAgentServiceOptions["requestToolApproval"];
       mcQuizStore?: CopilotAgentServiceOptions["mcQuizStore"];
+      inspectSession?: CopilotAgentServiceOptions["inspectSession"];
+      executeMidiNotesOperation?: CopilotAgentServiceOptions["executeMidiNotesOperation"];
+      executeContextOperation?: CopilotAgentServiceOptions["executeContextOperation"];
     } = {},
   ) {
     const events = new InMemoryEventPublisher();
@@ -7191,6 +7194,15 @@ describe("CopilotAgentService sub-agents", () => {
         ...(options.mcQuizStore === undefined
           ? {}
           : { mcQuizStore: options.mcQuizStore }),
+        ...(options.inspectSession === undefined
+          ? {}
+          : { inspectSession: options.inspectSession }),
+        ...(options.executeMidiNotesOperation === undefined
+          ? {}
+          : { executeMidiNotesOperation: options.executeMidiNotesOperation }),
+        ...(options.executeContextOperation === undefined
+          ? {}
+          : { executeContextOperation: options.executeContextOperation }),
         clientFactory: () => ({
           createSession,
           resumeSession: vi.fn(async () => {
@@ -7516,6 +7528,571 @@ describe("CopilotAgentService sub-agents", () => {
       )) as { questionId: string; status: string };
       expect(round2Created.status).toBe("created");
       expect(round2Created.questionId).not.toBe(created.questionId);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("scopes recreation tools, enforces no-peeking guard, hides private setup, and grades listening IoU", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "recreation-quiz-"));
+    try {
+      const store = new SqliteMcQuizStore(join(dir, "quiz-history.sqlite"));
+      const trackRef = "11111111-1111-4111-8111-111111111111";
+      const refClipRef = "22222222-2222-4222-8222-222222222222";
+      const wsClipRef = "33333333-3333-4333-8333-333333333333";
+
+      const { service, config } = await startWith(
+        {
+          delegates: [
+            {
+              ...compose,
+              definitionName: "quiz-recreation",
+              label: "Quiz Recreation",
+              description: "Creates hidden recreation challenges",
+              model: "claude-sonnet-4.6",
+              skills: [],
+              resolvedTools: [
+                "ableton_session_snapshot",
+                "ableton_midi_notes",
+                "list_recreation_challenges",
+                "create_recreation_challenge",
+              ],
+              hideResultFromParent: true,
+            },
+          ],
+          resolvedTools: [
+            "ableton_session_snapshot",
+            "ableton_midi_notes",
+            "ableton_devices",
+            "task",
+            "read_agent",
+            "write_agent",
+            "grade_recreation_challenge",
+          ],
+        },
+        {
+          mcQuizStore: store,
+          onSend: async (_prompt, emit) => {
+            emit({
+              ...subagentEvent("subagent.started", "sub-rec-1"),
+              data: {
+                toolCallId: "sub-rec-1",
+                agentName: "quiz-recreation",
+                agentDisplayName: "Quiz Recreation",
+              },
+            } as unknown as SessionEvent);
+            return { data: { content: "started" } };
+          },
+          inspectSession: async () => ({
+            tempo: 120,
+            timeSignature: { numerator: 4, denominator: 4 },
+            isPlaying: false,
+            trackCount: 1,
+            tracks: [
+              {
+                index: 0,
+                reference: trackRef,
+                name: "808 Kit",
+                kind: "midi" as const,
+                color: null,
+                isMuted: false,
+                isSoloed: false,
+                isArmed: false,
+                volume: 0.85,
+                pan: 0,
+              },
+            ],
+            clips: [
+              {
+                reference: refClipRef,
+                trackReference: trackRef,
+                trackIndex: 0,
+                sceneIndex: 0,
+                name: "Ref 1",
+                kind: "midi" as const,
+                length: 4,
+                noteCount: 2,
+              },
+              {
+                reference: wsClipRef,
+                trackReference: trackRef,
+                trackIndex: 0,
+                sceneIndex: 1,
+                name: "Attempt 1",
+                kind: "midi" as const,
+                length: 4,
+                noteCount: 2,
+              },
+            ],
+          }),
+          executeMidiNotesOperation: async (params) => {
+            if (params.action !== "query") {
+              throw new Error("unexpected action");
+            }
+            const isRef = params.target.expectedClipReference === refClipRef;
+            return {
+              action: "query" as const,
+              notes: isRef
+                ? [
+                    {
+                      noteId: 1,
+                      pitch: 36,
+                      startTime: 0,
+                      duration: 0.25,
+                      velocity: 100,
+                      mute: false,
+                      probability: 1,
+                      velocityDeviation: 0,
+                      releaseVelocity: 64,
+                    },
+                    {
+                      noteId: 2,
+                      pitch: 38,
+                      startTime: 1,
+                      duration: 0.25,
+                      velocity: 100,
+                      mute: false,
+                      probability: 1,
+                      velocityDeviation: 0,
+                      releaseVelocity: 64,
+                    },
+                  ]
+                : [
+                    {
+                      noteId: 1,
+                      pitch: 36,
+                      startTime: 0.01,
+                      duration: 0.25,
+                      velocity: 100,
+                      mute: false,
+                      probability: 1,
+                      velocityDeviation: 0,
+                      releaseVelocity: 64,
+                    },
+                    {
+                      noteId: 2,
+                      pitch: 42,
+                      startTime: 2,
+                      duration: 0.25,
+                      velocity: 100,
+                      mute: false,
+                      probability: 1,
+                      velocityDeviation: 0,
+                      releaseVelocity: 64,
+                    },
+                  ],
+              total: 2,
+              offset: 0,
+              limit: 256,
+              truncated: false,
+            };
+          },
+        },
+      );
+
+      expect(config.customAgents?.[0]?.tools).toContain(
+        "grade_recreation_challenge",
+      );
+      expect(config.customAgents?.[0]?.tools).not.toContain(
+        "create_recreation_challenge",
+      );
+      const quizzerAgent = config.customAgents?.find(
+        (a) => a.name === "quiz-recreation",
+      );
+      expect(quizzerAgent?.tools).toContain("create_recreation_challenge");
+      expect(quizzerAgent?.tools).toContain("list_recreation_challenges");
+      expect(quizzerAgent?.tools).not.toContain("grade_recreation_challenge");
+
+      const createTool = config.tools?.find(
+        (t) => t.name === "create_recreation_challenge",
+      );
+      const gradeTool = config.tools?.find(
+        (t) => t.name === "grade_recreation_challenge",
+      );
+      expect(createTool).toBeDefined();
+      expect(gradeTool).toBeDefined();
+
+      await service.sendToManagedAgent("parent", "Start recreation quiz");
+
+      const created = (await createTool!.handler!(
+        {
+          program: "listening",
+          topic: "808-drums",
+          difficulty: "hard",
+          whatItTests: "Tests kick/snare transcription.",
+          envSetup: "Kick on 1, snare on 2.",
+          setupInstructions:
+            "Listen to Ref 1 (track 0, slot 0) and recreate in Attempt 1 (track 0, slot 1).",
+          targetSpec: {
+            referenceTrackIndex: 0,
+            referenceClipSlotIndex: 0,
+            workspaceTrackIndex: 0,
+            workspaceClipSlotIndex: 1,
+          },
+          ifWrongInstructions: "Inspect missing snare on beat 2.",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-rec-create",
+          toolName: "create_recreation_challenge",
+          arguments: {},
+          agentId: "sub-rec-1",
+        },
+      )) as { challengeId: string; status: string };
+      expect(created.status).toBe("created");
+
+      // Hidden subagent result hook returns sanitized public payload only.
+      const subagentStop = await config.hooks?.onSubagentStop?.(
+        {
+          agentName: "quiz-recreation",
+          agentId: "sub-rec-1",
+          response: "SECRET: Kick on 1, snare on 2",
+        } as unknown as Parameters<
+          NonNullable<NonNullable<typeof config.hooks>["onSubagentStop"]>
+        >[0],
+        { sessionId: "managed-session" },
+      );
+      expect(subagentStop?.modifiedResponse).toContain(created.challengeId);
+      expect(subagentStop?.modifiedResponse).not.toContain(
+        "Kick on 1, snare on 2",
+      );
+      expect(subagentStop?.modifiedResponse).not.toContain(
+        "ifWrongInstructions",
+      );
+
+      // No-peeking guard blocks reading MIDI notes on Reference clip (track 0, slot 0),
+      // while allowing Workspace clip (track 0, slot 1).
+      const peekBlocked = await config.hooks?.onPreToolUse?.(
+        {
+          toolName: "ableton_midi_notes",
+          toolArgs: {
+            action: "query",
+            target: {
+              view: "session",
+              track: { kind: "regular", index: 0 },
+              sceneIndex: 0,
+            },
+          },
+        } as unknown as Parameters<
+          NonNullable<NonNullable<typeof config.hooks>["onPreToolUse"]>
+        >[0],
+        { sessionId: "managed-session" },
+      );
+      expect(peekBlocked?.permissionDecision).toBe("deny");
+      expect(peekBlocked?.permissionDecisionReason).toMatch(/Peeking blocked/i);
+
+      const workspaceAllowed = await config.hooks?.onPreToolUse?.(
+        {
+          toolName: "ableton_midi_notes",
+          toolArgs: {
+            action: "query",
+            target: {
+              view: "session",
+              track: { kind: "regular", index: 0 },
+              sceneIndex: 1,
+            },
+          },
+        } as unknown as Parameters<
+          NonNullable<NonNullable<typeof config.hooks>["onPreToolUse"]>
+        >[0],
+        { sessionId: "managed-session" },
+      );
+      expect(workspaceAllowed?.permissionDecision).toBeUndefined();
+
+      // Main agent grades the challenge: 1 matched / 3 union = 0.3333 (< 0.90 hard threshold => failed).
+      const graded = (await gradeTool!.handler!(
+        {
+          challengeId: created.challengeId,
+          reasoning: "My best ear transcription.",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-rec-grade",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      )) as {
+        score: number;
+        isPassed: boolean;
+        ifWrongInstructions?: string;
+        envSetup?: string;
+      };
+      expect(graded.isPassed).toBe(false);
+      expect(graded.score).toBeCloseTo(1 / 3, 3);
+      expect(graded.ifWrongInstructions).toContain("snare");
+      expect(graded.envSetup).toContain("Kick on 1");
+
+      // After grading, the no-peeking guard is lifted so the main agent can inspect the Reference clip to learn.
+      const postGradeAllowed = await config.hooks?.onPreToolUse?.(
+        {
+          toolName: "ableton_midi_notes",
+          toolArgs: {
+            action: "query",
+            target: {
+              view: "session",
+              track: { kind: "regular", index: 0 },
+              sceneIndex: 0,
+            },
+          },
+        } as unknown as Parameters<
+          NonNullable<NonNullable<typeof config.hooks>["onPreToolUse"]>
+        >[0],
+        { sessionId: "managed-session" },
+      );
+      expect(postGradeAllowed?.permissionDecision).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("grades effect recreation challenges from metric-record-stream-context/v1 streams and surfaces structured errors", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "recreation-effect-stream-"));
+    try {
+      const store = new SqliteMcQuizStore(join(dir, "quiz-history.sqlite"));
+      const contextCalls: Array<{
+        action: string;
+        contextId?: string;
+        metric?: string;
+        cursor?: string;
+      }> = [];
+
+      const makeStreamOverview = (contextId: string) => ({
+        action: "stream-overview" as const,
+        entry: { contextId, kind: "metric-record-stream-context/v1" },
+        overview: {
+          geometry: { sampleRate: 48_000, startSample: 1_000 },
+          metrics: [
+            {
+              metric: "mel-bands",
+              availability: "available",
+              status: "complete",
+            },
+            { metric: "level", availability: "available", status: "complete" },
+            {
+              metric: "spectral-shape",
+              availability: "available",
+              status: "complete",
+            },
+            {
+              metric: "spectral-centroid",
+              availability: "available",
+              status: "complete",
+            },
+            {
+              metric: "attacks",
+              availability: "available",
+              status: "complete",
+            },
+          ],
+        },
+      });
+
+      const { config } = await startWith(
+        {
+          productionSessionId: "app-session-effect-1",
+          resolvedTools: ["grade_recreation_challenge"],
+        },
+        {
+          mcQuizStore: store,
+          executeContextOperation: (async (params: {
+            action: string;
+            contextId?: string;
+            metric?: string;
+            cursor?: string;
+          }) => {
+            contextCalls.push({
+              action: params.action,
+              ...(params.contextId ? { contextId: params.contextId } : {}),
+              ...(params.metric ? { metric: params.metric } : {}),
+              ...(params.cursor ? { cursor: params.cursor } : {}),
+            });
+            if (params.action === "stream-overview") {
+              if (params.contextId === "missing-ctx") {
+                throw new Error("Unknown contextId 'missing-ctx'");
+              }
+              return makeStreamOverview(params.contextId!);
+            }
+            if (params.action === "stream-records") {
+              const isRef = params.contextId === "ref-ctx";
+              if (params.metric === "mel-bands") {
+                if (params.cursor === undefined) {
+                  return {
+                    action: "stream-records" as const,
+                    page: {
+                      metric: "mel-bands" as const,
+                      records: [
+                        {
+                          magnitudes: [
+                            [0.8, 0.4, 0.2],
+                            [0.8, 0.4, 0.2],
+                          ],
+                        },
+                      ],
+                    },
+                    nextCursor: "mel-page-2",
+                  };
+                }
+                return {
+                  action: "stream-records" as const,
+                  page: {
+                    metric: "mel-bands" as const,
+                    records: [
+                      {
+                        magnitudes: isRef
+                          ? [
+                              [0.6, 0.5, 0.3],
+                              [0.6, 0.5, 0.3],
+                            ]
+                          : [
+                              [0.6, 0.5, 0.3],
+                              [0.6, 0.5, 0.3],
+                            ],
+                      },
+                    ],
+                  },
+                };
+              }
+              if (params.metric === "level") {
+                return {
+                  action: "stream-records" as const,
+                  page: {
+                    metric: "level" as const,
+                    records: [{ rms: [-12, -12] }, { rms: [-14, -14] }],
+                  },
+                };
+              }
+              if (params.metric === "spectral-shape") {
+                return {
+                  action: "stream-records" as const,
+                  page: {
+                    metric: "spectral-shape" as const,
+                    records: [
+                      {
+                        channels: [
+                          {
+                            state: "valid",
+                            flatnessDb: -20,
+                            rolloffHz: 4000,
+                            spreadHz: 1200,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                };
+              }
+              if (params.metric === "spectral-centroid") {
+                return {
+                  action: "stream-records" as const,
+                  page: {
+                    metric: "spectral-centroid" as const,
+                    records: [{ centroidHz: 2200 }],
+                  },
+                };
+              }
+              if (params.metric === "attacks") {
+                return {
+                  action: "stream-records" as const,
+                  page: {
+                    metric: "attacks" as const,
+                    records: [
+                      { events: [{ sample: 1_000 }, { sample: 25_000 }] },
+                    ],
+                  },
+                };
+              }
+            }
+            throw new Error(`Unexpected context action: ${params.action}`);
+          }) as unknown as NonNullable<
+            Parameters<typeof startWith>[1]
+          >["executeContextOperation"],
+        },
+      );
+
+      const gradeTool = config.tools?.find(
+        (t) => t.name === "grade_recreation_challenge",
+      );
+      expect(gradeTool).toBeDefined();
+
+      const created = await store.createRecreationChallenge({
+        program: "effect",
+        topic: "multiband-dynamics",
+        difficulty: "hard",
+        whatItTests: "OTT multiband compression matching",
+        setupInstructions: "Match the Multiband Dynamics preset on Reference.",
+        targetSpec: {
+          referenceTrackIndex: 0,
+          referenceClipSlotIndex: 0,
+          workspaceTrackIndex: 1,
+          workspaceClipSlotIndex: 0,
+          referenceDeviceIndex: 1,
+          workspaceDeviceIndex: 1,
+        },
+        envSetup: "OTT preset on Reference",
+        ifWrongInstructions: "Check upward/downward thresholds.",
+      });
+
+      // First verify errors return structured failure objects instead of throwing.
+      const failed = (await gradeTool!.handler!(
+        {
+          challengeId: created.challengeId,
+          referenceContextId: "missing-ctx",
+          attemptContextId: "att-ctx",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-eff-grade-fail",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      )) as { resultType?: string; error?: string; textResultForLlm?: string };
+      expect(failed.resultType).toBe("failure");
+      expect(failed.error).toContain("missing-ctx");
+      expect(failed.textResultForLlm).toContain("missing-ctx");
+
+      // Now grade with valid stream captures (including paginated mel-bands).
+      const graded = (await gradeTool!.handler!(
+        {
+          challengeId: created.challengeId,
+          referenceContextId: "ref-ctx",
+          attemptContextId: "att-ctx",
+          reasoning: "Matched compression and spectral balance.",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-eff-grade-ok",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      )) as {
+        score: number;
+        isPassed: boolean;
+        grade: {
+          kind: string;
+          breakdown: {
+            melBands: number;
+            level: number;
+            spectral: number;
+            attacks: number;
+          };
+        };
+      };
+      expect(graded.isPassed).toBe(true);
+      expect(graded.score).toBe(1);
+      expect(graded.grade.kind).toBe("audio-similarity");
+      expect(graded.grade.breakdown.melBands).toBe(1);
+      expect(graded.grade.breakdown.level).toBe(1);
+      expect(graded.grade.breakdown.spectral).toBe(1);
+      expect(graded.grade.breakdown.attacks).toBe(1);
+      expect(contextCalls.some((c) => c.action === "get")).toBe(false);
+      expect(
+        contextCalls.some(
+          (c) =>
+            c.action === "stream-records" &&
+            c.metric === "mel-bands" &&
+            c.cursor === "mel-page-2",
+        ),
+      ).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -35,12 +35,17 @@ import {
   SettingsView,
   setOutputSubscription,
   matchingSlashCompletions,
+  slashArgumentAssistForInput,
+  applySlashArgumentChoice,
+  SlashArgumentAssist,
   slashCompletionKey,
   slashCompletionsForState,
   slashCompletionText,
   SlashCompletionSuggestions,
+  stepComposerHistory,
   Timeline,
   TriggerCard,
+  userMessageHistory,
   Workspace,
 } from "./App";
 import type { DesktopAgentModel, DesktopApi } from "../contracts";
@@ -400,7 +405,7 @@ describe("desktop components", () => {
     ).toEqual(["mix-review"]);
     expect(
       matchingSlashCompletions("/y", skills).map(({ name }) => name),
-    ).toEqual(["yolo"]);
+    ).toEqual(["yolo", "yolo-memory"]);
     expect(matchingSlashCompletions("plain", skills)).toEqual([]);
     expect(matchingSlashCompletions("/mix request", skills)).toEqual([]);
     expect(matchingSlashCompletions(" /mix", skills)).toEqual([]);
@@ -465,17 +470,17 @@ describe("desktop components", () => {
 
     expect(
       slashCompletionsForState("/", state).map(({ name }) => name),
-    ).toEqual(["mix-review", "plan", "sound-design", "yolo"]);
+    ).toEqual(["mix-review", "plan", "sound-design", "yolo", "yolo-memory"]);
     state.sessions[0]!.selectedAgentInstanceId = secondAgentId;
     expect(
       slashCompletionsForState("/", state).map(({ name }) => name),
-    ).toEqual(["mix-review", "plan", "sound-design", "yolo"]);
+    ).toEqual(["mix-review", "plan", "sound-design", "yolo", "yolo-memory"]);
   });
 
   it("keeps built-ins without an agent and reserves their names", () => {
     expect(
       slashCompletionsForState("/", initialState).map(({ name }) => name),
-    ).toEqual(["plan", "yolo"]);
+    ).toEqual(["plan", "yolo", "yolo-memory"]);
 
     const entries = matchingSlashCompletions("/", [
       {
@@ -485,11 +490,12 @@ describe("desktop components", () => {
         fingerprint: "d".repeat(64),
       },
     ]);
-    expect(entries).toHaveLength(2);
+    expect(entries).toHaveLength(3);
     expect(entries).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ name: "plan", source: "built-in" }),
         expect.objectContaining({ name: "yolo", source: "built-in" }),
+        expect.objectContaining({ name: "yolo-memory", source: "built-in" }),
       ]),
     );
   });
@@ -521,6 +527,158 @@ describe("desktop components", () => {
       'aria-label="/yolo. Built-in command. Configure automatic approval',
     );
     expect(slashCompletionText(entry)).toBe("/yolo ");
+  });
+
+  it("guides and completes slash-command arguments across program, topic, and enum slots", () => {
+    const skills = [
+      {
+        name: "training-program",
+        description: "Run a structured training program.",
+        argumentHint:
+          "[program, e.g. 'ear-training'] [topic] [easy|medium|hard]",
+        programs: ["ear-training", "synth-design"],
+        sourceFile: "training-program/SKILL.md",
+        fingerprint: "a".repeat(64),
+      },
+    ];
+
+    const onProgram = slashArgumentAssistForInput(
+      "/training-program ea",
+      skills,
+    );
+    expect(onProgram).toMatchObject({
+      command: "training-program",
+      activeIndex: 0,
+      prefix: "ea",
+      choices: ["ear-training"],
+    });
+    expect(
+      applySlashArgumentChoice(
+        onProgram!,
+        "ear-training",
+        "/training-program ea",
+      ),
+    ).toBe("/training-program ear-training ");
+
+    const onTopic = slashArgumentAssistForInput(
+      "/training-program ear-training ",
+      skills,
+    );
+    expect(onTopic?.activeIndex).toBe(1);
+    expect(onTopic?.activeSlot).toMatchObject({
+      label: "topic",
+      kind: "freeform",
+    });
+    expect(onTopic?.choices).toEqual([]);
+
+    const onDifficulty = slashArgumentAssistForInput(
+      '/training-program ear-training "hi-hat subdivisions" h',
+      skills,
+    );
+    expect(onDifficulty).toMatchObject({
+      activeIndex: 2,
+      prefix: "h",
+      choices: ["hard"],
+    });
+    expect(
+      applySlashArgumentChoice(
+        onDifficulty!,
+        "hard",
+        '/training-program ear-training "hi-hat subdivisions" h',
+      ),
+    ).toBe('/training-program ear-training "hi-hat subdivisions" hard ');
+
+    const html = renderToStaticMarkup(
+      SlashArgumentAssist({
+        assist: onProgram,
+        selected: 0,
+        onComplete: vi.fn(),
+      }),
+    );
+    expect(html).toContain("/training-program");
+    expect(html).toContain("ear-training");
+    expect(html).toContain('aria-current="true"');
+  });
+
+  it("extracts deduplicated user command history and steps up/down preserving draft", () => {
+    const history = userMessageHistory([
+      { role: "user", content: "/training-program ear-training easy" },
+      { role: "assistant", content: "Here is your quiz..." },
+      { role: "user", content: "/training-program ear-training easy" },
+      { role: "user", content: "   " },
+      { role: "user", content: "/training-program ear-training hard" },
+    ]);
+    expect(history).toEqual([
+      "/training-program ear-training easy",
+      "/training-program ear-training hard",
+    ]);
+
+    const firstUp = stepComposerHistory(
+      "up",
+      history,
+      null,
+      "unsent draft",
+      "",
+    );
+    expect(firstUp).toEqual({
+      index: 1,
+      draft: "unsent draft",
+      value: "/training-program ear-training hard",
+    });
+
+    const secondUp = stepComposerHistory(
+      "up",
+      history,
+      firstUp!.index,
+      firstUp!.value,
+      firstUp!.draft,
+    );
+    expect(secondUp).toEqual({
+      index: 0,
+      draft: "unsent draft",
+      value: "/training-program ear-training easy",
+    });
+
+    // Clamps at the oldest item.
+    expect(
+      stepComposerHistory(
+        "up",
+        history,
+        secondUp!.index,
+        secondUp!.value,
+        secondUp!.draft,
+      ),
+    ).toEqual(secondUp);
+
+    const firstDown = stepComposerHistory(
+      "down",
+      history,
+      secondUp!.index,
+      secondUp!.value,
+      secondUp!.draft,
+    );
+    expect(firstDown).toEqual({
+      index: 1,
+      draft: "unsent draft",
+      value: "/training-program ear-training hard",
+    });
+
+    // Stepping past the newest item restores the saved draft.
+    const backToDraft = stepComposerHistory(
+      "down",
+      history,
+      firstDown!.index,
+      firstDown!.value,
+      firstDown!.draft,
+    );
+    expect(backToDraft).toEqual({
+      index: null,
+      draft: "",
+      value: "unsent draft",
+    });
+    expect(stepComposerHistory("down", history, null, "unsent draft", "")).toBe(
+      undefined,
+    );
   });
 
   it("renders composer skill errors inline", () => {
@@ -2053,9 +2211,9 @@ describe("desktop components", () => {
     );
 
     expect(html).toContain("Active-work timeout (minutes)");
-    expect(html).toContain('min="1"');
+    expect(html).toContain('min="0"');
     expect(html).toContain('max="120"');
-    expect(html).toContain('value="10"');
+    expect(html).toContain('value="0"');
     expect(html).toContain("Time waiting for questions");
   });
 

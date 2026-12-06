@@ -4,11 +4,15 @@ import { dirname, join } from "node:path";
 import {
   APPLICATION_TOOL_NAMES,
   APPROVED_BUILTIN_TOOL_NAMES,
-  EXPLICIT_ONLY_BUILTIN_TOOL_NAMES,
+  WILDCARD_EXCLUDED_TOOL_NAMES,
   createSessionContextHost,
   ListeningFailure,
   type ArtifactAuthoringPort,
 } from "@ableton-agent/application";
+import {
+  SqliteMcQuizStore,
+  type McQuizStore,
+} from "@ableton-agent/project-state";
 import {
   createNonBlockingObservabilityRecorder,
   LocalObservabilityJournal,
@@ -106,6 +110,8 @@ export interface DesktopCompositionOptions {
   setHistoryQuery?: SetHistoryQueryService;
   /** Injected snapshot writer until the unified history repository lands. */
   snapshotHistory?: LiveSetSnapshotHistoryRepository;
+  /** Optional injected MC quiz store for testing. */
+  mcQuizStore?: McQuizStore;
 }
 
 export interface DesktopComposition {
@@ -666,7 +672,7 @@ export async function createDesktopComposition(
     ],
     availableOperations: abletonToolOperationPatterns,
     compatibilityAliases: abletonCompatibilityAliases,
-    wildcardExcludedTools: EXPLICIT_ONLY_BUILTIN_TOOL_NAMES,
+    wildcardExcludedTools: WILDCARD_EXCLUDED_TOOL_NAMES,
     ...(options.storage === undefined ? {} : { storage: options.storage }),
     resolveSessionOwnership: (sessionId) =>
       sessionStore.resolveOwnership(sessionId),
@@ -914,7 +920,13 @@ export async function createDesktopComposition(
     },
   };
 
+  const mcQuizStore: McQuizStore | undefined =
+    options.mcQuizStore ??
+    (options.storage === undefined
+      ? undefined
+      : new SqliteMcQuizStore(options.storage.quizHistoryPath));
   const artifactAuthoring = agentCatalog.artifactAuthoring;
+  let memoryAutoApprovedAgentIds: ReadonlySet<string> = new Set();
   const runtimeOptions = {
     ableton: {
       port,
@@ -953,6 +965,8 @@ export async function createDesktopComposition(
                 return result;
               },
             } satisfies ArtifactAuthoringPort,
+            shouldAutoApproveMemory: (instanceId: string) =>
+              memoryAutoApprovedAgentIds.has(instanceId),
           }),
       ...(storage === undefined
         ? {}
@@ -996,6 +1010,7 @@ export async function createDesktopComposition(
           currentLiveProjectId: () => serviceRef.current?.activeLiveProjectId,
         }),
     ...(setHistoryQuery === undefined ? {} : { setHistoryQuery }),
+    ...(mcQuizStore === undefined ? {} : { mcQuizStore }),
     liveSetSaves: {
       actions:
         snapshotHistory === undefined
@@ -1127,6 +1142,9 @@ export async function createDesktopComposition(
     },
     onAutoApprovedAgentIdsChange: (ids) =>
       approvalPolicy.setAutoApprovedAgentInstanceIds(ids),
+    onMemoryAutoApprovedAgentIdsChange: (ids) => {
+      memoryAutoApprovedAgentIds = ids;
+    },
   });
   serviceRef.current = desktopService;
   inMemorySessionSource.read = () => desktopService.getSessions();

@@ -24,6 +24,7 @@ import type {
   SessionEvent,
 } from "@github/copilot-sdk";
 
+import { SqliteMcQuizStore } from "@ableton-agent/project-state";
 import { InMemoryEventPublisher, type AppEvent } from "@ableton-agent/shared";
 import type {
   MidiNotesOperationParams,
@@ -5027,6 +5028,99 @@ describe("CopilotAgentService managed sessions", () => {
     ]);
   });
 
+  it("auto-approves memory drafts without user review when enabled for the agent", async () => {
+    const events = new InMemoryEventPublisher();
+    const received: AppEvent[] = [];
+    events.subscribe((event) => received.push(event));
+    const root = await mkdtemp(join(tmpdir(), "ableton-agent-yolo-mem-"));
+    const updateMemory = await createSkillDescriptor(
+      root,
+      "update-memory",
+      "# Update memory",
+    );
+    const context: ArtifactAuthoringContext = {
+      memory: [{ scope: "session", available: true, topics: [] }],
+      skillScopes: [{ scope: "profile", available: true }],
+      skills: [],
+    };
+    const publish = vi.fn<ArtifactAuthoringPort["publish"]>(async () => ({
+      published: [
+        {
+          scope: "session",
+          path: "memory/session/genres.md",
+          change: "added",
+        },
+      ],
+    }));
+    const session = createFakeSession("yolo-mem-session");
+    let config: SessionConfig | undefined;
+    const workspaceDirectory = join(root, "workspaces");
+    const workspace = ArtifactWorkspace.forSession(
+      workspaceDirectory,
+      "production-writer",
+    );
+    const service = new CopilotAgentService(
+      baseOptions({
+        events,
+        artifactWorkspaceDirectory: workspaceDirectory,
+        shouldAutoApproveMemory: (instanceId) => instanceId === "writer",
+        artifactAuthoring: { loadContext: async () => context, publish },
+        clientFactory: () => ({
+          createSession: vi.fn(async (next: SessionConfig) => {
+            config = next;
+            return session;
+          }),
+          resumeSession: vi.fn(async () => {
+            throw new Error("resume not expected");
+          }),
+          stop: vi.fn(async () => undefined),
+        }),
+      }),
+    );
+
+    await service.start();
+    await service.createManagedAgent(
+      configuration("writer", { skills: [], availableSkills: [updateMemory] }),
+    );
+    const tool = (name: string) => {
+      const found = config?.tools?.find((candidate) => candidate.name === name);
+      if (found?.handler === undefined) throw new Error(`missing ${name}`);
+      return (args: Record<string, unknown>) =>
+        found.handler!(args, {
+          sessionId: "yolo-mem-session",
+          toolCallId: `${name}-call`,
+          toolName: name,
+          arguments: args,
+        }) as Promise<unknown>;
+    };
+
+    const genres = join(workspace.root, "memory/session/genres.md");
+    await tool("skill")({ skill_name: "update-memory" });
+    await writeFile(
+      genres,
+      "---\nname: genres\ndescription: Genres\n---\n\nBreakbeat.\n",
+    );
+    const result = await tool("submit_artifact_draft")({
+      summary: "Save breakbeat preference",
+    });
+
+    expect(result).toContain("Published: added memory/session/genres.md");
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(
+      received.some(
+        (event) => event.type === "agent.artifact_review_requested",
+      ),
+    ).toBe(false);
+    expect(
+      received.some(
+        (event) =>
+          event.type === "agent.artifact_review_completed" &&
+          event.outcome === "published",
+      ),
+    ).toBe(true);
+    await service.stop();
+  });
+
   it("offers SDK file tools only when artifact authoring is configured", async () => {
     let config: SessionConfig | undefined;
     const service = new CopilotAgentService(
@@ -5778,6 +5872,7 @@ it("bounds plan approval payloads and settles a pending managed request on cance
   const service = new CopilotAgentService(
     baseOptions({
       events,
+      turnTimeoutMs: 600_000,
       runtimeObserver: { enqueue: (event) => runtimeEvents.push(event) },
       clientFactory: () => ({
         createSession,
@@ -7069,6 +7164,7 @@ describe("CopilotAgentService sub-agents", () => {
     options: {
       onSend?: NonNullable<Parameters<typeof createFakeSession>[1]>["onSend"];
       requestToolApproval?: CopilotAgentServiceOptions["requestToolApproval"];
+      mcQuizStore?: CopilotAgentServiceOptions["mcQuizStore"];
     } = {},
   ) {
     const events = new InMemoryEventPublisher();
@@ -7092,6 +7188,9 @@ describe("CopilotAgentService sub-agents", () => {
         ...(options.requestToolApproval === undefined
           ? {}
           : { requestToolApproval: options.requestToolApproval }),
+        ...(options.mcQuizStore === undefined
+          ? {}
+          : { mcQuizStore: options.mcQuizStore }),
         clientFactory: () => ({
           createSession,
           resumeSession: vi.fn(async () => {
@@ -7163,6 +7262,335 @@ describe("CopilotAgentService sub-agents", () => {
     expect(stop).toEqual({
       modifiedResponse: hiddenSubagentResult("compose"),
     });
+  });
+
+  it("scopes MC quiz tools by caller and hands off only sanitized public questions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mc-quiz-app-test-"));
+    const store = new SqliteMcQuizStore(join(dir, "quiz-history.sqlite"));
+    try {
+      const quizzer = {
+        ...compose,
+        definitionName: "quiz-multiple-choice",
+        label: "Quiz Multiple Choice",
+        model: "claude-sonnet-4.6",
+        resolvedTools: [
+          "ableton_session",
+          "ableton_tracks",
+          "list_mc_questions",
+          "create_mc_question",
+        ],
+        hideResultFromParent: true,
+      };
+      let emitSessionEvent: ((event: SessionEvent) => void) | undefined;
+      const { config, service } = await startWith(
+        {
+          model: "gpt-5.3-codex",
+          resolvedTools: [
+            "ableton_session",
+            "ableton_tracks",
+            "task",
+            "answer_mc_question",
+          ],
+          delegates: [quizzer, compose],
+        },
+        {
+          mcQuizStore: store,
+          onSend: async (_prompt, emit) => {
+            emitSessionEvent = emit;
+            emit({
+              ...subagentEvent("subagent.started", "sub-mc-1"),
+              data: {
+                toolCallId: "sub-mc-1",
+                agentName: "quiz-multiple-choice",
+                agentDisplayName: "Quiz Multiple Choice",
+                agentDescription: "Quizzer",
+              },
+            } as unknown as SessionEvent);
+            return { data: { content: "ok" } };
+          },
+        },
+      );
+
+      // Parent customAgent excludes create_mc_question and list_mc_questions; subagent excludes answer_mc_question.
+      expect(config.customAgents?.[0]?.tools).toContain("answer_mc_question");
+      expect(config.customAgents?.[0]?.tools).not.toContain(
+        "create_mc_question",
+      );
+      expect(config.customAgents?.[0]?.tools).not.toContain(
+        "list_mc_questions",
+      );
+      const quizzerAgent = config.customAgents?.find(
+        (agent) => agent.name === "quiz-multiple-choice",
+      );
+      expect(quizzerAgent?.tools).toContain("create_mc_question");
+      expect(quizzerAgent?.tools).toContain("list_mc_questions");
+      expect(quizzerAgent?.tools).not.toContain("answer_mc_question");
+
+      const listTool = config.tools?.find(
+        (tool) => tool.name === "list_mc_questions",
+      );
+      const createTool = config.tools?.find(
+        (tool) => tool.name === "create_mc_question",
+      );
+      const answerTool = config.tools?.find(
+        (tool) => tool.name === "answer_mc_question",
+      );
+      expect(listTool).toBeDefined();
+      expect(createTool).toBeDefined();
+      expect(answerTool).toBeDefined();
+
+      // Trigger subagent.started so state.subagents tracks sub-mc-1.
+      await service.sendToManagedAgent("parent", "Start quiz");
+
+      const sampleQuestion = {
+        program: "ear-training",
+        topic: "hi-hat rhythm",
+        difficulty: "medium" as const,
+        whatItTests:
+          "PRIVATE-RATIONALE: tests 16th-note hi-hat subdivision perception against 8th-note distractors.",
+        envSetup: "PRIVATE: placed 16th-note closed hats on track 2 slot 0",
+        setupInstructions: "Listen to track 2 slot 0 for 2 bars.",
+        question: "What subdivision are the hi-hats playing?",
+        choices: {
+          A: "Quarter notes",
+          B: "Eighth notes",
+          C: "Sixteenth notes",
+          D: "Triplets",
+        },
+        correctChoice: "C" as const,
+        ifWrongInstructions: "Inspect MIDI notes on track 2 slot 0.",
+      };
+
+      // Parent cannot call create_mc_question.
+      await expect(
+        createTool!.handler!(sampleQuestion, {
+          sessionId: "managed-session",
+          toolCallId: "tc-parent",
+          toolName: "create_mc_question",
+          arguments: sampleQuestion,
+        }),
+      ).rejects.toThrow("only be called by a quiz sub-agent");
+
+      // Quizzer sub-agent CAN call create_mc_question.
+      const created = (await createTool!.handler!(sampleQuestion, {
+        sessionId: "managed-session",
+        toolCallId: "tc-sub",
+        toolName: "create_mc_question",
+        arguments: sampleQuestion,
+        agentId: "sub-mc-1",
+      })) as { questionId: string; status: string };
+      expect(created.status).toBe("created");
+
+      // Subagent cannot call answer_mc_question.
+      await expect(
+        answerTool!.handler!(
+          { questionId: created.questionId, choice: "C" },
+          {
+            sessionId: "managed-session",
+            toolCallId: "tc-sub-ans",
+            toolName: "answer_mc_question",
+            arguments: {},
+            agentId: "sub-mc-1",
+          },
+        ),
+      ).rejects.toThrow("only be called by the main agent");
+
+      // onSubagentStop delivers ONLY sanitized public JSON (no secret leakage).
+      const stop = await config.hooks?.onSubagentStop?.(
+        {
+          sessionId: "managed-session",
+          timestamp: new Date(0),
+          workingDirectory: "/tmp",
+          transcriptPath: "/tmp/t",
+          agentId: "sub-mc-1",
+          agentName: "quiz-multiple-choice",
+          agentType: "quiz-multiple-choice",
+          response: "SECRET: C is sixteenth notes",
+          stopReason: "end_turn",
+        },
+        { sessionId: "managed-session" },
+      );
+      expect(stop?.modifiedResponse).toContain(created.questionId);
+      expect(stop?.modifiedResponse).toContain(
+        "What subdivision are the hi-hats playing?",
+      );
+      expect(stop?.modifiedResponse).not.toContain("PRIVATE:");
+      expect(stop?.modifiedResponse).not.toContain("PRIVATE-RATIONALE:");
+      expect(stop?.modifiedResponse).not.toContain("SECRET:");
+      expect(stop?.modifiedResponse).not.toContain("whatItTests");
+      expect(stop?.modifiedResponse).not.toContain("correctChoice");
+      expect(stop?.modifiedResponse).not.toContain("ifWrongInstructions");
+
+      // Parent answers incorrectly -> gets correctChoice + ifWrongInstructions.
+      const wrong = await answerTool!.handler!(
+        {
+          questionId: created.questionId,
+          choice: "B",
+          reasoning: "Sounded like eighth notes.",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-parent-ans",
+          toolName: "answer_mc_question",
+          arguments: {},
+        },
+      );
+      expect(wrong).toMatchObject({
+        questionId: created.questionId,
+        isCorrect: false,
+        selectedChoice: "B",
+        correctChoice: "C",
+        ifWrongInstructions: "Inspect MIDI notes on track 2 slot 0.",
+      });
+
+      // Parent cannot call list_mc_questions.
+      await expect(
+        listTool!.handler?.(
+          { program: "ear-training", outcome: "failed" },
+          {
+            sessionId: "managed-session",
+            toolCallId: "tc-parent-list",
+            toolName: "list_mc_questions",
+            arguments: {},
+          },
+        ),
+      ).rejects.toThrow("can only be called by a quiz sub-agent");
+
+      // Quizzer sub-agent can list failed questions and sees auto-captured models.
+      const listed = (await listTool!.handler?.(
+        { program: "ear-training", outcome: "failed" },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-sub-list",
+          toolName: "list_mc_questions",
+          arguments: {},
+          agentId: "sub-mc-1",
+        },
+      )) as {
+        count: number;
+        questions: Array<{
+          questionId: string;
+          quizzerModel: string | null;
+          answererModel: string | null;
+        }>;
+      };
+      expect(listed.count).toBe(1);
+      expect(listed.questions[0]).toMatchObject({
+        questionId: created.questionId,
+        quizzerModel: "claude-sonnet-4.6",
+        answererModel: "model-a",
+      });
+
+      // Simulate background sub-agent finishing Round 1 (subagent.completed) and
+      // then waking up on Round 2 via write_agent with the same agentId (no second subagent.started).
+      emitSessionEvent?.({
+        ...subagentEvent("subagent.completed", "sub-mc-1"),
+        data: {
+          toolCallId: "sub-mc-1",
+          agentName: "quiz-multiple-choice",
+          agentDisplayName: "Quiz Multiple Choice",
+        },
+      } as unknown as SessionEvent);
+
+      const round2Listed = (await listTool!.handler?.(
+        { program: "ear-training", outcome: "all" },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-sub-list-r2",
+          toolName: "list_mc_questions",
+          arguments: {},
+          agentId: "sub-mc-1",
+        },
+      )) as { count: number };
+      expect(round2Listed.count).toBe(1);
+
+      const round2Created = (await createTool!.handler!(
+        { ...sampleQuestion, difficulty: "adversarial" as const },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-sub-r2",
+          toolName: "create_mc_question",
+          arguments: sampleQuestion,
+          agentId: "sub-mc-1",
+        },
+      )) as { questionId: string; status: string };
+      expect(round2Created.status).toBe("created");
+      expect(round2Created.questionId).not.toBe(created.questionId);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("auto-inlines matching program spec on /skill invocation and allows subsequent skill(program) reads", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "training-program-slash-"));
+    try {
+      const skillDir = join(dir, "training-program");
+      const programsDir = join(skillDir, "programs");
+      await mkdir(programsDir, { recursive: true });
+      const skillPath = join(skillDir, "SKILL.md");
+      await writeFile(
+        skillPath,
+        [
+          "---",
+          "name: training-program",
+          "description: Run a training program.",
+          "---",
+          "",
+          "# Training program",
+          "Follow the selected program.",
+        ].join("\n"),
+        "utf8",
+      );
+      await writeFile(
+        join(programsDir, "ear-training.md"),
+        "# Ear Training Program\nDo not inspect MIDI before answering.\n",
+        "utf8",
+      );
+      const { readSkillDocument } = await import("@ableton-agent/agent-config");
+      const doc = await readSkillDocument(skillPath, "training-program");
+      const { service, config, managed } = await startWith({
+        skills: [],
+        availableSkills: [
+          {
+            name: "training-program",
+            description: "Run a training program.",
+            sourcePath: skillPath,
+            fingerprint: doc.fingerprint,
+          },
+        ],
+        delegates: [
+          {
+            ...compose,
+            definitionName: "quiz-multiple-choice",
+            skills: ["training-program"],
+          },
+        ],
+      });
+      await service.sendToManagedAgent(
+        "parent",
+        "/training-program ear-training reverb",
+      );
+      const sentPrompt = managed.send.mock.calls[0]?.[0]?.prompt;
+      expect(sentPrompt).toContain("## Selected program: ear-training");
+      expect(sentPrompt).toContain("Do not inspect MIDI before answering.");
+
+      const skillTool = config.tools?.find((tool) => tool.name === "skill");
+      expect(skillTool).toBeDefined();
+      const body = await skillTool!.handler?.(
+        { skill_name: "training-program", prompt: "ear-training reverb" },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-parent-skill",
+          toolName: "skill",
+          arguments: {},
+        },
+      );
+      expect(body).toContain("## Selected program: ear-training");
+      expect(body).toContain("Do not inspect MIDI before answering.");
+      expect(body).toContain("ear-training reverb");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("does not offer sub-agents when the parent lacks the task tool", async () => {

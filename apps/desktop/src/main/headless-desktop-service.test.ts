@@ -8789,7 +8789,7 @@ describe("desktop adapter over the shared application", () => {
     const onAgentTurnTimeoutChange = vi.fn();
     const { service, events } = await harness({}, { onAgentTurnTimeoutChange });
     await service.start();
-    expect(onAgentTurnTimeoutChange).toHaveBeenCalledWith(10);
+    expect(onAgentTurnTimeoutChange).toHaveBeenCalledWith(0);
     onAgentTurnTimeoutChange.mockClear();
 
     await service.setPreferences(

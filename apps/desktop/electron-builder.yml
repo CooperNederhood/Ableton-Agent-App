@@ -40,6 +40,7 @@ extraResources:
     to: skills
     filter:
       - "**/SKILL.md"
+      - "**/programs/*.md"
 mac:
   icon: build/icon.icns
   category: public.app-category.music

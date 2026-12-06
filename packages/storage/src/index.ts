@@ -75,6 +75,7 @@ export interface LiveAgentStorageLayout {
   readonly copilotArtifactWorkspaceDirectory: string;
   readonly observabilityDirectory: string;
   readonly eventJournalPath: string;
+  readonly quizHistoryPath: string;
   readonly logsDirectory: string;
   readonly desktopLogPath: string;
   readonly memoryDirectory: string;
@@ -460,6 +461,7 @@ export function resolveLiveAgentStorage(
       "observability",
       "agent-set-event-history.sqlite",
     ),
+    quizHistoryPath: join(profileRoot, "observability", "quiz-history.sqlite"),
     logsDirectory: join(profileRoot, "logs"),
     desktopLogPath: join(profileRoot, "logs", "desktop.log"),
     memoryDirectory: join(profileRoot, "memory"),

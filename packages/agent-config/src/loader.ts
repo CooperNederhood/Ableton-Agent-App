@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
-import { extname, isAbsolute, join, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 import { parseDocument } from "yaml";
 
@@ -27,6 +27,7 @@ export interface LoadedSkill {
   readonly sourcePath: string;
   readonly directory: string;
   readonly fingerprint: string;
+  readonly programs?: readonly string[];
 }
 
 export interface SkillDocument {
@@ -147,6 +148,54 @@ export async function readSkillDocument(
   );
 }
 
+const skillProgramNamePattern = /^[a-z][a-z0-9-]{0,63}$/u;
+
+export async function listSkillPrograms(
+  skillSourcePath: string,
+): Promise<string[]> {
+  const programsDirectory = join(dirname(skillSourcePath), "programs");
+  let entries;
+  try {
+    entries = await readdir(programsDirectory, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => entry.name.slice(0, -3))
+    .filter((name) => skillProgramNamePattern.test(name))
+    .sort();
+}
+
+export async function readSkillProgram(
+  skillSourcePath: string,
+  programName: string,
+): Promise<string> {
+  if (!skillProgramNamePattern.test(programName)) {
+    throw new Error(`Invalid skill program name '${programName}'`);
+  }
+  const programPath = join(
+    dirname(skillSourcePath),
+    "programs",
+    `${programName}.md`,
+  );
+  let raw: string;
+  try {
+    raw = await boundedRead(programPath, maximumSkillBytes);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(`Unknown training program '${programName}'`);
+    }
+    throw error;
+  }
+  const content = raw.trim();
+  if (content.length === 0) {
+    throw new Error(`Skill program '${programName}' is empty`);
+  }
+  return content;
+}
+
 function skillDocumentFromContent(
   content: string,
   expectedName?: string,
@@ -193,11 +242,13 @@ async function loadSkills(skillsDirectory: string): Promise<{
     const sourcePath = join(skillsDirectory, entry.name, "SKILL.md");
     try {
       const document = await readSkillDocument(sourcePath);
+      const programs = await listSkillPrograms(sourcePath);
       skills.push({
         metadata: document.metadata,
         sourcePath,
         directory: join(skillsDirectory, entry.name),
         fingerprint: document.fingerprint,
+        ...(programs.length === 0 ? {} : { programs }),
       });
     } catch (error) {
       const code =

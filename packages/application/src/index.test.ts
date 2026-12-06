@@ -1426,7 +1426,7 @@ describe("HeadlessApplication", () => {
 describe("CopilotAgentService", () => {
   it("creates a restricted session and forwards a prompt", async () => {
     vi.useFakeTimers();
-    expect(DEFAULT_AGENT_TURN_TIMEOUT_MS).toBe(600_000);
+    expect(DEFAULT_AGENT_TURN_TIMEOUT_MS).toBe(0);
     let turnTimeoutMs = 180_000;
     let reasoningSummary: "concise" | "detailed" = "concise";
     let config: SessionConfig | undefined;

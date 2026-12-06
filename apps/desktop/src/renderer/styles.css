@@ -3957,6 +3957,106 @@ progress {
   letter-spacing: 0.04em;
 }
 
+.slash-arg-assist {
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: grid;
+  gap: 6px;
+  width: min(560px, calc(100% - 80px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-rail);
+  box-shadow: var(--shadow);
+}
+
+.slash-arg-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+
+.slash-arg-cmd {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.slash-arg-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.slash-arg-slot {
+  font-size: 0.9167rem;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.slash-arg-slot[data-state="active"] {
+  border-color: var(--accent);
+  background: var(--selection);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.slash-arg-slot[data-state="done"] {
+  color: var(--text);
+}
+
+.slash-arg-keys {
+  font-size: 0.9167rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.slash-arg-choices {
+  display: grid;
+  gap: 4px;
+  max-height: min(220px, 35vh);
+  overflow-y: auto;
+}
+
+.slash-arg-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding: 4px 8px;
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.slash-arg-choices button[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--selection);
+  color: var(--text);
+}
+
+.slash-arg-choice-hint {
+  font-size: 0.9167rem;
+  color: var(--text-muted);
+}
+
+.slash-arg-hint {
+  margin: 0;
+  padding: 2px 4px;
+  font-size: 1rem;
+  color: var(--text-muted);
+}
+
 .composer-error {
   align-self: center;
   color: var(--status-danger);

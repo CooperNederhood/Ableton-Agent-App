@@ -109,6 +109,16 @@ export interface AgentPolicyServices {
   mutationBlockReason?: () => string | undefined;
   /** Sub-agent definition names whose replies the parent must never see. */
   hiddenResultSubagents?: ReadonlySet<string>;
+  /**
+   * Optional sanitized result replacement for a hidden-result sub-agent
+   * (for example returning only the public MC quiz payload from the DB).
+   */
+  resolveHiddenSubagentResult?: (
+    agentName: string,
+    agentId?: string,
+    phase?: "read" | "write",
+  ) => string | undefined;
+  onHiddenSubagentFollowUp?: (agentName: string, agentId: string) => void;
   identityContext?: {
     readonly initial: AgentIdentityContext | undefined;
     current(): AgentIdentityContext | undefined;
@@ -283,6 +293,31 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
   const hiddenResultSubagents = services.hiddenResultSubagents ?? new Set();
   /** Running or finished sub-agent IDs mapped to their hidden definition name. */
   const hiddenSubagentIds = new Map<string, string>();
+  /** Most recently started/stopped hidden sub-agent ID per definition name. */
+  const latestHiddenSubagentIdByName = new Map<string, string>();
+
+  function resolveHiddenResult(
+    agentName: string,
+    agentId?: string,
+    phase: "read" | "write" = "read",
+  ): string {
+    const resolvedId = agentId ?? latestHiddenSubagentIdByName.get(agentName);
+    return (
+      services.resolveHiddenSubagentResult?.(agentName, resolvedId, phase) ??
+      hiddenSubagentResult(agentName)
+    );
+  }
+
+  function matchedHiddenSubagent(
+    toolArgs: unknown,
+  ): { id: string; name: string } | undefined {
+    return agentIdsFromArgs(toolArgs)
+      .map((id) => {
+        const name = hiddenSubagentIds.get(id);
+        return name === undefined ? undefined : { id, name };
+      })
+      .find((value) => value !== undefined);
+  }
 
   function hiddenToolResult(
     toolName: string,
@@ -297,16 +332,20 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
       return typeof agentType === "string" &&
         hiddenResultSubagents.has(agentType) &&
         mode !== "background"
-        ? hiddenSubagentResult(agentType)
+        ? resolveHiddenResult(agentType, undefined, "read")
         : undefined;
     }
     if (toolName !== "read_agent" && toolName !== "write_agent") {
       return undefined;
     }
-    const name = agentIdsFromArgs(toolArgs)
-      .map((id) => hiddenSubagentIds.get(id))
-      .find((value) => value !== undefined);
-    return name === undefined ? undefined : hiddenSubagentResult(name);
+    const matched = matchedHiddenSubagent(toolArgs);
+    return matched === undefined
+      ? undefined
+      : resolveHiddenResult(
+          matched.name,
+          matched.id,
+          toolName === "write_agent" ? "write" : "read",
+        );
   }
   let deliveredIdentityKey =
     services.identityContext?.initial === undefined
@@ -417,6 +456,7 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
         hiddenResultSubagents.has(input.agentName)
       ) {
         hiddenSubagentIds.set(input.agentId, input.agentName);
+        latestHiddenSubagentIdByName.set(input.agentName, input.agentId);
       }
       const identity = services.identityContext?.current();
       return {
@@ -434,10 +474,19 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
       if (!hiddenResultSubagents.has(input.agentName)) return;
       if (input.agentId !== undefined) {
         hiddenSubagentIds.set(input.agentId, input.agentName);
+        latestHiddenSubagentIdByName.set(input.agentName, input.agentId);
       }
-      return { modifiedResponse: hiddenSubagentResult(input.agentName) };
+      return {
+        modifiedResponse: resolveHiddenResult(input.agentName, input.agentId),
+      };
     },
     onPreToolUse: (input) => {
+      if (input.toolName === "write_agent") {
+        const matched = matchedHiddenSubagent(input.toolArgs);
+        if (matched !== undefined) {
+          services.onHiddenSubagentFollowUp?.(matched.name, matched.id);
+        }
+      }
       const operation = resolveInvocationOperation(
         input.toolName,
         input.toolArgs,

@@ -11,6 +11,7 @@ import {
   type CopilotAgentServiceOptions,
   type ListeningExecutionContext,
   type ListeningHostOptions,
+  type McQuizStore,
 } from "@ableton-agent/application";
 import type { AgentReasoningEffort } from "@ableton-agent/agent-config";
 import { AbletonBridgeService } from "@ableton-agent/bridge";
@@ -721,6 +722,7 @@ export interface AgentSettings {
   clientFactory?: CopilotAgentServiceOptions["clientFactory"];
   resolveSkill?: CopilotAgentServiceOptions["resolveSkill"];
   artifactAuthoring?: CopilotAgentServiceOptions["artifactAuthoring"];
+  shouldAutoApproveMemory?: CopilotAgentServiceOptions["shouldAutoApproveMemory"];
 }
 
 /** Shared monitors plus discovery of the Listener devices that can become one. */
@@ -776,6 +778,7 @@ export interface AgentRuntimeOptions {
   askForReadApproval?: boolean | (() => boolean);
   /** Read-only, application-owned query boundary for local Set History. */
   setHistoryQuery?: SetHistoryQueryService;
+  mcQuizStore?: McQuizStore;
   /** Searchable application-owned projection of SDK agent history. */
   agentHistory?: Pick<AgentHistoryStore, "appendAgentHistory">;
   /** Semantic Set trajectory projection for mutating agent tool calls. */
@@ -1236,6 +1239,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...(options.setHistoryQuery === undefined
       ? {}
       : { setHistoryQuery: options.setHistoryQuery }),
+    ...(options.mcQuizStore === undefined
+      ? {}
+      : { mcQuizStore: options.mcQuizStore }),
     ...(agentSettings.model === undefined
       ? {}
       : { model: agentSettings.model }),
@@ -1274,6 +1280,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     ...(agentSettings.artifactAuthoring === undefined
       ? {}
       : { artifactAuthoring: agentSettings.artifactAuthoring }),
+    ...(agentSettings.shouldAutoApproveMemory === undefined
+      ? {}
+      : { shouldAutoApproveMemory: agentSettings.shouldAutoApproveMemory }),
     ...(options.requestToolApproval === undefined
       ? {}
       : { requestToolApproval: options.requestToolApproval }),

@@ -1014,4 +1014,111 @@ describe("agent policy", () => {
       permissionDecisionReason: "User denied this operation",
     });
   });
+
+  it("delivers sanitized custom hidden sub-agent results without leaking raw replies", async () => {
+    const followUps: string[] = [];
+    const policy = createAgentPolicy({
+      getAbletonStatus: async () => connected,
+      inspectSession: async () => snapshot,
+      hiddenResultSubagents: new Set(["quiz", "quiz-multiple-choice"]),
+      resolveHiddenSubagentResult: (agentName, agentId, phase) =>
+        agentName === "quiz-multiple-choice"
+          ? `${phase ?? "read"}:${agentId ?? "none"}`
+          : undefined,
+      onHiddenSubagentFollowUp: (agentName, agentId) => {
+        followUps.push(`${agentName}:${agentId}`);
+      },
+    });
+
+    await policy.hooks.onSubagentStart?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        transcriptPath: "/tmp/t",
+        agentId: "mc-1",
+        agentName: "quiz-multiple-choice",
+        agentType: "quiz-multiple-choice",
+      },
+      { sessionId: "session-1" },
+    );
+
+    const stop = await policy.hooks.onSubagentStop?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        transcriptPath: "/tmp/t",
+        agentId: "mc-1",
+        agentName: "quiz-multiple-choice",
+        agentType: "quiz-multiple-choice",
+        response: "SECRET: C is the answer",
+        stopReason: "end_turn",
+      },
+      { sessionId: "session-1" },
+    );
+    expect(stop).toEqual({ modifiedResponse: "read:mc-1" });
+
+    const taskResult = await policy.hooks.onPostToolUse?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        toolName: "task",
+        toolArgs: { agent_type: "quiz-multiple-choice" },
+        toolResult: {
+          resultType: "success",
+          textResultForLlm: "SECRET: C is the answer",
+        },
+      },
+      { sessionId: "session-1" },
+    );
+    expect(taskResult?.modifiedResult?.textResultForLlm).toBe("read:mc-1");
+
+    await policy.hooks.onPreToolUse?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        toolName: "write_agent",
+        toolArgs: { agent_id: "mc-1", message: "Round 2" },
+      },
+      { sessionId: "session-1" },
+    );
+    expect(followUps).toEqual(["quiz-multiple-choice:mc-1"]);
+
+    const writeResult = await policy.hooks.onPostToolUse?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        toolName: "write_agent",
+        toolArgs: { agent_id: "mc-1", message: "Round 2" },
+        toolResult: {
+          resultType: "success",
+          textResultForLlm: "sent",
+        },
+      },
+      { sessionId: "session-1" },
+    );
+    expect(writeResult?.modifiedResult?.textResultForLlm).toBe("write:mc-1");
+
+    const plainQuizStop = await policy.hooks.onSubagentStop?.(
+      {
+        sessionId: "session-1",
+        timestamp: new Date(),
+        workingDirectory: "/tmp",
+        transcriptPath: "/tmp/t",
+        agentId: "q-1",
+        agentName: "quiz",
+        agentType: "quiz",
+        response: "SECRET: notes",
+        stopReason: "end_turn",
+      },
+      { sessionId: "session-1" },
+    );
+    expect(plainQuizStop?.modifiedResponse).toContain(
+      "The quiz sub-agent finished",
+    );
+  });
 });

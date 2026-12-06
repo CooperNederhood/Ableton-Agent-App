@@ -1417,7 +1417,7 @@ export const preferencesSchema = z.object({
   signalPort: z.number().int().min(1).max(65535).default(45832),
   remoteScriptLocation: z.string().default("Auto-detect"),
   loggingLevel: z.enum(["error", "warn", "info", "debug"]).default("info"),
-  agentTurnTimeoutMinutes: z.number().int().min(1).max(120).default(10),
+  agentTurnTimeoutMinutes: z.number().int().min(0).max(120).default(0),
   agentReasoningVisibility: z
     .enum(["none", "concise", "detailed"])
     .default("concise"),
@@ -1516,6 +1516,7 @@ export const desktopAgentCatalogSchema = z.object({
         name: z.string().min(1),
         description: z.string().min(1),
         argumentHint: z.string().min(1).max(160).optional(),
+        programs: z.array(z.string().min(1)).optional(),
         origin: z
           .enum(["bundled", "system", "profile", "project", "session"])
           .optional(),
@@ -2233,6 +2234,15 @@ export const ipcSchemas = {
       .strict(),
     response: desktopAutoApprovalUpdateSchema,
   },
+  "agents:set-memory-auto-approval": {
+    request: z
+      .object({
+        target: autoApprovalTargetSchema,
+        enabled: z.boolean(),
+      })
+      .strict(),
+    response: desktopAutoApprovalUpdateSchema,
+  },
   "agents:deactivate": {
     request: z.object({ instanceId: z.string().uuid() }).strict(),
     response: z.object({ deactivated: z.literal(true) }),
@@ -2853,6 +2863,10 @@ export interface DesktopApi {
       settings: DesktopAgentConversationSettings,
     ): Promise<DesktopActiveAgent>;
     setAutoApproval(
+      target: AutoApprovalTarget,
+      enabled: boolean,
+    ): Promise<DesktopAutoApprovalUpdate>;
+    setMemoryAutoApproval(
       target: AutoApprovalTarget,
       enabled: boolean,
     ): Promise<DesktopAutoApprovalUpdate>;

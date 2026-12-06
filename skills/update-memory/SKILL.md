@@ -69,11 +69,21 @@ If the request contains a scope, every topic must use that scope.
    `description` to one line, widen it when the topic's coverage grows, and
    never write `INDEX.md` yourself. Never write secrets or raw audio.
 
-   Write timeless, standalone knowledge: what is true, what to do, and what not
-   to do. Never refer to the quiz, test, question, session, or mistake that
-   surfaced it — write "Do bar when y", not "On this test I mistook x for y, so
-   do bar instead." Cite provenance IDs such as Live Set or turn IDs only when
-   needed for Project, Live Set, or Session scope.
+   Write timeless, standalone, **generally useful** knowledge: what is true,
+   what to do, and what not to do on any future Live Set.
+   - **Generalize, don't overfit.** Capture transferable musical, acoustic, or
+     device principles (e.g., how a voice reads in mel bands or how a synth
+     parameter shapes timbre). Never encode a single test case's note sequence,
+     beat positions, preset name, elimination/multiple-choice tactics, or
+     grading/scoring heuristics.
+   - **Distill, don't pile on.** If the underlying principle is already in
+     memory, refine or tighten the existing bullet instead of appending another
+     example — or skip the update if nothing genuinely new and general was
+     learned.
+   - **No meta-references.** Never refer to the quiz, test, question, session,
+     or mistake that surfaced it — write "Do bar when y", not "On this test I
+     mistook x for y, so do bar instead." Cite provenance IDs such as Live Set
+     or turn IDs only when needed for Project, Live Set, or Session scope.
 
 6. **Submit** with `submit_artifact_draft({ summary })`. List what you added,
    replaced, merged, and deleted. If the user requests changes, edit the

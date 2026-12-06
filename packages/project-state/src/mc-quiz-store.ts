@@ -25,6 +25,105 @@ export const MC_QUIZ_HISTORY_OUTCOMES = [
 ] as const;
 export type McQuizHistoryOutcome = (typeof MC_QUIZ_HISTORY_OUTCOMES)[number];
 
+export const RECREATION_QUIZ_PROGRAMS = [
+  "listening",
+  "patch",
+  "effect",
+] as const;
+export type RecreationQuizProgram = (typeof RECREATION_QUIZ_PROGRAMS)[number];
+
+export const RECREATION_QUIZ_HISTORY_OUTCOMES = [
+  "all",
+  "failed",
+  "passed",
+  "ungraded",
+] as const;
+export type RecreationQuizHistoryOutcome =
+  (typeof RECREATION_QUIZ_HISTORY_OUTCOMES)[number];
+
+export const DEFAULT_RECREATION_PASS_THRESHOLDS: Record<
+  McQuizDifficulty,
+  number
+> = {
+  easy: 0.7,
+  medium: 0.8,
+  hard: 0.9,
+  adversarial: 0.9,
+};
+
+export interface RecreationTargetSpec {
+  readonly referenceTrackIndex: number;
+  readonly referenceClipSlotIndex: number;
+  readonly workspaceTrackIndex: number;
+  readonly workspaceClipSlotIndex: number;
+  readonly referenceDeviceIndex?: number;
+  readonly workspaceDeviceIndex?: number;
+  readonly timingToleranceBeats?: number;
+  readonly velocityTolerance?: number;
+  readonly passThreshold?: number;
+}
+
+export interface CreateRecreationChallengeInput {
+  readonly program: RecreationQuizProgram;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly whatItTests: string;
+  readonly envSetup: string;
+  readonly setupInstructions: string;
+  readonly targetSpec: RecreationTargetSpec;
+  readonly ifWrongInstructions: string;
+  readonly retryOfQuestionId?: string;
+  readonly quizzerModel?: string;
+  readonly appSessionId?: string;
+  readonly liveSetId?: string;
+  readonly subagentId?: string;
+}
+
+export interface RecreationPublicChallenge {
+  readonly challengeId: string;
+  readonly program: RecreationQuizProgram;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly passThreshold: number;
+  readonly setupInstructions: string;
+  readonly createdAt: string;
+}
+
+export interface RecreationChallengeRecord extends RecreationPublicChallenge {
+  readonly whatItTests: string;
+  readonly envSetup: string;
+  readonly targetSpec: RecreationTargetSpec;
+  readonly ifWrongInstructions: string;
+  readonly score: number | null;
+  readonly isPassed: boolean | null;
+  readonly gradeDetailsJson: string | null;
+  readonly reasoning: string | null;
+  readonly retryOfQuestionId: string | null;
+  readonly quizzerModel: string | null;
+  readonly answererModel: string | null;
+  readonly appSessionId: string | null;
+  readonly liveSetId: string | null;
+  readonly subagentId: string | null;
+  readonly gradedAt: string | null;
+}
+
+export interface RecordRecreationGradeInput {
+  readonly challengeId: string;
+  readonly score: number;
+  readonly isPassed: boolean;
+  readonly gradeDetailsJson: string;
+  readonly reasoning?: string;
+  readonly answererModel?: string;
+}
+
+export interface RecreationHistoryFilter {
+  readonly program?: RecreationQuizProgram;
+  readonly topic?: string;
+  readonly difficulty?: McQuizDifficulty;
+  readonly outcome?: RecreationQuizHistoryOutcome;
+  readonly limit?: number;
+}
+
 export interface McQuizChoices {
   readonly A: string;
   readonly B: string;
@@ -144,6 +243,21 @@ export interface McQuizStore {
   answerQuestion(input: AnswerMcQuizInput): Promise<AnswerMcQuizResult>;
   listQuestions(filter?: McQuizHistoryFilter): Promise<McQuizHistoryEntry[]>;
   queryStats(filter?: McQuizStatsFilter): Promise<McQuizStatsRow[]>;
+  createRecreationChallenge(
+    input: CreateRecreationChallengeInput,
+  ): Promise<RecreationPublicChallenge>;
+  getRecreationChallenge(
+    challengeId: string,
+  ): Promise<RecreationChallengeRecord | undefined>;
+  getPublicRecreationChallengeBySubagentId(
+    subagentId: string,
+  ): Promise<RecreationPublicChallenge | undefined>;
+  recordRecreationGrade(
+    input: RecordRecreationGradeInput,
+  ): Promise<RecreationChallengeRecord>;
+  listRecreationChallenges(
+    filter?: RecreationHistoryFilter,
+  ): Promise<RecreationChallengeRecord[]>;
 }
 
 const MC_QUIZ_TABLE_COLUMNS = `
@@ -174,15 +288,45 @@ const MC_QUIZ_TABLE_COLUMNS = `
   answered_at TEXT NULL
 `;
 
+const RECREATION_QUIZ_TABLE_COLUMNS = `
+  id TEXT PRIMARY KEY,
+  program TEXT NOT NULL CHECK (program IN ('listening', 'patch', 'effect')),
+  topic TEXT NOT NULL,
+  difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'adversarial')),
+  what_it_tests TEXT NOT NULL DEFAULT '',
+  env_setup TEXT NOT NULL,
+  setup_instructions TEXT NOT NULL,
+  target_spec_json TEXT NOT NULL,
+  pass_threshold REAL NOT NULL,
+  if_wrong_instructions TEXT NOT NULL,
+  score REAL NULL,
+  is_passed INTEGER NULL CHECK (is_passed IN (0, 1)),
+  grade_details_json TEXT NULL,
+  reasoning TEXT NULL,
+  retry_of_question_id TEXT NULL,
+  quizzer_model TEXT NULL,
+  answerer_model TEXT NULL,
+  app_session_id TEXT NULL,
+  live_set_id TEXT NULL,
+  subagent_id TEXT NULL,
+  created_at TEXT NOT NULL,
+  graded_at TEXT NULL
+`;
+
 const INDEXES_SQL = `
 CREATE INDEX IF NOT EXISTS idx_mc_quiz_subagent_created
   ON mc_quiz_instances (subagent_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_mc_quiz_program_topic_difficulty
   ON mc_quiz_instances (program, topic, difficulty);
+CREATE INDEX IF NOT EXISTS idx_recreation_quiz_subagent_created
+  ON recreation_quiz_instances (subagent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_recreation_quiz_program_topic_difficulty
+  ON recreation_quiz_instances (program, topic, difficulty);
 `;
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS mc_quiz_instances (${MC_QUIZ_TABLE_COLUMNS});
+CREATE TABLE IF NOT EXISTS recreation_quiz_instances (${RECREATION_QUIZ_TABLE_COLUMNS});
 ${INDEXES_SQL}
 `;
 
@@ -227,6 +371,55 @@ function toPublicQuestion(row: ParamsObject): McQuizPublicQuestion {
       D: String(row.choice_d),
     },
     createdAt: String(row.created_at),
+  };
+}
+
+function toPublicRecreationChallenge(
+  row: ParamsObject,
+): RecreationPublicChallenge {
+  return {
+    challengeId: String(row.id),
+    program: String(row.program) as RecreationQuizProgram,
+    topic: String(row.topic),
+    difficulty: String(row.difficulty) as McQuizDifficulty,
+    passThreshold: Number(row.pass_threshold),
+    setupInstructions: String(row.setup_instructions),
+    createdAt: String(row.created_at),
+  };
+}
+
+function toRecreationChallengeRecord(
+  row: ParamsObject,
+): RecreationChallengeRecord {
+  const nullableString = (value: unknown): string | null =>
+    typeof value === "string"
+      ? value
+      : typeof value === "number" || typeof value === "boolean"
+        ? String(value)
+        : null;
+  return {
+    ...toPublicRecreationChallenge(row),
+    whatItTests: String(row.what_it_tests ?? ""),
+    envSetup: String(row.env_setup),
+    targetSpec: JSON.parse(
+      String(row.target_spec_json),
+    ) as RecreationTargetSpec,
+    ifWrongInstructions: String(row.if_wrong_instructions),
+    score:
+      row.score === null || row.score === undefined ? null : Number(row.score),
+    isPassed:
+      row.is_passed === null || row.is_passed === undefined
+        ? null
+        : Number(row.is_passed) === 1,
+    gradeDetailsJson: nullableString(row.grade_details_json),
+    reasoning: nullableString(row.reasoning),
+    retryOfQuestionId: nullableString(row.retry_of_question_id),
+    quizzerModel: nullableString(row.quizzer_model),
+    answererModel: nullableString(row.answerer_model),
+    appSessionId: nullableString(row.app_session_id),
+    liveSetId: nullableString(row.live_set_id),
+    subagentId: nullableString(row.subagent_id),
+    gradedAt: nullableString(row.graded_at),
   };
 }
 
@@ -603,6 +796,166 @@ export class SqliteMcQuizStore implements McQuizStore {
           accuracy: answered > 0 ? correct / answered : null,
         };
       });
+    });
+  }
+
+  async createRecreationChallenge(
+    input: CreateRecreationChallengeInput,
+  ): Promise<RecreationPublicChallenge> {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    const passThreshold =
+      input.targetSpec.passThreshold ??
+      DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty];
+    return this.#withDatabase("write", (database) => {
+      database.run(
+        `INSERT INTO recreation_quiz_instances (
+          id, program, topic, difficulty, what_it_tests, env_setup, setup_instructions,
+          target_spec_json, pass_threshold, if_wrong_instructions,
+          retry_of_question_id, quizzer_model,
+          app_session_id, live_set_id, subagent_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          input.program,
+          input.topic,
+          input.difficulty,
+          input.whatItTests,
+          input.envSetup,
+          input.setupInstructions,
+          JSON.stringify(input.targetSpec),
+          passThreshold,
+          input.ifWrongInstructions,
+          input.retryOfQuestionId ?? null,
+          input.quizzerModel ?? null,
+          input.appSessionId ?? null,
+          input.liveSetId ?? null,
+          input.subagentId ?? null,
+          createdAt,
+        ],
+      );
+      return {
+        challengeId: id,
+        program: input.program,
+        topic: input.topic,
+        difficulty: input.difficulty,
+        passThreshold,
+        setupInstructions: input.setupInstructions,
+        createdAt,
+      };
+    });
+  }
+
+  async getRecreationChallenge(
+    challengeId: string,
+  ): Promise<RecreationChallengeRecord | undefined> {
+    return this.#withDatabase("read", (database) => {
+      const row = selectRow(
+        database,
+        `SELECT * FROM recreation_quiz_instances WHERE id = ?`,
+        [challengeId],
+      );
+      return row === undefined ? undefined : toRecreationChallengeRecord(row);
+    });
+  }
+
+  async getPublicRecreationChallengeBySubagentId(
+    subagentId: string,
+  ): Promise<RecreationPublicChallenge | undefined> {
+    return this.#withDatabase("read", (database) => {
+      const row = selectRow(
+        database,
+        `SELECT id, program, topic, difficulty, pass_threshold, setup_instructions, created_at
+         FROM recreation_quiz_instances
+         WHERE subagent_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 1`,
+        [subagentId],
+      );
+      return row === undefined ? undefined : toPublicRecreationChallenge(row);
+    });
+  }
+
+  async recordRecreationGrade(
+    input: RecordRecreationGradeInput,
+  ): Promise<RecreationChallengeRecord> {
+    const gradedAt = new Date().toISOString();
+    return this.#withDatabase("write", (database) => {
+      const existing = selectRow(
+        database,
+        `SELECT id, graded_at FROM recreation_quiz_instances WHERE id = ?`,
+        [input.challengeId],
+      );
+      if (existing === undefined) {
+        throw new Error(`Unknown recreation challenge: ${input.challengeId}`);
+      }
+      if (existing.graded_at !== null && existing.graded_at !== undefined) {
+        throw new Error(
+          `Recreation challenge ${input.challengeId} has already been graded`,
+        );
+      }
+      database.run(
+        `UPDATE recreation_quiz_instances
+         SET score = ?, is_passed = ?, grade_details_json = ?,
+             reasoning = ?, answerer_model = ?, graded_at = ?
+         WHERE id = ?`,
+        [
+          input.score,
+          input.isPassed ? 1 : 0,
+          input.gradeDetailsJson,
+          input.reasoning ?? null,
+          input.answererModel ?? null,
+          gradedAt,
+          input.challengeId,
+        ],
+      );
+      const updated = selectRow(
+        database,
+        `SELECT * FROM recreation_quiz_instances WHERE id = ?`,
+        [input.challengeId],
+      );
+      return toRecreationChallengeRecord(updated!);
+    });
+  }
+
+  async listRecreationChallenges(
+    filter: RecreationHistoryFilter = {},
+  ): Promise<RecreationChallengeRecord[]> {
+    return this.#withDatabase("read", (database) => {
+      const conditions: string[] = [];
+      const parameters: (string | number)[] = [];
+      if (filter.program !== undefined) {
+        conditions.push("program = ?");
+        parameters.push(filter.program);
+      }
+      if (filter.topic !== undefined) {
+        conditions.push("LOWER(topic) LIKE LOWER(?)");
+        parameters.push(`%${filter.topic}%`);
+      }
+      if (filter.difficulty !== undefined) {
+        conditions.push("difficulty = ?");
+        parameters.push(filter.difficulty);
+      }
+      if (filter.outcome === "failed") {
+        conditions.push("is_passed = 0");
+      } else if (filter.outcome === "passed") {
+        conditions.push("is_passed = 1");
+      } else if (filter.outcome === "ungraded") {
+        conditions.push("is_passed IS NULL");
+      }
+      const where =
+        conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+      const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100);
+      parameters.push(limit);
+      const rows = selectRows(
+        database,
+        `SELECT * FROM recreation_quiz_instances
+         ${where}
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+        parameters,
+      );
+      return rows.map(toRecreationChallengeRecord);
     });
   }
 }

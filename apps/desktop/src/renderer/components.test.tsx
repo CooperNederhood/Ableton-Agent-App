@@ -588,6 +588,27 @@ describe("desktop components", () => {
       ),
     ).toBe('/training-program ear-training "hi-hat subdivisions" hard ');
 
+    const recreationSkills = [
+      {
+        name: "training-program-recreation",
+        description: "Run a recreation training loop.",
+        argumentHint:
+          "{listening|patch|effect} [topic] [easy|medium|hard|adversarial] [iters=N]",
+        programs: ["effect", "listening", "patch"],
+        sourceFile: "training-program-recreation/SKILL.md",
+        fingerprint: "b".repeat(64),
+      },
+    ];
+    const onRecreationProgram = slashArgumentAssistForInput(
+      "/training-program-recreation ",
+      recreationSkills,
+    );
+    expect(onRecreationProgram).toMatchObject({
+      command: "training-program-recreation",
+      activeIndex: 0,
+      choices: ["listening", "patch", "effect"],
+    });
+
     const html = renderToStaticMarkup(
       SlashArgumentAssist({
         assist: onProgram,

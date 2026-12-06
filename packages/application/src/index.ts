@@ -25,11 +25,29 @@ import {
   MC_QUIZ_CHOICES,
   MC_QUIZ_DIFFICULTIES,
   MC_QUIZ_HISTORY_OUTCOMES,
+  RECREATION_QUIZ_HISTORY_OUTCOMES,
+  RECREATION_QUIZ_PROGRAMS,
   type AnswerMcQuizResult,
   type McQuizPublicQuestion,
   type McQuizStore,
+  type RecreationPublicChallenge,
+  type RecreationQuizProgram,
+  type RecreationTargetSpec,
 } from "@ableton-agent/project-state";
-export type { AnswerMcQuizResult, McQuizPublicQuestion, McQuizStore };
+export type {
+  AnswerMcQuizResult,
+  McQuizPublicQuestion,
+  McQuizStore,
+  RecreationPublicChallenge,
+  RecreationQuizProgram,
+  RecreationTargetSpec,
+};
+import {
+  type AudioMetricsSnapshot,
+  computeDeviceParameterDiffs,
+  gradeAudioObservationSimilarity,
+  gradeMidiNoteIoU,
+} from "./recreation-grader.js";
 import type {
   AudioClipsOperationParams,
   AudioClipsOperationResult,
@@ -1109,9 +1127,17 @@ export const WRITE_PLAN_TOOL_NAME = "write_plan";
 export const CREATE_MC_QUESTION_TOOL_NAME = "create_mc_question";
 export const LIST_MC_QUESTIONS_TOOL_NAME = "list_mc_questions";
 export const ANSWER_MC_QUESTION_TOOL_NAME = "answer_mc_question";
+export const CREATE_RECREATION_CHALLENGE_TOOL_NAME =
+  "create_recreation_challenge";
+export const LIST_RECREATION_CHALLENGES_TOOL_NAME =
+  "list_recreation_challenges";
+export const GRADE_RECREATION_CHALLENGE_TOOL_NAME =
+  "grade_recreation_challenge";
 export const SUBAGENT_ONLY_TOOL_NAMES = [
   CREATE_MC_QUESTION_TOOL_NAME,
   LIST_MC_QUESTIONS_TOOL_NAME,
+  CREATE_RECREATION_CHALLENGE_TOOL_NAME,
+  LIST_RECREATION_CHALLENGES_TOOL_NAME,
 ] as const;
 export const EXPLICIT_ONLY_BUILTIN_TOOL_NAMES = [
   "task",
@@ -1151,6 +1177,9 @@ export const APPLICATION_TOOL_NAMES = [
   CREATE_MC_QUESTION_TOOL_NAME,
   LIST_MC_QUESTIONS_TOOL_NAME,
   ANSWER_MC_QUESTION_TOOL_NAME,
+  CREATE_RECREATION_CHALLENGE_TOOL_NAME,
+  LIST_RECREATION_CHALLENGES_TOOL_NAME,
+  GRADE_RECREATION_CHALLENGE_TOOL_NAME,
 ] as const;
 const CORE_AGENT_TOOL_NAMES = [
   ASK_USER_TOOL_NAME,
@@ -1646,6 +1675,16 @@ interface ManagedSessionState {
   readonly subagentToolCalls: Map<string, string>;
   /** Sanitized public MC quiz payloads created by sub-agents, keyed by `agentId`. */
   readonly subagentMcQuestions: Map<string, McQuizPublicQuestion>;
+  readonly subagentRecreationChallenges: Map<string, RecreationPublicChallenge>;
+  readonly activeRecreationChallenges: Map<
+    string,
+    {
+      challengeId: string;
+      program: RecreationQuizProgram;
+      targetSpec: RecreationTargetSpec;
+      subagentId: string;
+    }
+  >;
   listeningAbortController: AbortController;
   readonly listeningPasses: Map<
     string,
@@ -3296,6 +3335,8 @@ export class CopilotAgentService implements AgentService {
       knownSubagents: new Map(),
       subagentToolCalls: new Map(),
       subagentMcQuestions: new Map(),
+      subagentRecreationChallenges: new Map(),
+      activeRecreationChallenges: new Map(),
       listeningAbortController: new AbortController(),
       listeningPasses: new Map(),
       listeningInvocations: new Set(),
@@ -4296,6 +4337,7 @@ export class CopilotAgentService implements AgentService {
       EXIT_PLAN_MODE_TOOL_NAME,
       WRITE_PLAN_TOOL_NAME,
       ANSWER_MC_QUESTION_TOOL_NAME,
+      GRADE_RECREATION_CHALLENGE_TOOL_NAME,
     ]);
     const delegatableTools = sessionToolNames.filter(
       (name) => !parentOnlyTools.has(name),
@@ -4752,7 +4794,784 @@ export class CopilotAgentService implements AgentService {
         },
       }) as Tool,
     );
+
+    const hasRecreationQuizzer = (state.configuration.delegates ?? []).some(
+      (delegate) =>
+        delegate.resolvedTools.includes(CREATE_RECREATION_CHALLENGE_TOOL_NAME),
+    );
+    const hasListRecreationDelegate = (
+      state.configuration.delegates ?? []
+    ).some((delegate) =>
+      delegate.resolvedTools.includes(LIST_RECREATION_CHALLENGES_TOOL_NAME),
+    );
+    if (hasListRecreationDelegate) {
+      tools.push(
+        defineTool(LIST_RECREATION_CHALLENGES_TOOL_NAME, {
+          description:
+            "Recreation quiz sub-agent only: list prior recreation challenges from the quiz database so you can design novel rounds or retry previously failed rounds.",
+          parameters: z
+            .object({
+              program: z
+                .enum(RECREATION_QUIZ_PROGRAMS)
+                .optional()
+                .describe(
+                  "Filter by recreation program: listening, patch, or effect.",
+                ),
+              topic: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe("Case-insensitive topic substring filter."),
+              difficulty: z
+                .enum(MC_QUIZ_DIFFICULTIES)
+                .optional()
+                .describe("Filter by difficulty tier."),
+              outcome: z
+                .enum(RECREATION_QUIZ_HISTORY_OUTCOMES)
+                .optional()
+                .describe(
+                  "Filter by prior result: 'all', 'failed', 'passed', or 'ungraded' (default 'all').",
+                ),
+              limit: z
+                .number()
+                .int()
+                .min(1)
+                .max(100)
+                .optional()
+                .describe(
+                  "Maximum number of recent rows to return (default 20).",
+                ),
+            })
+            .strict(),
+          skipPermission: true,
+          defer: "never",
+          handler: async (params, invocation) => {
+            if (invocation.agentId === undefined) {
+              throw new Error(
+                `${LIST_RECREATION_CHALLENGES_TOOL_NAME} can only be called by a quiz sub-agent.`,
+              );
+            }
+            const delegate = this.#invokingDelegate(state, invocation.agentId);
+            if (
+              delegate === undefined ||
+              !delegate.resolvedTools.includes(
+                LIST_RECREATION_CHALLENGES_TOOL_NAME,
+              )
+            ) {
+              throw new Error(
+                `Sub-agent '${delegate?.definitionName ?? invocation.agentId}' is not allowed to call ${LIST_RECREATION_CHALLENGES_TOOL_NAME}.`,
+              );
+            }
+            const challenges = await store.listRecreationChallenges({
+              ...(params.program === undefined
+                ? {}
+                : { program: params.program }),
+              ...(params.topic === undefined ? {} : { topic: params.topic }),
+              ...(params.difficulty === undefined
+                ? {}
+                : { difficulty: params.difficulty }),
+              ...(params.outcome === undefined
+                ? {}
+                : { outcome: params.outcome }),
+              ...(params.limit === undefined ? {} : { limit: params.limit }),
+            });
+            return { count: challenges.length, challenges };
+          },
+        }) as Tool,
+      );
+    }
+
+    if (hasRecreationQuizzer) {
+      tools.push(
+        defineTool(CREATE_RECREATION_CHALLENGE_TOOL_NAME, {
+          description:
+            "Recreation quiz sub-agent only: records a recreation challenge (listening, patch, or effect) after setting up Reference and Workspace in Ableton Live. Only the sanitized setup instructions and threshold are returned to the main agent.",
+          parameters: z
+            .object({
+              program: z
+                .enum(RECREATION_QUIZ_PROGRAMS)
+                .describe("Recreation program: listening, patch, or effect."),
+              topic: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe("Focused topic tested by this round."),
+              difficulty: z
+                .enum(MC_QUIZ_DIFFICULTIES)
+                .describe(
+                  "Difficulty tier: easy, medium, hard, or adversarial.",
+                ),
+              whatItTests: z
+                .string()
+                .min(1)
+                .max(1_000)
+                .describe(
+                  "Private 2-3 sentence summary of what specific skill this challenge tests. Never shown to the main agent.",
+                ),
+              envSetup: z
+                .string()
+                .min(1)
+                .max(4_000)
+                .describe(
+                  "Private description of the hidden Reference setup (notes, preset, or effect settings). Never shown to the main agent before grading.",
+                ),
+              setupInstructions: z
+                .string()
+                .min(1)
+                .max(2_000)
+                .describe(
+                  "Neutral instructions for the main agent naming the Reference and Workspace track/clip locations without leaking hidden notes, preset names, or parameter values.",
+                ),
+              targetSpec: z
+                .object({
+                  referenceTrackIndex: z.number().int().nonnegative(),
+                  referenceClipSlotIndex: z.number().int().nonnegative(),
+                  workspaceTrackIndex: z.number().int().nonnegative(),
+                  workspaceClipSlotIndex: z.number().int().nonnegative(),
+                  referenceDeviceIndex: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional(),
+                  workspaceDeviceIndex: z
+                    .number()
+                    .int()
+                    .nonnegative()
+                    .optional(),
+                  timingToleranceBeats: z.number().positive().max(1).optional(),
+                  velocityTolerance: z
+                    .number()
+                    .int()
+                    .min(1)
+                    .max(127)
+                    .optional(),
+                })
+                .strict()
+                .describe(
+                  "Structured Live target indices used for deterministic grading and no-peeking enforcement.",
+                ),
+              passThreshold: z
+                .number()
+                .min(0)
+                .max(1)
+                .optional()
+                .describe(
+                  "Optional override for the pass threshold in [0, 1] (defaults: easy 0.70, medium 0.80, hard/adversarial 0.90).",
+                ),
+              ifWrongInstructions: z
+                .string()
+                .min(1)
+                .max(2_000)
+                .describe(
+                  "Remediation instructions shown to the main agent only if it fails to meet passThreshold.",
+                ),
+              retryOfQuestionId: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe(
+                  "If retrying a prior recreation challenge, pass its challengeId here.",
+                ),
+            })
+            .strict(),
+          skipPermission: true,
+          defer: "never",
+          handler: async (params, invocation) => {
+            if (invocation.agentId === undefined) {
+              throw new Error(
+                `${CREATE_RECREATION_CHALLENGE_TOOL_NAME} can only be called by a quiz sub-agent.`,
+              );
+            }
+            const delegate = this.#invokingDelegate(state, invocation.agentId);
+            if (
+              delegate === undefined ||
+              !delegate.resolvedTools.includes(
+                CREATE_RECREATION_CHALLENGE_TOOL_NAME,
+              )
+            ) {
+              throw new Error(
+                `Sub-agent '${delegate?.definitionName ?? invocation.agentId}' is not allowed to call ${CREATE_RECREATION_CHALLENGE_TOOL_NAME}.`,
+              );
+            }
+            const identity = this.options.currentIdentityContext?.();
+            const quizzerModel =
+              delegate.model ?? (await this.#currentSessionModel(state));
+            const targetSpec: RecreationTargetSpec = {
+              referenceTrackIndex: params.targetSpec.referenceTrackIndex,
+              referenceClipSlotIndex: params.targetSpec.referenceClipSlotIndex,
+              workspaceTrackIndex: params.targetSpec.workspaceTrackIndex,
+              workspaceClipSlotIndex: params.targetSpec.workspaceClipSlotIndex,
+              ...(params.targetSpec.referenceDeviceIndex === undefined
+                ? {}
+                : {
+                    referenceDeviceIndex:
+                      params.targetSpec.referenceDeviceIndex,
+                  }),
+              ...(params.targetSpec.workspaceDeviceIndex === undefined
+                ? {}
+                : {
+                    workspaceDeviceIndex:
+                      params.targetSpec.workspaceDeviceIndex,
+                  }),
+              ...(params.targetSpec.timingToleranceBeats === undefined
+                ? {}
+                : {
+                    timingToleranceBeats:
+                      params.targetSpec.timingToleranceBeats,
+                  }),
+              ...(params.targetSpec.velocityTolerance === undefined
+                ? {}
+                : { velocityTolerance: params.targetSpec.velocityTolerance }),
+            };
+            const created = await store.createRecreationChallenge({
+              program: params.program,
+              topic: params.topic,
+              difficulty: params.difficulty,
+              whatItTests: params.whatItTests,
+              envSetup: params.envSetup,
+              setupInstructions: params.setupInstructions,
+              targetSpec,
+              ...(params.passThreshold === undefined
+                ? {}
+                : { passThreshold: params.passThreshold }),
+              ifWrongInstructions: params.ifWrongInstructions,
+              ...(params.retryOfQuestionId === undefined
+                ? {}
+                : { retryOfQuestionId: params.retryOfQuestionId }),
+              ...(quizzerModel === undefined ? {} : { quizzerModel }),
+              appSessionId: state.configuration.productionSessionId,
+              ...(identity?.liveSetId === undefined
+                ? {}
+                : { liveSetId: identity.liveSetId }),
+              subagentId: invocation.agentId,
+            });
+            state.subagentRecreationChallenges.set(invocation.agentId, created);
+            state.activeRecreationChallenges.set(created.challengeId, {
+              challengeId: created.challengeId,
+              program: created.program,
+              targetSpec,
+              subagentId: invocation.agentId,
+            });
+            this.#recordRuntime(state, "quiz.recreation_challenge.created", {
+              challengeId: created.challengeId,
+              program: created.program,
+              topic: created.topic,
+              difficulty: created.difficulty,
+              passThreshold: created.passThreshold,
+              ...(params.retryOfQuestionId === undefined
+                ? {}
+                : { retryOfQuestionId: params.retryOfQuestionId }),
+              ...(quizzerModel === undefined ? {} : { quizzerModel }),
+              subagentId: invocation.agentId,
+            });
+            return { challengeId: created.challengeId, status: "created" };
+          },
+        }) as Tool,
+      );
+    }
+
+    tools.push(
+      defineTool(GRADE_RECREATION_CHALLENGE_TOOL_NAME, {
+        description:
+          "Main agent only: deterministically grade an active recreation challenge. For 'listening', compares Reference and Workspace MIDI clips by Note IoU. For 'patch' and 'effect', compares Reference and Workspace audio captures (pass referenceContextId and attemptContextId) by perceptual audio similarity.",
+        parameters: z
+          .object({
+            challengeId: z
+              .string()
+              .min(1)
+              .describe("The recreation challengeId."),
+            referenceContextId: z
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                "Required for 'patch' and 'effect': contextId of your ableton_listen capture of the Reference track.",
+              ),
+            attemptContextId: z
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                "Required for 'patch' and 'effect': contextId of your latest ableton_listen capture of the Workspace track.",
+              ),
+            reasoning: z
+              .string()
+              .max(2_000)
+              .optional()
+              .describe("Optional brief summary of your recreation approach."),
+          })
+          .strict(),
+        skipPermission: true,
+        defer: "never",
+        handler: async (params, invocation) => {
+          try {
+            if (invocation.agentId !== undefined) {
+              throw new Error(
+                `${GRADE_RECREATION_CHALLENGE_TOOL_NAME} can only be called by the main agent.`,
+              );
+            }
+            const record = await store.getRecreationChallenge(
+              params.challengeId,
+            );
+            if (record === undefined) {
+              throw new Error(
+                `Unknown recreation challenge '${params.challengeId}'.`,
+              );
+            }
+            if (record.gradedAt !== null) {
+              throw new Error(
+                `Recreation challenge '${params.challengeId}' has already been graded.`,
+              );
+            }
+
+            let score = 0;
+            let gradeDetails: Record<string, unknown>;
+            let parameterDiffs:
+              ReturnType<typeof computeDeviceParameterDiffs> | undefined;
+
+            if (record.program === "listening") {
+              if (this.options.executeMidiNotesOperation === undefined) {
+                throw new Error(
+                  "MIDI note inspection is unavailable for listening grading.",
+                );
+              }
+              const snapshot = await this.options.inspectSession();
+              const queryClipNotes = async (
+                trackIndex: number,
+                sceneIndex: number,
+                label: string,
+              ) => {
+                const track = snapshot.tracks.find(
+                  (t) => t.index === trackIndex,
+                );
+                if (!track) {
+                  throw new Error(
+                    `${label} track index ${trackIndex} not found in Live session.`,
+                  );
+                }
+                const clip = (snapshot.clips ?? []).find(
+                  (c) =>
+                    c.trackIndex === trackIndex && c.sceneIndex === sceneIndex,
+                );
+                if (!clip) {
+                  throw new Error(
+                    `${label} clip at track ${trackIndex}, slot ${sceneIndex} not found in Live session.`,
+                  );
+                }
+                const notes: Array<{
+                  pitch: number;
+                  startTime: number;
+                  duration: number;
+                  velocity: number;
+                  mute: boolean;
+                }> = [];
+                let offset = 0;
+                const limit = 256;
+                while (offset < 2048) {
+                  const res = await this.options.executeMidiNotesOperation!({
+                    action: "query",
+                    target: {
+                      view: "session",
+                      track: {
+                        kind: "regular",
+                        index: track.index,
+                        expectedReference: track.reference,
+                        expectedName: track.name,
+                      },
+                      sceneIndex,
+                      expectedClipReference: clip.reference,
+                      expectedClipName: clip.name,
+                    },
+                    fromTime: 0,
+                    timeSpan: 1_576_800,
+                    fromPitch: 0,
+                    pitchSpan: 128,
+                    offset,
+                    limit,
+                  });
+                  if (res.action !== "query") break;
+                  for (const n of res.notes) {
+                    notes.push({
+                      pitch: n.pitch,
+                      startTime: n.startTime,
+                      duration: n.duration,
+                      velocity: n.velocity,
+                      mute: n.mute ?? false,
+                    });
+                  }
+                  if (notes.length >= res.total || res.notes.length < limit)
+                    break;
+                  offset += res.notes.length;
+                }
+                return notes;
+              };
+
+              const [refNotes, attNotes] = await Promise.all([
+                queryClipNotes(
+                  record.targetSpec.referenceTrackIndex,
+                  record.targetSpec.referenceClipSlotIndex,
+                  "Reference",
+                ),
+                queryClipNotes(
+                  record.targetSpec.workspaceTrackIndex,
+                  record.targetSpec.workspaceClipSlotIndex,
+                  "Workspace",
+                ),
+              ]);
+
+              const midiGrade = gradeMidiNoteIoU(refNotes, attNotes, {
+                ...(record.targetSpec.timingToleranceBeats === undefined
+                  ? {}
+                  : {
+                      timingToleranceBeats:
+                        record.targetSpec.timingToleranceBeats,
+                    }),
+                ...(record.targetSpec.velocityTolerance === undefined
+                  ? {}
+                  : { velocityTolerance: record.targetSpec.velocityTolerance }),
+              });
+              score = midiGrade.score;
+              gradeDetails = { kind: "midi-note-iou", ...midiGrade };
+            } else {
+              if (!params.referenceContextId || !params.attemptContextId) {
+                throw new Error(
+                  `${GRADE_RECREATION_CHALLENGE_TOOL_NAME} requires referenceContextId and attemptContextId for '${record.program}' challenges.`,
+                );
+              }
+              const listeningContext = this.#listeningExecutionContext(
+                state,
+                invocation,
+              );
+              const [refSnapshot, attSnapshot] = await Promise.all([
+                this.#loadAudioMetricsForGrading(
+                  params.referenceContextId,
+                  listeningContext,
+                  "Reference",
+                ),
+                this.#loadAudioMetricsForGrading(
+                  params.attemptContextId,
+                  listeningContext,
+                  "Attempt",
+                ),
+              ]);
+              const audioGrade = gradeAudioObservationSimilarity(
+                refSnapshot,
+                attSnapshot,
+              );
+              score = audioGrade.score;
+              gradeDetails = {
+                kind: "audio-similarity",
+                referenceContextId: params.referenceContextId,
+                attemptContextId: params.attemptContextId,
+                ...audioGrade,
+              };
+
+              if (
+                score < record.passThreshold &&
+                record.targetSpec.referenceDeviceIndex !== undefined &&
+                record.targetSpec.workspaceDeviceIndex !== undefined
+              ) {
+                try {
+                  const snapshot = await this.options.inspectSession();
+                  const refTrack = snapshot.tracks.find(
+                    (t) => t.index === record.targetSpec.referenceTrackIndex,
+                  );
+                  const attTrack = snapshot.tracks.find(
+                    (t) => t.index === record.targetSpec.workspaceTrackIndex,
+                  );
+                  if (refTrack && attTrack) {
+                    const [refDevices, attDevices] = await Promise.all([
+                      this.options.inspectDevices({
+                        kind: "regular",
+                        index: refTrack.index,
+                        expectedReference: refTrack.reference,
+                        expectedName: refTrack.name,
+                        offset: 0,
+                        limit: 64,
+                      }),
+                      this.options.inspectDevices({
+                        kind: "regular",
+                        index: attTrack.index,
+                        expectedReference: attTrack.reference,
+                        expectedName: attTrack.name,
+                        offset: 0,
+                        limit: 64,
+                      }),
+                    ]);
+                    const refDev = refDevices.devices.find(
+                      (d) => d.index === record.targetSpec.referenceDeviceIndex,
+                    );
+                    const attDev = attDevices.devices.find(
+                      (d) => d.index === record.targetSpec.workspaceDeviceIndex,
+                    );
+                    if (refDev && attDev) {
+                      const [refParams, attParams] = await Promise.all([
+                        this.options.inspectDeviceParameters({
+                          kind: "regular",
+                          index: refTrack.index,
+                          expectedReference: refTrack.reference,
+                          expectedName: refTrack.name,
+                          deviceIndex: refDev.index,
+                          expectedDeviceReference: refDev.reference,
+                          expectedDeviceName: refDev.name,
+                          offset: 0,
+                          limit: 256,
+                        }),
+                        this.options.inspectDeviceParameters({
+                          kind: "regular",
+                          index: attTrack.index,
+                          expectedReference: attTrack.reference,
+                          expectedName: attTrack.name,
+                          deviceIndex: attDev.index,
+                          expectedDeviceReference: attDev.reference,
+                          expectedDeviceName: attDev.name,
+                          offset: 0,
+                          limit: 256,
+                        }),
+                      ]);
+                      parameterDiffs = computeDeviceParameterDiffs(
+                        refParams.parameters,
+                        attParams.parameters,
+                      );
+                      gradeDetails = { ...gradeDetails, parameterDiffs };
+                    }
+                  }
+                } catch (err) {
+                  this.#logger?.warn?.("recreation.parameter_diff_failed", {
+                    challengeId: record.challengeId,
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              }
+            }
+
+            const isPassed = score >= record.passThreshold;
+            const answererModel = await this.#currentSessionModel(state);
+            const graded = await store.recordRecreationGrade({
+              challengeId: record.challengeId,
+              score,
+              isPassed,
+              gradeDetailsJson: JSON.stringify(gradeDetails),
+              ...(params.reasoning === undefined
+                ? {}
+                : { reasoning: params.reasoning }),
+              ...(answererModel === undefined ? {} : { answererModel }),
+            });
+            state.activeRecreationChallenges.delete(record.challengeId);
+            this.#recordRuntime(state, "quiz.recreation_challenge.graded", {
+              challengeId: graded.challengeId,
+              program: graded.program,
+              topic: graded.topic,
+              difficulty: graded.difficulty,
+              score: graded.score,
+              passThreshold: graded.passThreshold,
+              isPassed: graded.isPassed,
+              ...(answererModel === undefined ? {} : { answererModel }),
+            });
+
+            return {
+              challengeId: graded.challengeId,
+              program: graded.program,
+              topic: graded.topic,
+              difficulty: graded.difficulty,
+              score: graded.score,
+              passThreshold: graded.passThreshold,
+              isPassed: graded.isPassed,
+              grade: gradeDetails,
+              ...(isPassed
+                ? {}
+                : {
+                    ifWrongInstructions: graded.ifWrongInstructions,
+                    envSetup: graded.envSetup,
+                    ...(parameterDiffs === undefined ? {} : { parameterDiffs }),
+                  }),
+            };
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            this.#logger?.warn?.("recreation.grade_failed", {
+              challengeId: params.challengeId,
+              error: message,
+            });
+            return {
+              resultType: "failure" as const,
+              textResultForLlm: message,
+              error: message,
+            };
+          }
+        },
+      }) as Tool,
+    );
     return tools;
+  }
+
+  async #loadAudioMetricsForGrading(
+    contextId: string,
+    listeningContext: ListeningExecutionContext,
+    label: string,
+  ): Promise<AudioMetricsSnapshot> {
+    if (this.options.executeContextOperation === undefined) {
+      throw new Error(
+        "Context observation reader is unavailable for audio similarity grading.",
+      );
+    }
+    const executeContext = this.options.executeContextOperation;
+    const overviewRes = await executeContext(
+      {
+        action: "stream-overview",
+        contextId,
+        includeHistorical: true,
+      },
+      listeningContext,
+    );
+    if (overviewRes.action !== "stream-overview") {
+      throw new Error(
+        `${label} contextId '${contextId}' did not return a metric stream overview.`,
+      );
+    }
+
+    const availableMetrics = new Set(
+      overviewRes.overview.metrics
+        .filter((m) => m.availability === "available" && m.status !== "failed")
+        .map((m) => m.metric),
+    );
+
+    const readMetricPages = async <
+      M extends
+        | "mel-bands"
+        | "level"
+        | "spectral-shape"
+        | "spectral-centroid"
+        | "attacks",
+    >(
+      metric: M,
+    ) => {
+      if (!availableMetrics.has(metric)) return undefined;
+      const records: Array<
+        Extract<
+          NonNullable<
+            Extract<
+              Awaited<ReturnType<typeof executeContext>>,
+              { action: "stream-records" }
+            >["page"]
+          >,
+          { metric: M }
+        >["records"][number]
+      > = [];
+      let cursor: string | undefined;
+      for (let pageIndex = 0; pageIndex < 256; pageIndex++) {
+        const res = await executeContext(
+          {
+            action: "stream-records",
+            contextId,
+            metric,
+            limit: 64,
+            includeHistorical: true,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
+          listeningContext,
+        );
+        if (res.action !== "stream-records") break;
+        if (res.page !== null && res.page.metric === metric) {
+          for (const rec of res.page.records) {
+            records.push(rec);
+          }
+        }
+        if (res.nextCursor === undefined) break;
+        cursor = res.nextCursor;
+      }
+      return records;
+    };
+
+    const [melBands, level, spectralShape, spectralCentroid, attackRecords] =
+      await Promise.all([
+        readMetricPages("mel-bands"),
+        readMetricPages("level"),
+        readMetricPages("spectral-shape"),
+        readMetricPages("spectral-centroid"),
+        readMetricPages("attacks"),
+      ]);
+
+    return {
+      sampleRate: overviewRes.overview.geometry.sampleRate,
+      startSample: overviewRes.overview.geometry.startSample,
+      ...(melBands === undefined ? {} : { melBands }),
+      ...(level === undefined ? {} : { level }),
+      ...(spectralShape === undefined ? {} : { spectralShape }),
+      ...(spectralCentroid === undefined ? {} : { spectralCentroid }),
+      ...(attackRecords === undefined
+        ? {}
+        : {
+            attacks: {
+              available: true,
+              records: attackRecords,
+            },
+          }),
+    };
+  }
+
+  #checkRecreationNoPeekGuard(
+    state: ManagedSessionState,
+    toolName: string,
+    toolArgs: unknown,
+  ): string | undefined {
+    if (state.activeRecreationChallenges.size === 0) return undefined;
+    if (toolArgs === null || typeof toolArgs !== "object") return undefined;
+    const args = toolArgs as Record<string, unknown>;
+
+    for (const active of state.activeRecreationChallenges.values()) {
+      const spec = active.targetSpec;
+      if (active.program === "listening" && toolName === "ableton_midi_notes") {
+        const target =
+          args.target && typeof args.target === "object"
+            ? (args.target as Record<string, unknown>)
+            : undefined;
+        const track =
+          target?.track && typeof target.track === "object"
+            ? (target.track as Record<string, unknown>)
+            : undefined;
+        const trackIdx =
+          typeof track?.index === "number" ? track.index : undefined;
+        const sceneIdx =
+          typeof target?.sceneIndex === "number"
+            ? target.sceneIndex
+            : undefined;
+        if (
+          trackIdx === spec.referenceTrackIndex &&
+          (sceneIdx === undefined || sceneIdx === spec.referenceClipSlotIndex)
+        ) {
+          return `Peeking blocked: cannot read MIDI notes on the hidden Reference clip (track ${spec.referenceTrackIndex}, slot ${spec.referenceClipSlotIndex}) while recreation challenge '${active.challengeId}' is ungraded. Listen with ableton_listen, recreate the pattern in the Workspace clip, and call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME}.`;
+        }
+      }
+      if (
+        (active.program === "patch" || active.program === "effect") &&
+        toolName === "ableton_devices"
+      ) {
+        const target =
+          args.target && typeof args.target === "object"
+            ? (args.target as Record<string, unknown>)
+            : undefined;
+        const track =
+          args.track && typeof args.track === "object"
+            ? (args.track as Record<string, unknown>)
+            : undefined;
+        const trackIdx =
+          typeof args.index === "number"
+            ? args.index
+            : typeof args.trackIndex === "number"
+              ? args.trackIndex
+              : typeof target?.index === "number"
+                ? target.index
+                : typeof track?.index === "number"
+                  ? track.index
+                  : undefined;
+        if (trackIdx === spec.referenceTrackIndex) {
+          return `Peeking blocked: cannot inspect devices or parameters on the hidden Reference track (track ${spec.referenceTrackIndex}) while recreation challenge '${active.challengeId}' is ungraded. Listen with ableton_listen, refine your Workspace track, and call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME}.`;
+        }
+      }
+    }
+    return undefined;
   }
 
   #resolveHiddenSubagentResult(
@@ -4764,26 +5583,48 @@ export class CopilotAgentService implements AgentService {
     const delegate = (state.configuration.delegates ?? []).find(
       (candidate) => candidate.definitionName === agentName,
     );
-    if (
-      delegate === undefined ||
-      !delegate.resolvedTools.includes(CREATE_MC_QUESTION_TOOL_NAME)
-    ) {
+    if (delegate === undefined) {
       return undefined;
     }
-    if (phase === "write") {
-      return `Follow-up sent to the ${agentName} sub-agent. Call read_agent with wait: true to receive the next sanitized MC quiz question.`;
+    if (delegate.resolvedTools.includes(CREATE_MC_QUESTION_TOOL_NAME)) {
+      if (phase === "write") {
+        return `Follow-up sent to the ${agentName} sub-agent. Call read_agent with wait: true to receive the next sanitized MC quiz question.`;
+      }
+      const question =
+        agentId === undefined
+          ? undefined
+          : state.subagentMcQuestions.get(agentId);
+      if (question === undefined) {
+        return `The ${agentName} sub-agent finished without creating an MC quiz question via ${CREATE_MC_QUESTION_TOOL_NAME}. Its replies are hidden by design; retry or report that no quiz question was created.`;
+      }
+      return [
+        `The ${agentName} sub-agent created an MC quiz question. Follow setupInstructions first, then call ${ANSWER_MC_QUESTION_TOOL_NAME} with questionId and your chosen letter (A, B, C, or D).`,
+        JSON.stringify(question, null, 2),
+      ].join("\n\n");
     }
-    const question =
-      agentId === undefined
-        ? undefined
-        : state.subagentMcQuestions.get(agentId);
-    if (question === undefined) {
-      return `The ${agentName} sub-agent finished without creating an MC quiz question via ${CREATE_MC_QUESTION_TOOL_NAME}. Its replies are hidden by design; retry or report that no quiz question was created.`;
+    if (
+      delegate.resolvedTools.includes(CREATE_RECREATION_CHALLENGE_TOOL_NAME)
+    ) {
+      if (phase === "write") {
+        return `Follow-up sent to the ${agentName} sub-agent. Call read_agent with wait: true to receive the next sanitized recreation challenge.`;
+      }
+      const challenge =
+        agentId === undefined
+          ? undefined
+          : state.subagentRecreationChallenges.get(agentId);
+      if (challenge === undefined) {
+        return `The ${agentName} sub-agent finished without creating a recreation challenge via ${CREATE_RECREATION_CHALLENGE_TOOL_NAME}. Its replies are hidden by design; retry or report that no challenge was created.`;
+      }
+      const gradeHint =
+        challenge.program === "listening"
+          ? `Listen to the Reference clip, recreate it in the Workspace clip, verify by ear if helpful, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId.`
+          : `Listen to the Reference track (save its contextId), tweak the Workspace track and re-listen in a closed loop until it matches, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId, referenceContextId, and attemptContextId.`;
+      return [
+        `The ${agentName} sub-agent created a '${challenge.program}' recreation challenge (passThreshold: ${challenge.passThreshold}). Follow setupInstructions first. ${gradeHint}`,
+        JSON.stringify(challenge, null, 2),
+      ].join("\n\n");
     }
-    return [
-      `The ${agentName} sub-agent created an MC quiz question. Follow setupInstructions first, then call ${ANSWER_MC_QUESTION_TOOL_NAME} with questionId and your chosen letter (A, B, C, or D).`,
-      JSON.stringify(question, null, 2),
-    ].join("\n\n");
+    return undefined;
   }
 
   #planTools(state: ManagedSessionState): Tool[] {
@@ -5061,7 +5902,15 @@ export class CopilotAgentService implements AgentService {
         this.#resolveHiddenSubagentResult(state, agentName, agentId, phase),
       onHiddenSubagentFollowUp: (_agentName, agentId) => {
         state.subagentMcQuestions.delete(agentId);
+        state.subagentRecreationChallenges.delete(agentId);
+        for (const [id, active] of state.activeRecreationChallenges) {
+          if (active.subagentId === agentId) {
+            state.activeRecreationChallenges.delete(id);
+          }
+        }
       },
+      checkPreToolUse: (toolName, toolArgs) =>
+        this.#checkRecreationNoPeekGuard(state, toolName, toolArgs),
       ...(this.options.artifactAuthoring === undefined
         ? {}
         : {

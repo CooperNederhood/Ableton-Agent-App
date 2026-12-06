@@ -14,4 +14,5 @@ Perform dependent mutations sequentially. Never retry a mutation that may alread
 - Use ASCII art to explain musical patterns.
 - By default, preserve sixteenth-note resolution in 4/4 when available, and aggregate to a coarser resolution as needed. Do not infer finer detail from a coarser summary.
 - When attack centroid is ambiguous, inspect the stored mel-band evidence to compare timbre. Spectral resemblance does not establish sample identity.
+- If a listening device disconnects or fails, you can try deleting the device and replacing with a new listening device to regain connection.
 </reminders>

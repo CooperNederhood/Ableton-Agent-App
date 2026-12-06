@@ -41,6 +41,8 @@ describe("agent catalog loading", () => {
         "ableton_browser",
         "list_mc_questions",
         "create_mc_question",
+        "list_recreation_challenges",
+        "create_recreation_challenge",
         "task",
         "read_agent",
         "write_agent",
@@ -72,6 +74,9 @@ describe("agent catalog loading", () => {
     const mcQuizAgent = catalog.agents.find(
       ({ definition }) => definition.name === "quiz-multiple-choice",
     );
+    const recreationQuizAgent = catalog.agents.find(
+      ({ definition }) => definition.name === "quiz-recreation",
+    );
 
     expect(catalog.diagnostics).toEqual([]);
     expect(quizAgent?.definition).toMatchObject({
@@ -83,6 +88,20 @@ describe("agent catalog loading", () => {
       hideResultFromParent: true,
       skills: ["training-program"],
     });
+    expect(recreationQuizAgent?.definition).toMatchObject({
+      delegatable: true,
+      hideResultFromParent: true,
+      skills: ["training-program-recreation"],
+    });
+    const recreationSkill = catalog.skills.find(
+      (skill) => skill.metadata.name === "training-program-recreation",
+    );
+    expect(recreationSkill).toBeDefined();
+    expect(await listSkillPrograms(recreationSkill!.sourcePath)).toEqual([
+      "effect",
+      "listening",
+      "patch",
+    ]);
     expect(defaultAgent?.definition.editScope).toEqual(["session"]);
     expect(defaultAgent?.definition.systemPrompt).toMatch(
       /directly perform the user's requested supported\s+edits/u,

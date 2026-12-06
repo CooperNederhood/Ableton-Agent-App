@@ -306,8 +306,10 @@ export function parseSlashArgumentSlots(
 ): SlashArgumentSlot[] {
   const slots: SlashArgumentSlot[] = [];
   if (argumentHint !== undefined) {
-    for (const match of argumentHint.matchAll(/\[([^\]]+)\]/gu)) {
-      const inner = match[1]!.trim();
+    for (const match of argumentHint.matchAll(
+      /\[([^\]]+)\]|\{([^}]+)\}|<([^>]+)>/gu,
+    )) {
+      const inner = (match[1] ?? match[2] ?? match[3] ?? "").trim();
       if (inner.length === 0) continue;
       if (inner.includes("|") && !inner.startsWith("--")) {
         const choices = inner
@@ -316,7 +318,7 @@ export function parseSlashArgumentSlots(
           .filter((item) => item.length > 0);
         slots.push({
           label: inner,
-          raw: `[${inner}]`,
+          raw: match[0],
           kind: "enum",
           choices,
         });
@@ -327,14 +329,14 @@ export function parseSlashArgumentSlots(
       ) {
         slots.push({
           label: "program",
-          raw: `[${inner}]`,
+          raw: match[0],
           kind: "enum",
           choices: [...programs],
         });
       } else if (inner.startsWith("--")) {
         slots.push({
           label: inner,
-          raw: `[${inner}]`,
+          raw: match[0],
           kind: "enum",
           choices: [inner],
         });
@@ -342,7 +344,7 @@ export function parseSlashArgumentSlots(
         const label = inner.replace(/,\s*e\.g\..*$/iu, "").trim() || inner;
         slots.push({
           label,
-          raw: `[${inner}]`,
+          raw: match[0],
           kind: "freeform",
         });
       }

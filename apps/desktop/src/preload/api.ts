@@ -128,6 +128,8 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
         }),
       setAutoApproval: (target, enabled) =>
         invoke("agents:set-auto-approval", { target, enabled }),
+      setMemoryAutoApproval: (target, enabled) =>
+        invoke("agents:set-memory-auto-approval", { target, enabled }),
       deactivate: async (instanceId) => {
         await invoke("agents:deactivate", { instanceId });
       },

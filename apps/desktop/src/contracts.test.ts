@@ -520,7 +520,7 @@ describe("desktop IPC contracts", () => {
     expect(preferences.eventHistoryEnabled).toBe(true);
     expect(preferences.eventHistoryRetentionDays).toBe(30);
     expect(preferences.eventHistoryMaxBytes).toBe(250 * 1024 * 1024);
-    expect(preferences.agentTurnTimeoutMinutes).toBe(10);
+    expect(preferences.agentTurnTimeoutMinutes).toBe(0);
     expect(preferences.agentReasoningVisibility).toBe("concise");
     expect(preferences.alwaysOnTop).toBe(false);
     expect(preferences).not.toHaveProperty("model");
@@ -669,11 +669,15 @@ describe("desktop IPC contracts", () => {
 
   it("bounds the configurable agent active-work timeout", () => {
     expect(
+      preferencesSchema.parse({ agentTurnTimeoutMinutes: 0 })
+        .agentTurnTimeoutMinutes,
+    ).toBe(0);
+    expect(
       preferencesSchema.parse({ agentTurnTimeoutMinutes: 45 })
         .agentTurnTimeoutMinutes,
     ).toBe(45);
     expect(() =>
-      preferencesSchema.parse({ agentTurnTimeoutMinutes: 0 }),
+      preferencesSchema.parse({ agentTurnTimeoutMinutes: -1 }),
     ).toThrow();
     expect(() =>
       preferencesSchema.parse({ agentTurnTimeoutMinutes: 121 }),

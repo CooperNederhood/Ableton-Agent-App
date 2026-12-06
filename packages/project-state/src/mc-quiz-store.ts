@@ -1,0 +1,608 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+
+import type { BindParams, Database, ParamsObject } from "sql.js";
+
+import { loadSqlJs } from "./sqlite.js";
+
+export const MC_QUIZ_CHOICES = ["A", "B", "C", "D"] as const;
+export type McQuizChoice = (typeof MC_QUIZ_CHOICES)[number];
+
+export const MC_QUIZ_DIFFICULTIES = [
+  "easy",
+  "medium",
+  "hard",
+  "adversarial",
+] as const;
+export type McQuizDifficulty = (typeof MC_QUIZ_DIFFICULTIES)[number];
+
+export const MC_QUIZ_HISTORY_OUTCOMES = [
+  "all",
+  "failed",
+  "correct",
+  "unanswered",
+] as const;
+export type McQuizHistoryOutcome = (typeof MC_QUIZ_HISTORY_OUTCOMES)[number];
+
+export interface McQuizChoices {
+  readonly A: string;
+  readonly B: string;
+  readonly C: string;
+  readonly D: string;
+}
+
+export interface CreateMcQuizInput {
+  readonly program: string;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly whatItTests: string;
+  readonly envSetup: string;
+  readonly setupInstructions: string;
+  readonly question: string;
+  readonly choices: McQuizChoices;
+  readonly correctChoice: McQuizChoice;
+  readonly ifWrongInstructions: string;
+  readonly retryOfQuestionId?: string;
+  readonly quizzerModel?: string;
+  readonly appSessionId?: string;
+  readonly liveSetId?: string;
+  readonly subagentId?: string;
+}
+
+export interface McQuizPublicQuestion {
+  readonly questionId: string;
+  readonly program: string;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly setupInstructions: string;
+  readonly question: string;
+  readonly choices: McQuizChoices;
+  readonly createdAt: string;
+}
+
+export interface AnswerMcQuizInput {
+  readonly questionId: string;
+  readonly choice: McQuizChoice;
+  readonly reasoning?: string;
+  readonly answererModel?: string;
+}
+
+export type AnswerMcQuizResult =
+  | {
+      readonly questionId: string;
+      readonly program: string;
+      readonly topic: string;
+      readonly difficulty: McQuizDifficulty;
+      readonly isCorrect: true;
+      readonly selectedChoice: McQuizChoice;
+    }
+  | {
+      readonly questionId: string;
+      readonly program: string;
+      readonly topic: string;
+      readonly difficulty: McQuizDifficulty;
+      readonly isCorrect: false;
+      readonly selectedChoice: McQuizChoice;
+      readonly correctChoice: McQuizChoice;
+      readonly ifWrongInstructions: string;
+    };
+
+export interface McQuizStatsFilter {
+  readonly program?: string;
+  readonly topic?: string;
+  readonly difficulty?: McQuizDifficulty;
+}
+
+export interface McQuizStatsRow {
+  readonly program: string;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly total: number;
+  readonly answered: number;
+  readonly correct: number;
+  readonly accuracy: number | null;
+}
+
+export interface McQuizHistoryFilter {
+  readonly program?: string;
+  readonly topic?: string;
+  readonly difficulty?: McQuizDifficulty;
+  readonly outcome?: McQuizHistoryOutcome;
+  readonly limit?: number;
+}
+
+export interface McQuizHistoryEntry {
+  readonly questionId: string;
+  readonly program: string;
+  readonly topic: string;
+  readonly difficulty: McQuizDifficulty;
+  readonly whatItTests: string;
+  readonly envSetup: string;
+  readonly setupInstructions: string;
+  readonly question: string;
+  readonly choices: McQuizChoices;
+  readonly correctChoice: McQuizChoice;
+  readonly ifWrongInstructions: string;
+  readonly selectedChoice: McQuizChoice | null;
+  readonly isCorrect: boolean | null;
+  readonly retryOfQuestionId: string | null;
+  readonly quizzerModel: string | null;
+  readonly answererModel: string | null;
+  readonly createdAt: string;
+  readonly answeredAt: string | null;
+}
+
+export interface McQuizStore {
+  createQuestion(input: CreateMcQuizInput): Promise<McQuizPublicQuestion>;
+  getPublicQuestion(
+    questionId: string,
+  ): Promise<McQuizPublicQuestion | undefined>;
+  getPublicQuestionBySubagentId(
+    subagentId: string,
+  ): Promise<McQuizPublicQuestion | undefined>;
+  answerQuestion(input: AnswerMcQuizInput): Promise<AnswerMcQuizResult>;
+  listQuestions(filter?: McQuizHistoryFilter): Promise<McQuizHistoryEntry[]>;
+  queryStats(filter?: McQuizStatsFilter): Promise<McQuizStatsRow[]>;
+}
+
+const MC_QUIZ_TABLE_COLUMNS = `
+  id TEXT PRIMARY KEY,
+  program TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'adversarial')),
+  what_it_tests TEXT NOT NULL DEFAULT '',
+  env_setup TEXT NOT NULL,
+  setup_instructions TEXT NOT NULL,
+  question TEXT NOT NULL,
+  choice_a TEXT NOT NULL,
+  choice_b TEXT NOT NULL,
+  choice_c TEXT NOT NULL,
+  choice_d TEXT NOT NULL,
+  correct_choice TEXT NOT NULL CHECK (correct_choice IN ('A', 'B', 'C', 'D')),
+  if_wrong_instructions TEXT NOT NULL,
+  selected_choice TEXT NULL CHECK (selected_choice IN ('A', 'B', 'C', 'D')),
+  is_correct INTEGER NULL CHECK (is_correct IN (0, 1)),
+  reasoning TEXT NULL,
+  retry_of_question_id TEXT NULL,
+  quizzer_model TEXT NULL,
+  answerer_model TEXT NULL,
+  app_session_id TEXT NULL,
+  live_set_id TEXT NULL,
+  subagent_id TEXT NULL,
+  created_at TEXT NOT NULL,
+  answered_at TEXT NULL
+`;
+
+const INDEXES_SQL = `
+CREATE INDEX IF NOT EXISTS idx_mc_quiz_subagent_created
+  ON mc_quiz_instances (subagent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mc_quiz_program_topic_difficulty
+  ON mc_quiz_instances (program, topic, difficulty);
+`;
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS mc_quiz_instances (${MC_QUIZ_TABLE_COLUMNS});
+${INDEXES_SQL}
+`;
+
+function selectRows(
+  database: Database,
+  sql: string,
+  parameters: BindParams = [],
+): ParamsObject[] {
+  const statement = database.prepare(sql);
+  try {
+    statement.bind(parameters);
+    const rows: ParamsObject[] = [];
+    while (statement.step()) {
+      rows.push(statement.getAsObject());
+    }
+    return rows;
+  } finally {
+    statement.free();
+  }
+}
+
+function selectRow(
+  database: Database,
+  sql: string,
+  parameters: BindParams = [],
+): ParamsObject | undefined {
+  return selectRows(database, sql, parameters)[0];
+}
+
+function toPublicQuestion(row: ParamsObject): McQuizPublicQuestion {
+  return {
+    questionId: String(row.id),
+    program: String(row.program),
+    topic: String(row.topic),
+    difficulty: String(row.difficulty) as McQuizDifficulty,
+    setupInstructions: String(row.setup_instructions),
+    question: String(row.question),
+    choices: {
+      A: String(row.choice_a),
+      B: String(row.choice_b),
+      C: String(row.choice_c),
+      D: String(row.choice_d),
+    },
+    createdAt: String(row.created_at),
+  };
+}
+
+export class SqliteMcQuizStore implements McQuizStore {
+  readonly #filePath: string;
+  #queue: Promise<void> = Promise.resolve();
+
+  constructor(filePath: string) {
+    this.#filePath = resolve(filePath);
+  }
+
+  get filePath(): string {
+    return this.#filePath;
+  }
+
+  #serialized<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.#queue.then(operation, operation);
+    this.#queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  async #openDatabase(): Promise<Database> {
+    const SQL = await loadSqlJs();
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = new Uint8Array(await readFile(this.#filePath));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error;
+      }
+    }
+    const database = bytes ? new SQL.Database(bytes) : new SQL.Database();
+    database.exec(SCHEMA_SQL);
+    const existingColumns = new Set(
+      selectRows(database, "PRAGMA table_info(mc_quiz_instances)").map((row) =>
+        String(row.name),
+      ),
+    );
+    for (const [column, definition] of [
+      ["what_it_tests", "TEXT NOT NULL DEFAULT ''"],
+      ["retry_of_question_id", "TEXT NULL"],
+      ["quizzer_model", "TEXT NULL"],
+      ["answerer_model", "TEXT NULL"],
+    ] as const) {
+      if (!existingColumns.has(column)) {
+        database.exec(
+          `ALTER TABLE mc_quiz_instances ADD COLUMN ${column} ${definition};`,
+        );
+      }
+    }
+    const tableSqlRow = selectRow(
+      database,
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'mc_quiz_instances'",
+    );
+    const tableSql = String(tableSqlRow?.sql ?? "");
+    if (!tableSql.includes("'adversarial'")) {
+      const columnList =
+        "id, program, topic, difficulty, what_it_tests, env_setup, setup_instructions, question, choice_a, choice_b, choice_c, choice_d, correct_choice, if_wrong_instructions, selected_choice, is_correct, reasoning, retry_of_question_id, quizzer_model, answerer_model, app_session_id, live_set_id, subagent_id, created_at, answered_at";
+      database.exec(`
+        BEGIN TRANSACTION;
+        CREATE TABLE mc_quiz_instances_v2 (${MC_QUIZ_TABLE_COLUMNS});
+        INSERT INTO mc_quiz_instances_v2 (${columnList})
+        SELECT ${columnList} FROM mc_quiz_instances;
+        DROP TABLE mc_quiz_instances;
+        ALTER TABLE mc_quiz_instances_v2 RENAME TO mc_quiz_instances;
+        ${INDEXES_SQL}
+        COMMIT;
+      `);
+    }
+    return database;
+  }
+
+  async #saveDatabase(database: Database): Promise<void> {
+    const directory = dirname(this.#filePath);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const tempPath = `${this.#filePath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tempPath, database.export(), { mode: 0o600 });
+      await rename(tempPath, this.#filePath);
+    } catch (error) {
+      await rm(tempPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async #withDatabase<T>(
+    mode: "read" | "write",
+    fn: (database: Database) => T,
+  ): Promise<T> {
+    return this.#serialized(async () => {
+      const database = await this.#openDatabase();
+      try {
+        const result = fn(database);
+        if (mode === "write") {
+          await this.#saveDatabase(database);
+        }
+        return result;
+      } finally {
+        database.close();
+      }
+    });
+  }
+
+  async createQuestion(
+    input: CreateMcQuizInput,
+  ): Promise<McQuizPublicQuestion> {
+    const id = randomUUID();
+    const createdAt = new Date().toISOString();
+    return this.#withDatabase("write", (database) => {
+      database.run(
+        `INSERT INTO mc_quiz_instances (
+          id, program, topic, difficulty, what_it_tests, env_setup, setup_instructions,
+          question, choice_a, choice_b, choice_c, choice_d,
+          correct_choice, if_wrong_instructions,
+          retry_of_question_id, quizzer_model,
+          app_session_id, live_set_id, subagent_id, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          input.program,
+          input.topic,
+          input.difficulty,
+          input.whatItTests,
+          input.envSetup,
+          input.setupInstructions,
+          input.question,
+          input.choices.A,
+          input.choices.B,
+          input.choices.C,
+          input.choices.D,
+          input.correctChoice,
+          input.ifWrongInstructions,
+          input.retryOfQuestionId ?? null,
+          input.quizzerModel ?? null,
+          input.appSessionId ?? null,
+          input.liveSetId ?? null,
+          input.subagentId ?? null,
+          createdAt,
+        ],
+      );
+      return {
+        questionId: id,
+        program: input.program,
+        topic: input.topic,
+        difficulty: input.difficulty,
+        setupInstructions: input.setupInstructions,
+        question: input.question,
+        choices: { ...input.choices },
+        createdAt,
+      };
+    });
+  }
+
+  async getPublicQuestion(
+    questionId: string,
+  ): Promise<McQuizPublicQuestion | undefined> {
+    return this.#withDatabase("read", (database) => {
+      const row = selectRow(
+        database,
+        `SELECT id, program, topic, difficulty, setup_instructions, question,
+                choice_a, choice_b, choice_c, choice_d, created_at
+         FROM mc_quiz_instances
+         WHERE id = ?`,
+        [questionId],
+      );
+      return row === undefined ? undefined : toPublicQuestion(row);
+    });
+  }
+
+  async getPublicQuestionBySubagentId(
+    subagentId: string,
+  ): Promise<McQuizPublicQuestion | undefined> {
+    return this.#withDatabase("read", (database) => {
+      const row = selectRow(
+        database,
+        `SELECT id, program, topic, difficulty, setup_instructions, question,
+                choice_a, choice_b, choice_c, choice_d, created_at
+         FROM mc_quiz_instances
+         WHERE subagent_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT 1`,
+        [subagentId],
+      );
+      return row === undefined ? undefined : toPublicQuestion(row);
+    });
+  }
+
+  async answerQuestion(input: AnswerMcQuizInput): Promise<AnswerMcQuizResult> {
+    const answeredAt = new Date().toISOString();
+    return this.#withDatabase("write", (database) => {
+      const row = selectRow(
+        database,
+        `SELECT id, program, topic, difficulty, correct_choice,
+                if_wrong_instructions, selected_choice
+         FROM mc_quiz_instances
+         WHERE id = ?`,
+        [input.questionId],
+      );
+      if (row === undefined) {
+        throw new Error(`Unknown MC quiz question: ${input.questionId}`);
+      }
+      if (row.selected_choice !== null && row.selected_choice !== undefined) {
+        throw new Error(
+          `MC quiz question ${input.questionId} has already been answered`,
+        );
+      }
+      const correctChoice = String(row.correct_choice) as McQuizChoice;
+      const isCorrect = input.choice === correctChoice;
+      database.run(
+        `UPDATE mc_quiz_instances
+         SET selected_choice = ?, is_correct = ?, reasoning = ?, answerer_model = ?, answered_at = ?
+         WHERE id = ?`,
+        [
+          input.choice,
+          isCorrect ? 1 : 0,
+          input.reasoning ?? null,
+          input.answererModel ?? null,
+          answeredAt,
+          input.questionId,
+        ],
+      );
+      const base = {
+        questionId: String(row.id),
+        program: String(row.program),
+        topic: String(row.topic),
+        difficulty: String(row.difficulty) as McQuizDifficulty,
+        selectedChoice: input.choice,
+      };
+      if (isCorrect) {
+        return { ...base, isCorrect: true };
+      }
+      return {
+        ...base,
+        isCorrect: false,
+        correctChoice,
+        ifWrongInstructions: String(row.if_wrong_instructions),
+      };
+    });
+  }
+
+  async listQuestions(
+    filter: McQuizHistoryFilter = {},
+  ): Promise<McQuizHistoryEntry[]> {
+    return this.#withDatabase("read", (database) => {
+      const conditions: string[] = [];
+      const parameters: (string | number)[] = [];
+      if (filter.program !== undefined) {
+        conditions.push("program = ?");
+        parameters.push(filter.program);
+      }
+      if (filter.topic !== undefined) {
+        conditions.push("LOWER(topic) LIKE LOWER(?)");
+        parameters.push(`%${filter.topic}%`);
+      }
+      if (filter.difficulty !== undefined) {
+        conditions.push("difficulty = ?");
+        parameters.push(filter.difficulty);
+      }
+      if (filter.outcome === "failed") {
+        conditions.push("is_correct = 0");
+      } else if (filter.outcome === "correct") {
+        conditions.push("is_correct = 1");
+      } else if (filter.outcome === "unanswered") {
+        conditions.push("is_correct IS NULL");
+      }
+      const where =
+        conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+      const limit = Math.min(Math.max(filter.limit ?? 20, 1), 100);
+      parameters.push(limit);
+      const rows = selectRows(
+        database,
+        `SELECT id, program, topic, difficulty, what_it_tests, env_setup, setup_instructions,
+                question, choice_a, choice_b, choice_c, choice_d,
+                correct_choice, if_wrong_instructions,
+                selected_choice, is_correct, retry_of_question_id,
+                quizzer_model, answerer_model, created_at, answered_at
+         FROM mc_quiz_instances
+         ${where}
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+        parameters,
+      );
+      return rows.map((row) => ({
+        questionId: String(row.id),
+        program: String(row.program),
+        topic: String(row.topic),
+        difficulty: String(row.difficulty) as McQuizDifficulty,
+        whatItTests: String(row.what_it_tests ?? ""),
+        envSetup: String(row.env_setup),
+        setupInstructions: String(row.setup_instructions),
+        question: String(row.question),
+        choices: {
+          A: String(row.choice_a),
+          B: String(row.choice_b),
+          C: String(row.choice_c),
+          D: String(row.choice_d),
+        },
+        correctChoice: String(row.correct_choice) as McQuizChoice,
+        ifWrongInstructions: String(row.if_wrong_instructions),
+        selectedChoice:
+          row.selected_choice === null || row.selected_choice === undefined
+            ? null
+            : (String(row.selected_choice) as McQuizChoice),
+        isCorrect:
+          row.is_correct === null || row.is_correct === undefined
+            ? null
+            : Number(row.is_correct) === 1,
+        retryOfQuestionId:
+          row.retry_of_question_id === null ||
+          row.retry_of_question_id === undefined
+            ? null
+            : String(row.retry_of_question_id),
+        quizzerModel:
+          row.quizzer_model === null || row.quizzer_model === undefined
+            ? null
+            : String(row.quizzer_model),
+        answererModel:
+          row.answerer_model === null || row.answerer_model === undefined
+            ? null
+            : String(row.answerer_model),
+        createdAt: String(row.created_at),
+        answeredAt:
+          row.answered_at === null || row.answered_at === undefined
+            ? null
+            : String(row.answered_at),
+      }));
+    });
+  }
+
+  async queryStats(filter: McQuizStatsFilter = {}): Promise<McQuizStatsRow[]> {
+    return this.#withDatabase("read", (database) => {
+      const conditions: string[] = [];
+      const parameters: (string | number)[] = [];
+      if (filter.program !== undefined) {
+        conditions.push("program = ?");
+        parameters.push(filter.program);
+      }
+      if (filter.topic !== undefined) {
+        conditions.push("topic = ?");
+        parameters.push(filter.topic);
+      }
+      if (filter.difficulty !== undefined) {
+        conditions.push("difficulty = ?");
+        parameters.push(filter.difficulty);
+      }
+      const whereClause =
+        conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+      const rows = selectRows(
+        database,
+        `SELECT program, topic, difficulty,
+                COUNT(*) AS total,
+                SUM(CASE WHEN selected_choice IS NOT NULL THEN 1 ELSE 0 END) AS answered,
+                SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) AS correct
+         FROM mc_quiz_instances
+         ${whereClause}
+         GROUP BY program, topic, difficulty
+         ORDER BY program ASC, topic ASC, difficulty ASC`,
+        parameters,
+      );
+      return rows.map((row) => {
+        const total = Number(row.total);
+        const answered = Number(row.answered);
+        const correct = Number(row.correct);
+        return {
+          program: String(row.program),
+          topic: String(row.topic),
+          difficulty: String(row.difficulty) as McQuizDifficulty,
+          total,
+          answered,
+          correct,
+          accuracy: answered > 0 ? correct / answered : null,
+        };
+      });
+    });
+  }
+}

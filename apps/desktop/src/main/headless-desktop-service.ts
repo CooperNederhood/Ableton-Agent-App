@@ -294,6 +294,9 @@ export interface HeadlessDesktopServiceOptions {
   onAutoApprovedAgentIdsChange?: (
     agentInstanceIds: ReadonlySet<string>,
   ) => void;
+  onMemoryAutoApprovedAgentIdsChange?: (
+    agentInstanceIds: ReadonlySet<string>,
+  ) => void;
   logger?: Logger;
   liveSetIdentityPollIntervalMs?: number;
   agentSendTransitionWaitMs?: number;
@@ -1525,6 +1528,22 @@ export class HeadlessDesktopService implements DesktopService {
     target: AutoApprovalTarget,
     enabled: boolean,
   ): Promise<DesktopAutoApprovalUpdate> {
+    return this.#updateAutoApproval(target, { autoApprove: enabled });
+  }
+
+  public async setMemoryAutoApproval(
+    target: AutoApprovalTarget,
+    enabled: boolean,
+  ): Promise<DesktopAutoApprovalUpdate> {
+    return this.#updateAutoApproval(target, { autoApproveMemory: enabled });
+  }
+
+  async #updateAutoApproval(
+    target: AutoApprovalTarget,
+    patch: Partial<
+      Pick<DesktopActiveAgent, "autoApprove" | "autoApproveMemory">
+    >,
+  ): Promise<DesktopAutoApprovalUpdate> {
     this.#assertAccepting();
     const { productionSessionId, instanceIds } = await this.#queueSessionAction(
       async () => {
@@ -1567,7 +1586,7 @@ export class HeadlessDesktopService implements DesktopService {
         const targetIds = new Set(instanceIds);
         const instances = current.activeAgents
           .filter(({ id }) => targetIds.has(id))
-          .map((instance) => ({ ...instance, autoApprove: enabled }));
+          .map((instance) => ({ ...instance, ...patch }));
         const updatedById = new Map(
           instances.map((instance) => [instance.id, instance]),
         );
@@ -3026,8 +3045,11 @@ export class HeadlessDesktopService implements DesktopService {
       !this.#ephemeralSessionIds.has(session.id) ||
       session.productionPlan.length > 0 ||
       session.activeAgents.some(
-        ({ autoApprove, modified, outputSubscriptions }) =>
-          autoApprove || modified || outputSubscriptions.length > 0,
+        ({ autoApprove, autoApproveMemory, modified, outputSubscriptions }) =>
+          autoApprove ||
+          autoApproveMemory ||
+          modified ||
+          outputSubscriptions.length > 0,
       )
     ) {
       return false;
@@ -4988,6 +5010,7 @@ export class HeadlessDesktopService implements DesktopService {
           ? "Default"
           : `${definition.name[0]?.toUpperCase()}${definition.name.slice(1)}`),
       autoApprove: definition.autoApprove ?? false,
+      autoApproveMemory: false,
       ...(definition.model == null ? {} : { model: definition.model }),
       ...(definition.reasoningEffort == null
         ? {}
@@ -6534,12 +6557,17 @@ export class HeadlessDesktopService implements DesktopService {
   }
 
   #publishAutoApprovedAgentIds(): void {
+    const activeAgents = this.#activeSession()?.activeAgents ?? [];
     const ids = new Set(
-      (this.#activeSession()?.activeAgents ?? [])
-        .filter(({ autoApprove }) => autoApprove)
+      activeAgents.filter(({ autoApprove }) => autoApprove).map(({ id }) => id),
+    );
+    const memoryIds = new Set(
+      activeAgents
+        .filter(({ autoApproveMemory }) => autoApproveMemory)
         .map(({ id }) => id),
     );
     this.options.onAutoApprovedAgentIdsChange?.(ids);
+    this.options.onMemoryAutoApprovedAgentIdsChange?.(memoryIds);
   }
 
   async #replaceActiveProductionSession(

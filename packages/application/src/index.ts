@@ -7,9 +7,11 @@ import type { AbletonService } from "@ableton-agent/ableton-contracts";
 import {
   formatMemorySystemSection,
   formatSkillInvocation,
+  listSkillPrograms,
   parseArtifactScopeToken,
   parseSkillInvocation,
   readSkillDocument,
+  readSkillProgram,
   resolveToolPatterns,
   agentReasoningEffortSchema,
   skillNameSchema,
@@ -19,6 +21,15 @@ import {
   type AgentEventListener,
   type SkillInvocation,
 } from "@ableton-agent/agent-config";
+import {
+  MC_QUIZ_CHOICES,
+  MC_QUIZ_DIFFICULTIES,
+  MC_QUIZ_HISTORY_OUTCOMES,
+  type AnswerMcQuizResult,
+  type McQuizPublicQuestion,
+  type McQuizStore,
+} from "@ableton-agent/project-state";
+export type { AnswerMcQuizResult, McQuizPublicQuestion, McQuizStore };
 import type {
   AudioClipsOperationParams,
   AudioClipsOperationResult,
@@ -820,6 +831,7 @@ export interface CopilotAgentServiceOptions {
   events: EventPublisher;
   logger?: Logger;
   setHistoryQuery?: SetHistoryQueryService;
+  mcQuizStore?: McQuizStore;
   getAbletonStatus: () => Promise<ConnectionStatus>;
   getAbletonCapabilities?: () => Promise<CapabilityDocument>;
   inspectSession: () => Promise<SessionSnapshot>;
@@ -998,6 +1010,7 @@ export interface CopilotAgentServiceOptions {
   ) => Promise<AgentSkillDescriptor | undefined>;
   /** Host storage for reviewed memory and skill drafts. */
   artifactAuthoring?: ArtifactAuthoringPort;
+  shouldAutoApproveMemory?: (instanceId: string) => boolean;
   /**
    * Non-blocking ingress for exact, application-level runtime records. The
    * receiver owns buffering and persistence; agent execution never awaits it.
@@ -1034,7 +1047,7 @@ export interface AgentRuntimeObserver {
   enqueue(event: AgentRuntimeEvent): void;
 }
 
-export const DEFAULT_AGENT_TURN_TIMEOUT_MS = 600_000;
+export const DEFAULT_AGENT_TURN_TIMEOUT_MS = 0;
 export const BASE_SYSTEM_MESSAGE_VERSION = 8;
 export const PLAN_REMINDER_VERSION = 2;
 const baseSystemMessageCandidates = [
@@ -1093,6 +1106,13 @@ const EXIT_PLAN_MODE_TOOL_NAME = "exit_plan_mode";
 const ASK_USER_TOOL_NAME = "ask_user";
 export const READ_PLAN_TOOL_NAME = "read_plan";
 export const WRITE_PLAN_TOOL_NAME = "write_plan";
+export const CREATE_MC_QUESTION_TOOL_NAME = "create_mc_question";
+export const LIST_MC_QUESTIONS_TOOL_NAME = "list_mc_questions";
+export const ANSWER_MC_QUESTION_TOOL_NAME = "answer_mc_question";
+export const SUBAGENT_ONLY_TOOL_NAMES = [
+  CREATE_MC_QUESTION_TOOL_NAME,
+  LIST_MC_QUESTIONS_TOOL_NAME,
+] as const;
 export const EXPLICIT_ONLY_BUILTIN_TOOL_NAMES = [
   "task",
   "task_complete",
@@ -1101,6 +1121,10 @@ export const EXPLICIT_ONLY_BUILTIN_TOOL_NAMES = [
   "list_agents",
   "send_inbox",
   "context_board",
+] as const;
+export const WILDCARD_EXCLUDED_TOOL_NAMES = [
+  ...EXPLICIT_ONLY_BUILTIN_TOOL_NAMES,
+  ...SUBAGENT_ONLY_TOOL_NAMES,
 ] as const;
 export const APPROVED_BUILTIN_TOOL_NAMES = [
   ...BuiltInTools.Isolated.filter((name) => name !== SKILL_TOOL_NAME),
@@ -1124,6 +1148,9 @@ export const APPLICATION_TOOL_NAMES = [
   SKILL_TOOL_NAME,
   READ_PLAN_TOOL_NAME,
   WRITE_PLAN_TOOL_NAME,
+  CREATE_MC_QUESTION_TOOL_NAME,
+  LIST_MC_QUESTIONS_TOOL_NAME,
+  ANSWER_MC_QUESTION_TOOL_NAME,
 ] as const;
 const CORE_AGENT_TOOL_NAMES = [
   ASK_USER_TOOL_NAME,
@@ -1613,8 +1640,12 @@ interface ManagedSessionState {
   readonly operations: Map<string, ObservedOperation>;
   /** Running SDK sub-agents keyed by their event `agentId`. */
   readonly subagents: Map<string, SubagentActivity>;
+  /** All SDK sub-agents seen in this session keyed by `agentId` (retained across idle/write_agent resumes). */
+  readonly knownSubagents: Map<string, SubagentActivity>;
   /** Tool call ID to the sub-agent `agentId` that issued it. */
   readonly subagentToolCalls: Map<string, string>;
+  /** Sanitized public MC quiz payloads created by sub-agents, keyed by `agentId`. */
+  readonly subagentMcQuestions: Map<string, McQuizPublicQuestion>;
   listeningAbortController: AbortController;
   readonly listeningPasses: Map<
     string,
@@ -1652,6 +1683,8 @@ interface ManagedSessionState {
       resolve: (result: ElicitationResult) => void;
     }
   >;
+  /** Skills explicitly invoked by the user via /skill-name in this session. */
+  readonly invokedSkills: Set<string>;
   /** Open memory or skill draft; lives for one turn. */
   artifactDraft: ArtifactDraft | undefined;
   /** Folder of memory and skill copies the SDK file tools work on. */
@@ -3260,13 +3293,16 @@ export class CopilotAgentService implements AgentService {
       pendingAutomatic: new Map(),
       operations: new Map(),
       subagents: new Map(),
+      knownSubagents: new Map(),
       subagentToolCalls: new Map(),
+      subagentMcQuestions: new Map(),
       listeningAbortController: new AbortController(),
       listeningPasses: new Map(),
       listeningInvocations: new Set(),
       listeningApprovals: new Map(),
       permissionRejections: new Map(),
       directPlanRequests: new Map(),
+      invokedSkills: new Set(),
       artifactDraft: undefined,
       artifactWorkspace: undefined,
       artifactWorkspaceQueue: Promise.resolve(),
@@ -3580,18 +3616,31 @@ export class CopilotAgentService implements AgentService {
     state: ManagedSessionState,
     skillName: string,
     requireEnabled: boolean,
+    prompt?: string,
   ): Promise<string> {
     if (
       requireEnabled &&
+      !state.invokedSkills.has(skillName) &&
       !this.#enabledSkills(state).some((skill) => skill.name === skillName)
     ) {
       throw new Error(
         `Skill '${skillName}' is not enabled for managed agent '${state.configuration.instanceId}'.`,
       );
     }
+    const trimmedPrompt = prompt?.trim() ?? "";
     const startedAt = Date.now();
-    this.#recordRuntime(state, "agent.skill.read.queued", { skillName });
-    this.#recordRuntime(state, "agent.skill.read.started", { skillName });
+    this.#recordRuntime(state, "agent.skill.read.queued", {
+      skillName,
+      ...(trimmedPrompt.length === 0
+        ? {}
+        : { promptLength: trimmedPrompt.length }),
+    });
+    this.#recordRuntime(state, "agent.skill.read.started", {
+      skillName,
+      ...(trimmedPrompt.length === 0
+        ? {}
+        : { promptLength: trimmedPrompt.length }),
+    });
     try {
       const descriptor =
         this.options.resolveSkill === undefined
@@ -3613,13 +3662,27 @@ export class CopilotAgentService implements AgentService {
           `Skill '${skillName}' changed while it was being loaded. Try again.`,
         );
       }
+      let content = document.body;
+      const programs = await listSkillPrograms(descriptor.sourcePath);
+      if (programs.length > 0) {
+        const firstToken = trimmedPrompt.split(/\s+/u)[0];
+        if (firstToken !== undefined && programs.includes(firstToken)) {
+          const programBody = await readSkillProgram(
+            descriptor.sourcePath,
+            firstToken,
+          );
+          content = `${content}\n\n## Selected program: ${firstToken}\n\n${programBody}`;
+        } else {
+          content = `${content}\n\nAvailable programs (pass in prompt, e.g. skill(skill_name="${skillName}", prompt="<name>")): ${programs.join(", ")}`;
+        }
+      }
       this.#recordRuntime(state, "agent.skill.read.completed", {
         skillName,
         fingerprint: document.fingerprint,
-        characters: document.body.length,
+        characters: content.length,
         durationMs: Date.now() - startedAt,
       });
-      return document.body;
+      return content;
     } catch (error) {
       this.#recordRuntime(state, "agent.skill.read.failed", {
         skillName,
@@ -3642,6 +3705,7 @@ export class CopilotAgentService implements AgentService {
       );
     }
     const skillName = skillNameSchema.parse(invocation.skillName);
+    state.invokedSkills.add(skillName);
     const authoring =
       this.options.artifactAuthoring === undefined
         ? undefined
@@ -3650,7 +3714,12 @@ export class CopilotAgentService implements AgentService {
       authoring === undefined
         ? { request: invocation.request }
         : parseArtifactScopeToken(invocation.request);
-    const body = await this.#readSkillBody(state, skillName, false);
+    const body = await this.#readSkillBody(
+      state,
+      skillName,
+      false,
+      parsed.request,
+    );
     const draftNote =
       authoring === undefined
         ? undefined
@@ -3940,6 +4009,10 @@ export class CopilotAgentService implements AgentService {
     const requestId = randomUUID();
     const review = draft.review(requestId, summary);
     const sessionId = state.session?.sessionId ?? "";
+    const autoApproveMemory =
+      draft.kind === "memory" &&
+      this.options.shouldAutoApproveMemory?.(state.configuration.instanceId) ===
+        true;
     this.#recordRuntime(
       state,
       "agent.artifact_review.requested",
@@ -3948,6 +4021,7 @@ export class CopilotAgentService implements AgentService {
         draftId: draft.id,
         kind: draft.kind,
         revision: review.revision,
+        ...(autoApproveMemory ? { autoApproved: true } : {}),
         files: review.files.map(({ id, change, scope }) => ({
           id,
           change,
@@ -3956,30 +4030,96 @@ export class CopilotAgentService implements AgentService {
       },
       { sessionId },
     );
-    this.options.events.publish({
-      type: "agent.artifact_review_requested",
-      request: review,
-      ...this.#eventAttribution(state),
-    });
-    const resumeTimeout = this.#pauseActiveTurnTimeout(
-      state,
-      "artifact_review",
-      requestId,
-    );
-    const result = await new Promise<
-      ArtifactReviewResolutionResult & { feedback?: string }
-    >((resolve) => {
-      state.artifactReviewRequests.set(requestId, {
-        sessionId,
-        startedAt: Date.now(),
-        draft,
-        review,
-        resolve: (value) => {
-          resumeTimeout();
-          resolve(value);
-        },
+    let result: ArtifactReviewResolutionResult & { feedback?: string };
+    if (autoApproveMemory) {
+      const attributes = {
+        requestId,
+        draftId: draft.id,
+        kind: draft.kind,
+        revision: review.revision,
+        autoApproved: true,
+      };
+      const trace = { sessionId };
+      this.#recordRuntime(
+        state,
+        "agent.artifact_review.approved",
+        { ...attributes, durationMs: 0 },
+        trace,
+      );
+      const startedAt = Date.now();
+      this.#recordRuntime(
+        state,
+        "agent.artifact_publish.started",
+        attributes,
+        trace,
+      );
+      try {
+        const publication = draft.publication(review);
+        const published = await this.options.artifactAuthoring!.publish(
+          state.configuration.productionSessionId,
+          publication,
+        );
+        this.#recordRuntime(
+          state,
+          "agent.artifact_publish.completed",
+          {
+            ...attributes,
+            published: published.published,
+            durationMs: Date.now() - startedAt,
+          },
+          trace,
+        );
+        this.#closeArtifactDraft(state, "published");
+        result = { outcome: "published", published: published.published };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.#recordRuntime(
+          state,
+          "agent.artifact_publish.failed",
+          { ...attributes, error: message, durationMs: Date.now() - startedAt },
+          trace,
+        );
+        this.#closeArtifactDraft(state, "discarded");
+        result = { outcome: "publish_failed", error: message };
+      }
+      this.options.events.publish({
+        type: "agent.artifact_review_completed",
+        requestId,
+        draftId: draft.id,
+        kind: draft.kind,
+        outcome: result.outcome,
+        ...(result.error === undefined ? {} : { error: result.error }),
+        ...(result.published === undefined
+          ? {}
+          : { published: result.published }),
+        ...this.#eventAttribution(state),
       });
-    });
+    } else {
+      this.options.events.publish({
+        type: "agent.artifact_review_requested",
+        request: review,
+        ...this.#eventAttribution(state),
+      });
+      const resumeTimeout = this.#pauseActiveTurnTimeout(
+        state,
+        "artifact_review",
+        requestId,
+      );
+      result = await new Promise<
+        ArtifactReviewResolutionResult & { feedback?: string }
+      >((resolve) => {
+        state.artifactReviewRequests.set(requestId, {
+          sessionId,
+          startedAt: Date.now(),
+          draft,
+          review,
+          resolve: (value) => {
+            resumeTimeout();
+            resolve(value);
+          },
+        });
+      });
+    }
     switch (result.outcome) {
       case "published":
         return `Published: ${(result.published ?? [])
@@ -4068,15 +4208,27 @@ export class CopilotAgentService implements AgentService {
     return defineTool(SKILL_TOOL_NAME, {
       overridesBuiltInTool: true,
       description:
-        "Loads the instructions for one skill enabled for the active agent. Call this when an enabled skill description is relevant to the current work.",
+        "Loads the instructions for a skill enabled for the active agent, with optional prompt arguments equivalent to invoking /skill-name <prompt>.",
       parameters: z
         .object({
           skill_name: skillNameSchema.describe(
             "Name of a skill listed in the system skill instructions",
           ),
+          prompt: z
+            .string()
+            .max(4000)
+            .optional()
+            .describe(
+              "Optional arguments or request context for the skill, equivalent to the text after /skill-name.",
+            ),
         })
         .strict(),
-      handler: async ({ skill_name }, invocation) => {
+      handler: async ({ skill_name, prompt }, invocation) => {
+        const formatResult = (body: string, request: string): string =>
+          request.length === 0
+            ? body
+            : `${body}\n\nApply these skill instructions to the following request:\n\n${request}`;
+        const rawPrompt = prompt?.trim() ?? "";
         if (invocation.agentId !== undefined) {
           const delegate = this.#invokingDelegate(state, invocation.agentId);
           if (delegate === undefined || !delegate.skills.includes(skill_name)) {
@@ -4084,20 +4236,36 @@ export class CopilotAgentService implements AgentService {
               `Skill '${skill_name}' is not enabled for sub-agent '${delegate?.definitionName ?? invocation.agentId}'.`,
             );
           }
-          return this.#readSkillBody(state, skill_name, false);
+          const body = await this.#readSkillBody(
+            state,
+            skill_name,
+            false,
+            rawPrompt,
+          );
+          return formatResult(body, rawPrompt);
         }
-        const body = await this.#readSkillBody(state, skill_name, true);
-        if (
-          this.options.artifactAuthoring === undefined ||
-          authoringKindForSkill(skill_name) === undefined
-        ) {
-          return body;
-        }
-        return `${body}\n\n${await this.#openArtifactDraft(
+        const authoring =
+          this.options.artifactAuthoring === undefined
+            ? undefined
+            : authoringKindForSkill(skill_name);
+        const parsed =
+          authoring === undefined
+            ? { request: rawPrompt }
+            : parseArtifactScopeToken(rawPrompt);
+        const body = await this.#readSkillBody(
           state,
           skill_name,
-          undefined,
-        )}`;
+          true,
+          parsed.request,
+        );
+        const draftNote =
+          authoring === undefined
+            ? undefined
+            : await this.#openArtifactDraft(state, skill_name, parsed.scope);
+        return formatResult(
+          draftNote === undefined ? body : `${body}\n\n${draftNote}`,
+          parsed.request,
+        );
       },
     }) as Tool;
   }
@@ -4106,7 +4274,9 @@ export class CopilotAgentService implements AgentService {
     state: ManagedSessionState,
     agentId: string,
   ): AgentDelegateConfiguration | undefined {
-    const name = state.subagents.get(agentId)?.name;
+    const name =
+      state.subagents.get(agentId)?.name ??
+      state.knownSubagents.get(agentId)?.name;
     return name === undefined
       ? undefined
       : state.configuration.delegates?.find(
@@ -4125,6 +4295,7 @@ export class CopilotAgentService implements AgentService {
       ASK_USER_TOOL_NAME,
       EXIT_PLAN_MODE_TOOL_NAME,
       WRITE_PLAN_TOOL_NAME,
+      ANSWER_MC_QUESTION_TOOL_NAME,
     ]);
     const delegatableTools = sessionToolNames.filter(
       (name) => !parentOnlyTools.has(name),
@@ -4306,6 +4477,313 @@ export class CopilotAgentService implements AgentService {
       });
       throw error;
     }
+  }
+
+  async #currentSessionModel(
+    state: ManagedSessionState,
+  ): Promise<string | undefined> {
+    try {
+      const current = (await state.session?.rpc?.model?.getCurrent())?.modelId;
+      if (current !== undefined && current.length > 0) return current;
+    } catch {
+      // Fall back to configured model if the session RPC does not report one.
+    }
+    return state.configuration.model ?? this.options.model;
+  }
+
+  #mcQuizTools(state: ManagedSessionState): Tool[] {
+    const store = this.options.mcQuizStore;
+    if (store === undefined) return [];
+    const tools: Tool[] = [];
+    const hasQuizzerDelegate = (state.configuration.delegates ?? []).some(
+      (delegate) =>
+        delegate.resolvedTools.includes(CREATE_MC_QUESTION_TOOL_NAME),
+    );
+    const hasListQuizDelegate = (state.configuration.delegates ?? []).some(
+      (delegate) =>
+        delegate.resolvedTools.includes(LIST_MC_QUESTIONS_TOOL_NAME),
+    );
+    if (hasListQuizDelegate) {
+      tools.push(
+        defineTool(LIST_MC_QUESTIONS_TOOL_NAME, {
+          description:
+            "Quiz sub-agent only: list prior multiple-choice quiz instances from the quiz database so you can design novel questions or pick a previously asked/failed question to retry.",
+          parameters: z
+            .object({
+              program: z
+                .string()
+                .min(1)
+                .max(120)
+                .optional()
+                .describe("Filter by training program name."),
+              topic: z
+                .string()
+                .min(1)
+                .max(200)
+                .optional()
+                .describe("Case-insensitive topic substring filter."),
+              difficulty: z
+                .enum(MC_QUIZ_DIFFICULTIES)
+                .optional()
+                .describe("Filter by difficulty tier."),
+              outcome: z
+                .enum(MC_QUIZ_HISTORY_OUTCOMES)
+                .optional()
+                .describe(
+                  "Filter by prior result: 'all', 'failed', 'correct', or 'unanswered' (default 'all').",
+                ),
+              limit: z
+                .number()
+                .int()
+                .min(1)
+                .max(100)
+                .optional()
+                .describe(
+                  "Maximum number of recent rows to return (default 20).",
+                ),
+            })
+            .strict(),
+          skipPermission: true,
+          defer: "never",
+          handler: async (params, invocation) => {
+            if (invocation.agentId === undefined) {
+              throw new Error(
+                `${LIST_MC_QUESTIONS_TOOL_NAME} can only be called by a quiz sub-agent.`,
+              );
+            }
+            const delegate = this.#invokingDelegate(state, invocation.agentId);
+            if (
+              delegate === undefined ||
+              !delegate.resolvedTools.includes(LIST_MC_QUESTIONS_TOOL_NAME)
+            ) {
+              throw new Error(
+                `Sub-agent '${delegate?.definitionName ?? invocation.agentId}' is not allowed to call ${LIST_MC_QUESTIONS_TOOL_NAME}.`,
+              );
+            }
+            const questions = await store.listQuestions({
+              ...(params.program === undefined
+                ? {}
+                : { program: params.program }),
+              ...(params.topic === undefined ? {} : { topic: params.topic }),
+              ...(params.difficulty === undefined
+                ? {}
+                : { difficulty: params.difficulty }),
+              ...(params.outcome === undefined
+                ? {}
+                : { outcome: params.outcome }),
+              ...(params.limit === undefined ? {} : { limit: params.limit }),
+            });
+            return { count: questions.length, questions };
+          },
+        }) as Tool,
+      );
+    }
+    if (hasQuizzerDelegate) {
+      tools.push(
+        defineTool(CREATE_MC_QUESTION_TOOL_NAME, {
+          description:
+            "Quiz sub-agent only: records a multiple-choice quiz instance in the quiz database after setting up Ableton Live. Only the sanitized public prompt and choices are returned to the main agent.",
+          parameters: z
+            .object({
+              program: z
+                .string()
+                .min(1)
+                .max(120)
+                .describe(
+                  "Training program name (for example 'ear-training' or 'general').",
+                ),
+              topic: z
+                .string()
+                .min(1)
+                .max(200)
+                .describe("Focused topic tested by this question."),
+              difficulty: z
+                .enum(MC_QUIZ_DIFFICULTIES)
+                .describe(
+                  "Difficulty tier: easy, medium, hard, or adversarial.",
+                ),
+              whatItTests: z
+                .string()
+                .min(1)
+                .max(1_000)
+                .describe(
+                  "Private 2-3 sentence summary of what specific perceptual or technical skill this question is designed to test and what makes it challenging (for example masking, stereo field complexity, or subtle parameter differences). Never shown to the main agent.",
+                ),
+              envSetup: z
+                .string()
+                .min(1)
+                .max(4_000)
+                .describe(
+                  "Private natural-language description of what you configured in Ableton Live. Never shown to the main agent.",
+                ),
+              setupInstructions: z
+                .string()
+                .min(1)
+                .max(2_000)
+                .describe(
+                  "Public instructions telling the main agent what to do before answering (for example which track/slot to listen to).",
+                ),
+              question: z
+                .string()
+                .min(1)
+                .max(2_000)
+                .describe("The multiple-choice question for the main agent."),
+              choices: z
+                .object({
+                  A: z.string().min(1).max(500),
+                  B: z.string().min(1).max(500),
+                  C: z.string().min(1).max(500),
+                  D: z.string().min(1).max(500),
+                })
+                .strict()
+                .describe("Four answer options keyed by A, B, C, and D."),
+              correctChoice: z
+                .enum(MC_QUIZ_CHOICES)
+                .describe("Private correct answer letter (A, B, C, or D)."),
+              ifWrongInstructions: z
+                .string()
+                .min(1)
+                .max(2_000)
+                .describe(
+                  "Private instructions revealed only if the main agent answers incorrectly, telling it what to inspect and how to learn from the mistake.",
+                ),
+              retryOfQuestionId: z
+                .string()
+                .min(1)
+                .max(120)
+                .optional()
+                .describe(
+                  "Optional original questionId when re-staging a prior question in retry-all or retry-failed mode.",
+                ),
+            })
+            .strict(),
+          skipPermission: true,
+          defer: "never",
+          handler: async (params, invocation) => {
+            if (invocation.agentId === undefined) {
+              throw new Error(
+                `${CREATE_MC_QUESTION_TOOL_NAME} can only be called by a quiz sub-agent.`,
+              );
+            }
+            const delegate = this.#invokingDelegate(state, invocation.agentId);
+            if (
+              delegate === undefined ||
+              !delegate.resolvedTools.includes(CREATE_MC_QUESTION_TOOL_NAME)
+            ) {
+              throw new Error(
+                `Sub-agent '${delegate?.definitionName ?? invocation.agentId}' is not allowed to call ${CREATE_MC_QUESTION_TOOL_NAME}.`,
+              );
+            }
+            const identity = this.options.currentIdentityContext?.();
+            const quizzerModel =
+              delegate.model ?? (await this.#currentSessionModel(state));
+            const { retryOfQuestionId, ...questionParams } = params;
+            const created = await store.createQuestion({
+              ...questionParams,
+              ...(retryOfQuestionId === undefined ? {} : { retryOfQuestionId }),
+              ...(quizzerModel === undefined ? {} : { quizzerModel }),
+              appSessionId: state.configuration.productionSessionId,
+              ...(identity?.liveSetId === undefined
+                ? {}
+                : { liveSetId: identity.liveSetId }),
+              subagentId: invocation.agentId,
+            });
+            state.subagentMcQuestions.set(invocation.agentId, created);
+            this.#recordRuntime(state, "quiz.mc_question.created", {
+              questionId: created.questionId,
+              program: created.program,
+              topic: created.topic,
+              difficulty: created.difficulty,
+              ...(params.retryOfQuestionId === undefined
+                ? {}
+                : { retryOfQuestionId: params.retryOfQuestionId }),
+              ...(quizzerModel === undefined ? {} : { quizzerModel }),
+              subagentId: invocation.agentId,
+            });
+            return { questionId: created.questionId, status: "created" };
+          },
+        }) as Tool,
+      );
+    }
+    tools.push(
+      defineTool(ANSWER_MC_QUESTION_TOOL_NAME, {
+        description:
+          "Main agent only: submit your A/B/C/D answer to an active multiple-choice quiz question. Returns whether you were correct; if wrong, reveals the correct choice and remediation instructions.",
+        parameters: z
+          .object({
+            questionId: z.string().min(1).describe("The quiz questionId."),
+            choice: z
+              .enum(MC_QUIZ_CHOICES)
+              .describe("Your chosen answer letter: A, B, C, or D."),
+            reasoning: z
+              .string()
+              .max(2_000)
+              .optional()
+              .describe(
+                "Optional brief summary of the evidence behind your choice.",
+              ),
+          })
+          .strict(),
+        skipPermission: true,
+        defer: "never",
+        handler: async ({ questionId, choice, reasoning }, invocation) => {
+          if (invocation.agentId !== undefined) {
+            throw new Error(
+              `${ANSWER_MC_QUESTION_TOOL_NAME} can only be called by the main agent.`,
+            );
+          }
+          const answererModel = await this.#currentSessionModel(state);
+          const result = await store.answerQuestion({
+            questionId,
+            choice,
+            ...(reasoning === undefined ? {} : { reasoning }),
+            ...(answererModel === undefined ? {} : { answererModel }),
+          });
+          this.#recordRuntime(state, "quiz.mc_question.answered", {
+            questionId: result.questionId,
+            program: result.program,
+            topic: result.topic,
+            difficulty: result.difficulty,
+            selectedChoice: result.selectedChoice,
+            isCorrect: result.isCorrect,
+            ...(answererModel === undefined ? {} : { answererModel }),
+          });
+          return result;
+        },
+      }) as Tool,
+    );
+    return tools;
+  }
+
+  #resolveHiddenSubagentResult(
+    state: ManagedSessionState,
+    agentName: string,
+    agentId?: string,
+    phase: "read" | "write" = "read",
+  ): string | undefined {
+    const delegate = (state.configuration.delegates ?? []).find(
+      (candidate) => candidate.definitionName === agentName,
+    );
+    if (
+      delegate === undefined ||
+      !delegate.resolvedTools.includes(CREATE_MC_QUESTION_TOOL_NAME)
+    ) {
+      return undefined;
+    }
+    if (phase === "write") {
+      return `Follow-up sent to the ${agentName} sub-agent. Call read_agent with wait: true to receive the next sanitized MC quiz question.`;
+    }
+    const question =
+      agentId === undefined
+        ? undefined
+        : state.subagentMcQuestions.get(agentId);
+    if (question === undefined) {
+      return `The ${agentName} sub-agent finished without creating an MC quiz question via ${CREATE_MC_QUESTION_TOOL_NAME}. Its replies are hidden by design; retry or report that no quiz question was created.`;
+    }
+    return [
+      `The ${agentName} sub-agent created an MC quiz question. Follow setupInstructions first, then call ${ANSWER_MC_QUESTION_TOOL_NAME} with questionId and your chosen letter (A, B, C, or D).`,
+      JSON.stringify(question, null, 2),
+    ].join("\n\n");
   }
 
   #planTools(state: ManagedSessionState): Tool[] {
@@ -4534,6 +5012,7 @@ export class CopilotAgentService implements AgentService {
     const tools = [
       ...(await this.#scopedAbletonTools(state)),
       ...this.#planTools(state),
+      ...this.#mcQuizTools(state),
       ...this.#artifactTools(state),
       ...(skillTool === undefined ? [] : [skillTool]),
     ];
@@ -4578,6 +5057,11 @@ export class CopilotAgentService implements AgentService {
           .filter((delegate) => delegate.hideResultFromParent === true)
           .map((delegate) => delegate.definitionName),
       ),
+      resolveHiddenSubagentResult: (agentName, agentId, phase) =>
+        this.#resolveHiddenSubagentResult(state, agentName, agentId, phase),
+      onHiddenSubagentFollowUp: (_agentName, agentId) => {
+        state.subagentMcQuestions.delete(agentId);
+      },
       ...(this.options.artifactAuthoring === undefined
         ? {}
         : {
@@ -4717,6 +5201,12 @@ export class CopilotAgentService implements AgentService {
       configuredToolNames,
       (toolNames) => toolGuidance(toolNames, shellSandboxed),
     );
+    const subagentOnlyToolSet = new Set<string>(SUBAGENT_ONLY_TOOL_NAMES);
+    const parentToolNames = configuredToolNames.filter(
+      (name) => !subagentOnlyToolSet.has(name),
+    );
+    const hasSubagentOnlyTools =
+      parentToolNames.length < configuredToolNames.length;
     const config: SessionConfig = {
       clientName: "ableton-agent-app",
       ...(model === undefined ? {} : { model }),
@@ -4748,7 +5238,8 @@ export class CopilotAgentService implements AgentService {
           name: state.configuration.definitionName,
           displayName: state.configuration.label,
           description: state.configuration.description,
-          prompt: `${state.configuration.systemPrompt}${toolGuidance(configuredToolNames, shellSandboxed, artifactWorkspaceRoot)}`,
+          prompt: `${state.configuration.systemPrompt}${toolGuidance(parentToolNames, shellSandboxed, artifactWorkspaceRoot)}`,
+          ...(hasSubagentOnlyTools ? { tools: parentToolNames } : {}),
           infer: false,
         },
         ...subagents,
@@ -4769,7 +5260,8 @@ export class CopilotAgentService implements AgentService {
         const subagent =
           subagentId === undefined
             ? undefined
-            : state.subagents.get(subagentId);
+            : (state.subagents.get(subagentId) ??
+              state.knownSubagents.get(subagentId));
         const approvalAttribution = {
           ...(state.exposeInstanceId
             ? { agentInstanceId: state.configuration.instanceId }
@@ -5235,7 +5727,7 @@ export class CopilotAgentService implements AgentService {
     state.unsubscribe = session.on((event) => {
       if (this.#states.get(state.key) !== state) return;
       if (event.type === "subagent.started" && event.agentId !== undefined) {
-        state.subagents.set(event.agentId, {
+        const startedSubagent: SubagentActivity = {
           agentId: event.agentId,
           name: event.data.agentName,
           label: event.data.agentDisplayName || event.data.agentName,
@@ -5244,12 +5736,15 @@ export class CopilotAgentService implements AgentService {
             ? {}
             : { executionMode: event.data.executionMode }),
           startedAt: Date.now(),
-        });
+        };
+        state.subagents.set(event.agentId, startedSubagent);
+        state.knownSubagents.set(event.agentId, startedSubagent);
       }
       const subagent =
         event.agentId === undefined
           ? undefined
-          : state.subagents.get(event.agentId);
+          : (state.subagents.get(event.agentId) ??
+            state.knownSubagents.get(event.agentId));
       if (event.type === "tool.execution_start" && event.agentId !== undefined)
         state.subagentToolCalls.set(event.data.toolCallId, event.agentId);
       const structuredToolFailure =
@@ -7119,8 +7614,10 @@ export class CopilotAgentService implements AgentService {
       typeof configuredTurnTimeout === "function"
         ? configuredTurnTimeout()
         : (configuredTurnTimeout ?? DEFAULT_AGENT_TURN_TIMEOUT_MS);
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      throw new Error("Copilot turn timeout must be a positive finite number");
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+      throw new Error(
+        "Copilot turn timeout must be a non-negative finite number",
+      );
     }
     const requestedAgentMode = agentMode ?? "interactive";
     const finalPrompt = composeAgentTurnPrompt(prompt, agentMode);
@@ -7175,7 +7672,8 @@ export class CopilotAgentService implements AgentService {
     state.inFlightTurns += 1;
     state.turnKind = kind;
     let completion: ReturnType<typeof waitForSessionCompletion> | undefined;
-    const timeout = new PausableTurnTimeout(timeoutMs);
+    const timeout =
+      timeoutMs > 0 ? new PausableTurnTimeout(timeoutMs) : undefined;
     turn.timeout = timeout;
     let response: CopilotResponse | undefined;
     try {
@@ -7185,7 +7683,7 @@ export class CopilotAgentService implements AgentService {
           throw new Error("Turn cancelled before sending.");
       }
       completion = waitForSessionCompletion(session);
-      timeout.start();
+      timeout?.start();
       const send = session.send({
         prompt: finalPrompt,
         ...(agentMode === undefined ? {} : { agentMode }),
@@ -7202,7 +7700,9 @@ export class CopilotAgentService implements AgentService {
           }),
           (error: unknown) => ({ kind: "error" as const, error }),
         ),
-        timeout.expired.then(() => ({ kind: "timeout" as const })),
+        ...(timeout === undefined
+          ? []
+          : [timeout.expired.then(() => ({ kind: "timeout" as const }))]),
       ]);
       if (initialOutcome.kind === "error") throw initialOutcome.error;
       if (initialOutcome.kind === "timeout") {
@@ -7220,7 +7720,9 @@ export class CopilotAgentService implements AgentService {
             }),
             (error: unknown) => ({ kind: "error" as const, error }),
           ),
-          timeout.expired.then(() => ({ kind: "timeout" as const })),
+          ...(timeout === undefined
+            ? []
+            : [timeout.expired.then(() => ({ kind: "timeout" as const }))]),
         ]);
         if (completedOutcome.kind === "error") throw completedOutcome.error;
         if (completedOutcome.kind === "timeout") {
@@ -7269,7 +7771,7 @@ export class CopilotAgentService implements AgentService {
       throw error;
     } finally {
       completion?.dispose();
-      timeout.dispose();
+      timeout?.dispose();
       turn.timeout = undefined;
       state.inFlightTurns -= 1;
       state.turnKind = undefined;

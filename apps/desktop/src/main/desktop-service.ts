@@ -141,6 +141,10 @@ export interface DesktopService {
     target: AutoApprovalTarget,
     enabled: boolean,
   ): Promise<DesktopAutoApprovalUpdate>;
+  setMemoryAutoApproval(
+    target: AutoApprovalTarget,
+    enabled: boolean,
+  ): Promise<DesktopAutoApprovalUpdate>;
   deactivateActiveAgent(instanceId: string): Promise<void>;
   hydrateActiveAgentHistory(
     instanceId: string,

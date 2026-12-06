@@ -3207,6 +3207,109 @@ describe("desktop component interactions", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("cycles prior user commands with ArrowUp and ArrowDown in the composer", async () => {
+    const state = rendererState();
+    state.agentWorkspaces[agentId] = {
+      messages: [
+        {
+          id: "u1",
+          role: "user",
+          content: "/training-program ear-training easy",
+          streaming: false,
+          timestamp: 1,
+        },
+        {
+          id: "a1",
+          role: "assistant",
+          content: "Quiz 1",
+          streaming: false,
+          timestamp: 2,
+        },
+        {
+          id: "u2",
+          role: "user",
+          content: "/training-program ear-training hard",
+          streaming: false,
+          timestamp: 3,
+        },
+      ],
+      operations: [],
+      triggers: [],
+    };
+    const composerRef = createRef<HTMLTextAreaElement>();
+    let currentValue = "partial draft";
+    const render = async () => {
+      await act(async () => {
+        root.render(
+          <Composer
+            state={state}
+            value={currentValue}
+            busy={false}
+            composerRef={composerRef}
+            onChange={(next) => {
+              currentValue = next;
+            }}
+            onSubmit={vi.fn()}
+            dispatch={vi.fn()}
+          />,
+        );
+      });
+    };
+    await render();
+    const textarea = container.querySelector<HTMLTextAreaElement>("#prompt")!;
+
+    // Up recalls newest user command.
+    textarea.setSelectionRange(currentValue.length, currentValue.length);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      );
+    });
+    await render();
+    expect(currentValue).toBe("/training-program ear-training hard");
+
+    // Second Up recalls older command even though previous value is a slash command.
+    textarea.setSelectionRange(currentValue.length, currentValue.length);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      );
+    });
+    await render();
+    expect(currentValue).toBe("/training-program ear-training easy");
+
+    // Down steps forward, then restores the unsent draft.
+    textarea.setSelectionRange(currentValue.length, currentValue.length);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    await render();
+    expect(currentValue).toBe("/training-program ear-training hard");
+
+    textarea.setSelectionRange(currentValue.length, currentValue.length);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    await render();
+    expect(currentValue).toBe("partial draft");
+
+    // Multi-line draft on line 2 does not hijack ArrowUp.
+    currentValue = "line one\nline two";
+    await render();
+    textarea.setSelectionRange(currentValue.length, currentValue.length);
+    await act(async () => {
+      textarea.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+      );
+    });
+    await render();
+    expect(currentValue).toBe("line one\nline two");
+  });
+
   it("shows reported context usage only for the matching SDK conversation", async () => {
     let state = rendererState();
     const instance = activeAgent({ sdkSessionId: "sdk-current" });

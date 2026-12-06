@@ -84,6 +84,9 @@ export function toDesktopCatalog(
       ...(skill.metadata["argument-hint"] === undefined
         ? {}
         : { argumentHint: skill.metadata["argument-hint"] }),
+      ...(skill.programs === undefined || skill.programs.length === 0
+        ? {}
+        : { programs: [...skill.programs] }),
       origin: "origin" in skill ? skill.origin : "bundled",
       inherited: "inherited" in skill ? skill.inherited : false,
       overrides: "overrides" in skill ? skill.overrides : [],

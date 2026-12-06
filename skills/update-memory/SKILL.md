@@ -67,8 +67,13 @@ If the request contains a scope, every topic must use that scope.
 
    `name` is a lowercase hyphenated topic name matching the file. Keep
    `description` to one line, widen it when the topic's coverage grows, and
-   never write `INDEX.md` yourself. Never write secrets or raw audio. Cite
-   provenance IDs such as Live Set or turn IDs when they help.
+   never write `INDEX.md` yourself. Never write secrets or raw audio.
+
+   Write timeless, standalone knowledge: what is true, what to do, and what not
+   to do. Never refer to the quiz, test, question, session, or mistake that
+   surfaced it — write "Do bar when y", not "On this test I mistook x for y, so
+   do bar instead." Cite provenance IDs such as Live Set or turn IDs only when
+   needed for Project, Live Set, or Session scope.
 
 6. **Submit** with `submit_artifact_draft({ summary })`. List what you added,
    replaced, merged, and deleted. If the user requests changes, edit the

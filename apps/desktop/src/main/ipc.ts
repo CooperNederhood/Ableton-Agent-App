@@ -166,6 +166,8 @@ export function createIpcHandlers(
       service.setActiveAgentConversationSettings(instanceId, settings),
     "agents:set-auto-approval": ({ target, enabled }) =>
       service.setAutoApproval(target, enabled),
+    "agents:set-memory-auto-approval": ({ target, enabled }) =>
+      service.setMemoryAutoApproval(target, enabled),
     "agents:deactivate": async ({ instanceId }) => {
       await service.deactivateActiveAgent(instanceId);
       return { deactivated: true };

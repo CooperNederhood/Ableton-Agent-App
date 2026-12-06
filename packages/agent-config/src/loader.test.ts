@@ -5,9 +5,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  listSkillPrograms,
   loadAgentCatalog,
   loadLayeredAgentCatalog,
   readSkillDocument,
+  readSkillProgram,
 } from "./loader.js";
 
 const roots: string[] = [];
@@ -32,9 +34,13 @@ describe("agent catalog loading", () => {
       skillsDirectory: resolve(repositoryRoot, "skills"),
       availableTools: [
         "ableton_session",
+        "ableton_tracks",
         "ableton_devices",
         "ableton_session_clips",
         "ableton_midi_notes",
+        "ableton_browser",
+        "list_mc_questions",
+        "create_mc_question",
         "task",
         "read_agent",
         "write_agent",
@@ -42,6 +48,7 @@ describe("agent catalog loading", () => {
       ],
       availableOperations: [
         { operationId: "session.inspect", toolName: "ableton_session" },
+        { operationId: "tracks.set_mixer", toolName: "ableton_tracks" },
         { operationId: "devices.inspect", toolName: "ableton_devices" },
         { operationId: "clips.create_midi", toolName: "ableton_session_clips" },
         {
@@ -53,6 +60,7 @@ describe("agent catalog loading", () => {
           toolName: "ableton_session_clips",
         },
         { operationId: "midi_notes.query", toolName: "ableton_midi_notes" },
+        { operationId: "browser.search", toolName: "ableton_browser" },
       ],
     });
     const defaultAgent = catalog.agents.find(
@@ -61,11 +69,19 @@ describe("agent catalog loading", () => {
     const quizAgent = catalog.agents.find(
       ({ definition }) => definition.name === "quiz",
     );
+    const mcQuizAgent = catalog.agents.find(
+      ({ definition }) => definition.name === "quiz-multiple-choice",
+    );
 
     expect(catalog.diagnostics).toEqual([]);
     expect(quizAgent?.definition).toMatchObject({
       delegatable: true,
       hideResultFromParent: true,
+    });
+    expect(mcQuizAgent?.definition).toMatchObject({
+      delegatable: true,
+      hideResultFromParent: true,
+      skills: ["training-program"],
     });
     expect(defaultAgent?.definition.editScope).toEqual(["session"]);
     expect(defaultAgent?.definition.systemPrompt).toMatch(
@@ -359,5 +375,40 @@ describe("agent catalog loading", () => {
         availableTools: [],
       }),
     ).rejects.toThrow("physical directory");
+  });
+
+  it("lists and reads validated skill program files", async () => {
+    const root = await temporaryRoot("skill-programs");
+    const sourcePath = join(root, "SKILL.md");
+    await writeFile(
+      sourcePath,
+      "---\nname: training-program\ndescription: Training.\n---\n\n# Training",
+    );
+    expect(await listSkillPrograms(sourcePath)).toEqual([]);
+
+    await mkdir(join(root, "programs"));
+    await writeFile(
+      join(root, "programs", "synth-design.md"),
+      "# Synth design\n",
+    );
+    await writeFile(
+      join(root, "programs", "ear-training.md"),
+      "# Ear training\n\nListen carefully.\n",
+    );
+    await writeFile(join(root, "programs", "README.txt"), "ignored");
+
+    expect(await listSkillPrograms(sourcePath)).toEqual([
+      "ear-training",
+      "synth-design",
+    ]);
+    expect(await readSkillProgram(sourcePath, "ear-training")).toBe(
+      "# Ear training\n\nListen carefully.",
+    );
+    await expect(readSkillProgram(sourcePath, "../SKILL")).rejects.toThrow(
+      "Invalid skill program name",
+    );
+    await expect(readSkillProgram(sourcePath, "missing")).rejects.toThrow(
+      "Unknown training program",
+    );
   });
 });

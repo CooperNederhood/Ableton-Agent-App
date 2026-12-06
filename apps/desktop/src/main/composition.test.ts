@@ -1193,7 +1193,7 @@ describe("desktop composition", () => {
       }
     ).options.turnTimeoutMs;
 
-    expect(timeoutProvider()).toBe(600_000);
+    expect(timeoutProvider()).toBe(0);
     await service.start();
     await service.setPreferences(
       preferencesSchema.parse({ agentTurnTimeoutMinutes: 25 }),

@@ -80,7 +80,12 @@ import {
   openInspectorModules,
   type InspectorModuleId,
 } from "./inspector-layout";
-import { parseYoloCommand, yoloCommandUsage } from "./yolo-command";
+import {
+  parseYoloCommand,
+  parseYoloMemoryCommand,
+  yoloCommandUsage,
+  yoloMemoryCommandUsage,
+} from "./yolo-command";
 import {
   artifactFileChange,
   artifactFileDiff,
@@ -138,6 +143,12 @@ const builtInSlashCompletions: readonly SlashCompletionEntry[] = [
     description: "Configure automatic approval for agent actions.",
     source: "built-in",
     usage: yoloCommandUsage,
+  },
+  {
+    name: "yolo-memory",
+    description: "Configure automatic approval for memory updates.",
+    source: "built-in",
+    usage: yoloMemoryCommandUsage,
   },
 ];
 
@@ -268,6 +279,265 @@ export function slashCompletionKey(
 
 export function slashCompletionText(entry: SlashCompletionEntry): string {
   return `/${entry.name} `;
+}
+
+export interface SlashArgumentSlot {
+  readonly label: string;
+  readonly raw: string;
+  readonly kind: "enum" | "freeform";
+  readonly choices?: readonly string[];
+}
+
+export interface SlashArgumentAssistState {
+  readonly command: string;
+  readonly description: string;
+  readonly slots: readonly SlashArgumentSlot[];
+  readonly activeIndex: number;
+  readonly prefix: string;
+  readonly replaceStart: number;
+  readonly replaceEnd: number;
+  readonly activeSlot: SlashArgumentSlot | undefined;
+  readonly choices: readonly string[];
+}
+
+export function parseSlashArgumentSlots(
+  argumentHint: string | undefined,
+  programs?: readonly string[],
+): SlashArgumentSlot[] {
+  const slots: SlashArgumentSlot[] = [];
+  if (argumentHint !== undefined) {
+    for (const match of argumentHint.matchAll(/\[([^\]]+)\]/gu)) {
+      const inner = match[1]!.trim();
+      if (inner.length === 0) continue;
+      if (inner.includes("|") && !inner.startsWith("--")) {
+        const choices = inner
+          .split("|")
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0);
+        slots.push({
+          label: inner,
+          raw: `[${inner}]`,
+          kind: "enum",
+          choices,
+        });
+      } else if (
+        programs !== undefined &&
+        programs.length > 0 &&
+        /^program\b/iu.test(inner)
+      ) {
+        slots.push({
+          label: "program",
+          raw: `[${inner}]`,
+          kind: "enum",
+          choices: [...programs],
+        });
+      } else if (inner.startsWith("--")) {
+        slots.push({
+          label: inner,
+          raw: `[${inner}]`,
+          kind: "enum",
+          choices: [inner],
+        });
+      } else {
+        const label = inner.replace(/,\s*e\.g\..*$/iu, "").trim() || inner;
+        slots.push({
+          label,
+          raw: `[${inner}]`,
+          kind: "freeform",
+        });
+      }
+    }
+  }
+  if (slots.length === 0 && programs !== undefined && programs.length > 0) {
+    slots.push({
+      label: "program",
+      raw: "[program]",
+      kind: "enum",
+      choices: [...programs],
+    });
+  }
+  return slots;
+}
+
+interface ParsedArgToken {
+  readonly value: string;
+  readonly start: number;
+  readonly end: number;
+  readonly unclosedQuote: boolean;
+}
+
+function tokenizeSlashArgs(text: string, baseOffset: number): ParsedArgToken[] {
+  const tokens: ParsedArgToken[] = [];
+  let index = 0;
+  while (index < text.length) {
+    while (index < text.length && /\s/u.test(text[index]!)) index += 1;
+    if (index >= text.length) break;
+    const start = baseOffset + index;
+    if (text[index] === '"') {
+      index += 1;
+      const valueStart = index;
+      while (index < text.length && text[index] !== '"') index += 1;
+      const value = text.slice(valueStart, index);
+      const unclosedQuote = index >= text.length;
+      if (!unclosedQuote) index += 1;
+      tokens.push({ value, start, end: baseOffset + index, unclosedQuote });
+    } else {
+      const valueStart = index;
+      while (index < text.length && !/\s/u.test(text[index]!)) index += 1;
+      tokens.push({
+        value: text.slice(valueStart, index),
+        start,
+        end: baseOffset + index,
+        unclosedQuote: false,
+      });
+    }
+  }
+  return tokens;
+}
+
+export function slashArgumentAssistForInput(
+  input: string,
+  skills: readonly CatalogSkill[] | undefined,
+): SlashArgumentAssistState | undefined {
+  const match = /^\/([^\s]+)(\s+)([\s\S]*)$/u.exec(input);
+  if (match === null) return undefined;
+  const command = match[1]!;
+  if (reservedSlashCompletionNames.has(command)) return undefined;
+  const skill = (skills ?? []).find(({ name }) => name === command);
+  if (skill === undefined) return undefined;
+  const slots = parseSlashArgumentSlots(skill.argumentHint, skill.programs);
+  if (slots.length === 0) return undefined;
+
+  const rest = match[3]!;
+  const baseOffset = match[1]!.length + match[2]!.length + 1;
+  const tokens = tokenizeSlashArgs(rest, baseOffset);
+  const lastToken = tokens[tokens.length - 1];
+  const trailingSpace =
+    rest.length === 0 ||
+    (/\s$/u.test(rest) && !(lastToken?.unclosedQuote ?? false));
+
+  const activeIndex = trailingSpace
+    ? tokens.length
+    : Math.max(0, tokens.length - 1);
+  const prefix = trailingSpace ? "" : (lastToken?.value ?? "");
+  const replaceStart = trailingSpace
+    ? input.length
+    : (lastToken?.start ?? input.length);
+  const replaceEnd = trailingSpace
+    ? input.length
+    : (lastToken?.end ?? input.length);
+  const activeSlot = slots[activeIndex];
+
+  let choices: string[] = [];
+  if (activeSlot?.kind === "enum" && activeSlot.choices !== undefined) {
+    const query = prefix.toLowerCase();
+    const prefixMatches = activeSlot.choices.filter((choice) =>
+      choice.toLowerCase().startsWith(query),
+    );
+    choices =
+      prefixMatches.length > 0 || query.length === 0
+        ? prefixMatches
+        : activeSlot.choices.filter((choice) =>
+            choice.toLowerCase().includes(query),
+          );
+  }
+
+  return {
+    command,
+    description: skill.description,
+    slots,
+    activeIndex,
+    prefix,
+    replaceStart,
+    replaceEnd,
+    activeSlot,
+    choices,
+  };
+}
+
+export function slashArgumentAssistForState(
+  input: string,
+  state: DesktopState,
+): SlashArgumentAssistState | undefined {
+  const session = activeSession(state);
+  const catalogMatchesSession =
+    state.agentCatalog.sessionId === undefined ||
+    state.agentCatalog.sessionId === session?.id;
+  if (selectedAgentInstance(state) === undefined || !catalogMatchesSession) {
+    return undefined;
+  }
+  return slashArgumentAssistForInput(input, state.agentCatalog.skills);
+}
+
+export function applySlashArgumentChoice(
+  assist: SlashArgumentAssistState,
+  choice: string,
+  input: string,
+): string {
+  const before = input.slice(0, assist.replaceStart);
+  const after = input.slice(assist.replaceEnd);
+  const needsSpace = after.length === 0 || !/^\s/u.test(after);
+  return `${before}${choice}${needsSpace ? " " : ""}${after}`;
+}
+
+export function userMessageHistory(
+  messages: readonly { readonly role: string; readonly content: string }[],
+): string[] {
+  const history: string[] = [];
+  for (const message of messages) {
+    if (message.role !== "user") continue;
+    const text = message.content;
+    if (text.trim().length === 0) continue;
+    if (history[history.length - 1] === text) continue;
+    history.push(text);
+  }
+  return history;
+}
+
+export interface ComposerHistoryStep {
+  readonly index: number | null;
+  readonly draft: string;
+  readonly value: string;
+}
+
+export function stepComposerHistory(
+  direction: "up" | "down",
+  history: readonly string[],
+  currentIndex: number | null,
+  currentValue: string,
+  savedDraft: string,
+): ComposerHistoryStep | undefined {
+  if (history.length === 0) return undefined;
+  if (direction === "up") {
+    if (currentIndex === null) {
+      const nextIndex = history.length - 1;
+      return {
+        index: nextIndex,
+        draft: currentValue,
+        value: history[nextIndex]!,
+      };
+    }
+    const nextIndex = Math.max(0, currentIndex - 1);
+    return {
+      index: nextIndex,
+      draft: savedDraft,
+      value: history[nextIndex]!,
+    };
+  }
+  if (currentIndex === null) return undefined;
+  if (currentIndex >= history.length - 1) {
+    return {
+      index: null,
+      draft: "",
+      value: savedDraft,
+    };
+  }
+  const nextIndex = currentIndex + 1;
+  return {
+    index: nextIndex,
+    draft: savedDraft,
+    value: history[nextIndex]!,
+  };
 }
 
 const browserItems = [
@@ -487,6 +757,24 @@ export async function sendComposerMessage(
     const update = await desktop.agents.setAutoApproval(
       yolo.all ? "all" : selected!.id,
       yolo.enabled,
+    );
+    dispatch({
+      type: "event",
+      event: { type: "session.context_restored", session: update.session },
+    });
+    return;
+  }
+  const yoloMemory = parseYoloMemoryCommand(message);
+  if (yoloMemory !== undefined) {
+    const session = activeSession(state);
+    if (session === undefined) throw new Error("No active production session");
+    const selected = selectedAgentInstance(state);
+    if (!yoloMemory.all && selected === undefined) {
+      throw new Error("No active agent is selected");
+    }
+    const update = await desktop.agents.setMemoryAutoApproval(
+      yoloMemory.all ? "all" : selected!.id,
+      yoloMemory.enabled,
     );
     dispatch({
       type: "event",
@@ -3035,6 +3323,14 @@ export function ConnectionHeader({
         </label>
         {activeAgent?.autoApprove && (
           <span className="agent-badge yolo-badge">YOLO</span>
+        )}
+        {activeAgent?.autoApproveMemory && (
+          <span
+            className="agent-badge yolo-badge"
+            title="Memory updates save without asking. Use /yolo-memory off to stop."
+          >
+            YOLO MEM
+          </span>
         )}
         {onHideChrome !== undefined && (
           <button
@@ -8422,7 +8718,7 @@ export function SettingsView({
             Active-work timeout (minutes)
             <input
               type="number"
-              min="1"
+              min="0"
               max="120"
               step="1"
               value={draft.agentTurnTimeoutMinutes}
@@ -8435,8 +8731,9 @@ export function SettingsView({
             />
           </label>
           <small>
-            Limits cumulative model and tool work for one request. Time waiting
-            for questions, approvals, or plan review does not count.
+            Limits cumulative model and tool work for one request (0 disables
+            the timeout). Time waiting for questions, approvals, or plan review
+            does not count.
           </small>
           <label>
             Agent reasoning visibility
@@ -9655,12 +9952,22 @@ export function Composer({
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
 }): React.JSX.Element {
   const [selectedSuggestion, setSelectedSuggestion] = useState(0);
+  const [selectedArgChoice, setSelectedArgChoice] = useState(0);
+  const [dismissedArgInput, setDismissedArgInput] = useState<
+    string | undefined
+  >(undefined);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const [historyDraft, setHistoryDraft] = useState("");
   const context = contextForSelection(state);
   const activeAgent = selectedAgentInstance(state);
   const agentMode = activeAgent?.mode ?? "interactive";
   const modeLabel = agentMode === "plan" ? "Plan" : "Interactive";
   const nextModeLabel = agentMode === "plan" ? "Interactive" : "Plan";
   const workspace = selectedAgentWorkspace(state);
+  const messageHistory = useMemo(
+    () => userMessageHistory(workspace.messages),
+    [workspace.messages],
+  );
   const activeBusy =
     busy ||
     activeAgent?.lifecycle === "busy" ||
@@ -9672,15 +9979,40 @@ export function Composer({
     activeAgent.lifecycle === "failed" ||
     state.lifecycle === "stopping" ||
     state.lifecycle === "crashed";
-  const slashSuggestions = slashCompletionsForState(value, state);
+  const slashSuggestions =
+    historyIndex === null ? slashCompletionsForState(value, state) : [];
+  const slashArgAssist =
+    historyIndex === null &&
+    slashSuggestions.length === 0 &&
+    dismissedArgInput !== value
+      ? slashArgumentAssistForState(value, state)
+      : undefined;
   const suggestionKey = slashSuggestions
     .map(({ name, source }) => `${source}:${name}`)
     .join("\n");
+  const argChoiceKey =
+    slashArgAssist === undefined
+      ? ""
+      : `${slashArgAssist.command}:${slashArgAssist.activeIndex}:${slashArgAssist.choices.join("\n")}`;
   useEffect(() => {
     setSelectedSuggestion(0);
   }, [suggestionKey, activeAgent?.id]);
+  useEffect(() => {
+    setSelectedArgChoice(0);
+  }, [argChoiceKey, activeAgent?.id]);
+  useEffect(() => {
+    setHistoryIndex(null);
+    setHistoryDraft("");
+  }, [activeAgent?.id]);
   const completeSuggestion = (entry: SlashCompletionEntry): void => {
+    setDismissedArgInput(undefined);
     onChange(slashCompletionText(entry));
+    composerRef.current?.focus();
+  };
+  const completeArgChoice = (choice: string): void => {
+    if (slashArgAssist === undefined) return;
+    setDismissedArgInput(undefined);
+    onChange(applySlashArgumentChoice(slashArgAssist, choice, value));
     composerRef.current?.focus();
   };
   const changeMode = (mode: "plan" | "interactive"): void => {
@@ -9722,6 +10054,88 @@ export function Composer({
         return;
       }
     }
+    if (slashArgAssist !== undefined) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDismissedArgInput(value);
+        return;
+      }
+      if (slashArgAssist.choices.length > 0) {
+        const selectedChoice =
+          slashArgAssist.choices[selectedArgChoice] ??
+          slashArgAssist.choices[0]!;
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setSelectedArgChoice(
+            (selectedArgChoice + 1) % slashArgAssist.choices.length,
+          );
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setSelectedArgChoice(
+            (selectedArgChoice - 1 + slashArgAssist.choices.length) %
+              slashArgAssist.choices.length,
+          );
+          return;
+        }
+        if (event.key === "Tab" && !event.shiftKey) {
+          event.preventDefault();
+          completeArgChoice(selectedChoice);
+          return;
+        }
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          slashArgAssist.prefix.length > 0 &&
+          slashArgAssist.prefix.toLowerCase() !== selectedChoice.toLowerCase()
+        ) {
+          event.preventDefault();
+          completeArgChoice(selectedChoice);
+          return;
+        }
+      }
+    }
+    if (
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey
+    ) {
+      const target = event.currentTarget;
+      const selectionStart = target.selectionStart ?? value.length;
+      const selectionEnd = target.selectionEnd ?? value.length;
+      if (selectionStart === selectionEnd) {
+        const onFirstLine = !value.slice(0, selectionStart).includes("\n");
+        const onLastLine = !value.slice(selectionEnd).includes("\n");
+        const canStep =
+          (event.key === "ArrowUp" && onFirstLine) ||
+          (event.key === "ArrowDown" && historyIndex !== null && onLastLine);
+        if (canStep) {
+          const step = stepComposerHistory(
+            event.key === "ArrowUp" ? "up" : "down",
+            messageHistory,
+            historyIndex,
+            value,
+            historyDraft,
+          );
+          if (step !== undefined) {
+            event.preventDefault();
+            setHistoryIndex(step.index);
+            setHistoryDraft(step.draft);
+            onChange(step.value);
+            requestAnimationFrame(() => {
+              const element = composerRef.current;
+              if (element !== null) {
+                element.setSelectionRange(step.value.length, step.value.length);
+              }
+            });
+            return;
+          }
+        }
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
@@ -9729,11 +10143,22 @@ export function Composer({
   };
   return (
     <footer className="composer" data-mode={agentMode}>
-      <form onSubmit={(event) => void onSubmit(event)}>
+      <form
+        onSubmit={(event) => {
+          setHistoryIndex(null);
+          setHistoryDraft("");
+          void onSubmit(event);
+        }}
+      >
         <SlashCompletionSuggestions
           entries={slashSuggestions}
           selected={selectedSuggestion}
           onComplete={completeSuggestion}
+        />
+        <SlashArgumentAssist
+          assist={slashArgAssist}
+          selected={selectedArgChoice}
+          onComplete={completeArgChoice}
         />
         {error && (
           <p className="composer-error" role="alert">
@@ -9753,7 +10178,16 @@ export function Composer({
           ref={composerRef}
           value={value}
           disabled={unavailable}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => {
+            if (historyIndex !== null) {
+              setHistoryIndex(null);
+              setHistoryDraft("");
+            }
+            if (dismissedArgInput !== undefined) {
+              setDismissedArgInput(undefined);
+            }
+            onChange(event.target.value);
+          }}
           onKeyDown={onKeyDown}
           placeholder={
             activeAgent === undefined
@@ -9787,6 +10221,11 @@ export function Composer({
           {agentMode === "interactive" && activeAgent?.autoApprove && (
             <strong title="Edits run without asking. Use /yolo off to stop.">
               YOLO on
+            </strong>
+          )}
+          {activeAgent?.autoApproveMemory && (
+            <strong title="Memory updates save without asking. Use /yolo-memory off to stop.">
+              YOLO memory on
             </strong>
           )}
           {context.length > 0 && (
@@ -9926,6 +10365,74 @@ export function SlashCompletionSuggestions({
           )}
         </button>
       ))}
+    </div>
+  );
+}
+
+export function SlashArgumentAssist({
+  assist,
+  selected,
+  onComplete,
+}: {
+  assist: SlashArgumentAssistState | undefined;
+  selected: number;
+  onComplete: (choice: string) => void;
+}): React.JSX.Element | null {
+  if (assist === undefined) return null;
+  return (
+    <div
+      className="slash-arg-assist"
+      aria-label={`Arguments for /${assist.command}`}
+    >
+      <div className="slash-arg-bar">
+        <code className="slash-arg-cmd">/{assist.command}</code>
+        <div className="slash-arg-slots">
+          {assist.slots.map((slot, index) => {
+            const slotState =
+              index < assist.activeIndex
+                ? "done"
+                : index === assist.activeIndex
+                  ? "active"
+                  : "pending";
+            return (
+              <span
+                key={`${slot.raw}:${index}`}
+                className="slash-arg-slot"
+                data-state={slotState}
+              >
+                {slot.label}
+              </span>
+            );
+          })}
+        </div>
+        <span className="slash-arg-keys">
+          {assist.choices.length > 0 ? "Tab complete" : "Enter send"}
+        </span>
+      </div>
+      {assist.choices.length > 0 ? (
+        <div className="slash-arg-choices">
+          {assist.choices.map((choice, index) => (
+            <button
+              type="button"
+              key={choice}
+              aria-current={index === selected}
+              aria-label={`Insert ${choice}`}
+              onClick={() => onComplete(choice)}
+            >
+              <code>{choice}</code>
+              {index === selected && (
+                <span className="slash-arg-choice-hint">Tab</span>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="slash-arg-hint">
+          {assist.activeSlot !== undefined
+            ? `Optional ${assist.activeSlot.label} — type a value or press Enter to send.`
+            : "Ready to send — press Enter."}
+        </p>
+      )}
     </div>
   );
 }

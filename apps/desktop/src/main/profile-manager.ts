@@ -29,7 +29,7 @@ import {
 import {
   APPLICATION_TOOL_NAMES,
   APPROVED_BUILTIN_TOOL_NAMES,
-  EXPLICIT_ONLY_BUILTIN_TOOL_NAMES,
+  WILDCARD_EXCLUDED_TOOL_NAMES,
 } from "@ableton-agent/application";
 import {
   createProfile,
@@ -80,7 +80,7 @@ const catalogTools = {
   ],
   availableOperations: abletonToolOperationPatterns,
   compatibilityAliases: abletonCompatibilityAliases,
-  wildcardExcludedTools: EXPLICIT_ONLY_BUILTIN_TOOL_NAMES,
+  wildcardExcludedTools: WILDCARD_EXCLUDED_TOOL_NAMES,
 };
 const maximumSessionsFileBytes = 4 * 1024 * 1024;
 

@@ -37,10 +37,12 @@ When the user activates an agent, `CopilotAgentService` builds a
   reasoning-summary preference.
 - **Streaming** is always on.
 - **Tools**: the Ableton tools the definition allows, filtered by what the
-  connected Live set supports, plus a few application tools (`skill`,
-  `read_plan`, `write_plan`) and a small, approved set of SDK built-ins (for
-  example `ask_user`). `availableTools` is an exact allowlist and SDK tool
-  search is off, so the model sees every allowed tool up front and nothing else.
+  connected Live set supports, plus application tools (`skill`, `read_plan`,
+  `write_plan`, `answer_mc_question`, and quizzer-only `create_mc_question` /
+  `list_mc_questions`) and a small, approved set of SDK built-ins (for example
+  `ask_user`).
+  `availableTools` is an exact allowlist and SDK tool search is off, so the
+  model sees every allowed tool up front and nothing else.
 - **Custom agents**: the active definition is passed as a `customAgents`
   entry and selected with `agent`, with `infer: false` so the SDK never
   switches to it on its own. Delegatable definitions are added as further
@@ -103,7 +105,7 @@ is appended only when the agent has the related tool (Set History search,
 ## Custom agents
 
 A **custom agent definition** is a YAML file describing a specialist. The
-bundled ones live in `agents/`: `default`, `compose`, `arrange`, `sound`, `mix` and `quiz`.
+bundled ones live in `agents/`: `default`, `compose`, `arrange`, `sound`, `mix`, `quiz` and `quiz-multiple-choice`.
 
 ```yaml
 version: 1
@@ -171,13 +173,18 @@ Sub-agents run inside the parent's SDK session:
   intent and finish appear nested in the parent's Working timeline, and
   `agent.subagent.started|completed|failed` events record it in History.
 - **Hidden results**: a delegate with `hideResultFromParent: true` (the
-  bundled `quiz` agent) does its work, but the parent only ever gets a fixed
-  "finished; inspect Live" message. `onSubagentStop` replaces its final
+  bundled `quiz` and `quiz-multiple-choice` agents) does its work without
+  exposing its raw reply to the parent. `onSubagentStop` replaces its final
   response, and `onPostToolUse` replaces the result of a sync `task` for it
-  and of `read_agent`/`write_agent` calls that name its agent ID. A
+  and of `read_agent`/`write_agent` calls that name its agent ID. For `quiz`,
+  the parent gets a fixed "finished; inspect Live" message; for
+  `quiz-multiple-choice`, the parent gets only the sanitized public JSON
+  recorded via `create_mc_question` (never `envSetup`, `correctChoice`, or
+  `ifWrongInstructions`) and grades its choice with `answer_mc_question`. A
   background `task` result is left alone because it only carries the agent
-  ID. The `listen-and-learn` skill uses this so the main agent can't see the
-  notes it is about to transcribe by ear.
+  ID. The `listen-and-learn` and `training-program` skills (with pluggable
+  specs under `skills/training-program/programs/`) use this so the main agent
+  cannot peek at hidden ground truth before answering.
 
 An **active agent** is a running instance of a definition. It keeps a snapshot
 of its definition, so later edits to the YAML only take effect after the user

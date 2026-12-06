@@ -260,6 +260,16 @@ describe("live agent storage", () => {
         "agent-set-event-history.sqlite",
       ),
     );
+    expect(production.quizHistoryPath).toBe(
+      join(
+        home,
+        ".live-agent",
+        "profiles",
+        "default",
+        "observability",
+        "quiz-history.sqlite",
+      ),
+    );
     expect(development.profileRoot).not.toBe(production.profileRoot);
     expect(production.profilesRegistryPath).toBe(
       join(home, ".live-agent", "config", "profiles.json"),

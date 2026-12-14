@@ -266,6 +266,7 @@ function normalizeLevel(record, rows) {
           "peak",
           "sumSquares",
           "rms",
+          "crossMean",
         ].includes(key),
     ) ||
     !integer(record.sequence) ||
@@ -273,6 +274,7 @@ function normalizeLevel(record, rows) {
     !integer(record.startSample) ||
     !integer(record.endSample) ||
     !pair(record.peak) ||
+    (own(record, "crossMean") && !finite(record.crossMean)) ||
     !integer(record.count) ||
     record.count !== record.endSample - record.startSample ||
     record.count === 0 ||
@@ -311,6 +313,7 @@ function normalizeLevel(record, rows) {
       count: record.count,
       peak: [...record.peak],
       sumSquares,
+      ...(own(record, "crossMean") ? { crossMean: record.crossMean } : {}),
     }),
   };
 }
@@ -369,12 +372,7 @@ function normalizeDetectorLevel(raw, rows) {
   };
 }
 
-function detectAttack(record, previous, algorithm) {
-  const level = Math.max(
-    ...record.inputLevel.rms.map((rms) =>
-      rms <= 1e-6 ? -120 : 20 * Math.log10(rms),
-    ),
-  );
+function detectRise(level, endSample, previous, algorithm) {
   const rise = level - previous.previousLevel;
   let riseHasAttack = rise <= 0 ? false : previous.riseHasAttack;
   let lastAttack = previous.lastAttack;
@@ -384,15 +382,33 @@ function detectAttack(record, previous, algorithm) {
     level > -120 &&
     rise > 0 &&
     rise >= algorithm.thresholdDb &&
-    record.endSample - lastAttack >= algorithm.minSpacingSamples
+    endSample - lastAttack >= algorithm.minSpacingSamples
   ) {
-    events.push({ sample: record.endSample, strength: rise });
-    lastAttack = record.endSample;
+    events.push({ sample: endSample, strength: rise });
+    lastAttack = endSample;
     riseHasAttack = true;
   }
   return {
-    record: freeze({ ...record, events }),
+    events,
     state: { previousLevel: level, lastAttack, riseHasAttack },
+  };
+}
+
+function detectAttack(record, previous, algorithm) {
+  const levels = record.inputLevel.rms.map((rms) =>
+    rms <= 1e-6 ? -120 : 20 * Math.log10(rms),
+  );
+  const [aggregate, ...channels] = [Math.max(...levels), ...levels].map(
+    (level, index) =>
+      detectRise(level, record.endSample, previous[index], algorithm),
+  );
+  return {
+    record: freeze({
+      ...record,
+      events: aggregate.events,
+      channels: channels.map(({ events }) => ({ events })),
+    }),
+    state: [aggregate.state, ...channels.map(({ state }) => state)],
   };
 }
 
@@ -410,6 +426,7 @@ function normalizeSpectrum(record, declaration, sampleRate, endSample) {
           "endSample",
           "centroidHz",
           "energy",
+          "stereoBands",
         ].includes(key),
     ) ||
     !integer(record.sequence) ||
@@ -417,6 +434,18 @@ function normalizeSpectrum(record, declaration, sampleRate, endSample) {
     !integer(record.startSample) ||
     !integer(record.endSample) ||
     !finite(record.energy) ||
+    (own(record, "stereoBands") &&
+      (!Array.isArray(record.stereoBands) ||
+        record.stereoBands.length !== 3 ||
+        !record.stereoBands.every(
+          (band) =>
+            object(band) &&
+            finite(band.leftEnergy) &&
+            band.leftEnergy >= 0 &&
+            finite(band.rightEnergy) &&
+            band.rightEnergy >= 0 &&
+            finite(band.crossEnergy),
+        ))) ||
     record.energy < 0 ||
     (record.energy === 0
       ? record.centroidHz !== null
@@ -440,7 +469,45 @@ function normalizeSpectrum(record, declaration, sampleRate, endSample) {
       endSample: record.endSample,
       centroidHz: record.centroidHz,
       energy: record.energy,
+      ...(record.stereoBands
+        ? {
+            stereoBands: record.stereoBands.map(
+              ({ leftEnergy, rightEnergy, crossEnergy }) => ({
+                leftEnergy,
+                rightEnergy,
+                crossEnergy,
+              }),
+            ),
+          }
+        : {}),
     }),
+  };
+}
+
+function protocolRecord(metric, record) {
+  const base = {
+    index: record.sequence - 1,
+    support: { startSample: record.startSample, endSample: record.endSample },
+  };
+  if (metric === "level")
+    return {
+      ...base,
+      peak: record.peak,
+      rms: record.sumSquares.map((sum) => Math.sqrt(sum / record.count)),
+      ...(own(record, "crossMean") ? { crossMean: record.crossMean } : {}),
+    };
+  if (metric === "attacks")
+    return {
+      ...base,
+      inputLevel: record.inputLevel,
+      events: record.events,
+      channels: record.channels,
+    };
+  return {
+    ...base,
+    spectralEnergy: record.energy,
+    centroidHz: record.centroidHz,
+    ...(record.stereoBands ? { stereoBands: record.stereoBands } : {}),
   };
 }
 
@@ -697,11 +764,11 @@ function createMetricTimelines(input, options = {}) {
         stoppedMs: null,
         detector:
           metric === "attacks"
-            ? {
+            ? Array.from({ length: 3 }, () => ({
                 previousLevel: -120,
                 lastAttack: -Infinity,
                 riseHasAttack: false,
-              }
+              }))
             : null,
       },
     ]),
@@ -859,27 +926,7 @@ function createMetricTimelines(input, options = {}) {
     if (streaming) {
       // Retain only the last fingerprint for immediate duplicate diagnosis.
       // Detector state, sums and native phase survive every transport batch.
-      const support = {
-        startSample: record.startSample,
-        endSample: record.endSample,
-      };
-      const base = { index: record.sequence - 1, support };
-      const canonical =
-        metric === "level"
-          ? {
-              ...base,
-              peak: record.peak,
-              rms: record.sumSquares.map((sum) =>
-                Math.sqrt(sum / record.count),
-              ),
-            }
-          : metric === "attacks"
-            ? { ...base, inputLevel: record.inputLevel, events: record.events }
-            : {
-                ...base,
-                spectralEnergy: record.energy,
-                centroidHz: record.centroidHz,
-              };
+      const canonical = protocolRecord(metric, record);
       let accepted = false;
       try {
         accepted =
@@ -1414,30 +1461,17 @@ function protocolMetric(result, metric) {
     };
   });
   let algorithm;
-  let records;
+  const records = internal.records.map((record) =>
+    protocolRecord(metric, record),
+  );
   if (metric === "level") {
     algorithm = {
       name: "sample-grid-peak-rms",
       version: 1,
       units: "linear-amplitude",
     };
-    records = internal.records.map((record) => ({
-      index: record.sequence - 1,
-      support: support(record),
-      peak: [...record.peak],
-      rms: record.sumSquares.map((sum) => Math.sqrt(sum / record.count)),
-    }));
   } else if (metric === "attacks") {
     algorithm = { ...result.envelope.attacks };
-    records = internal.records.map((record) => ({
-      index: record.sequence - 1,
-      support: support(record),
-      inputLevel: {
-        peak: [...record.inputLevel.peak],
-        rms: [...record.inputLevel.rms],
-      },
-      events: record.events.map((event) => ({ ...event })),
-    }));
   } else {
     const declaration = result.envelope.spectrum;
     invariant(
@@ -1452,12 +1486,6 @@ function protocolMetric(result, metric) {
       firstFrameEndSample: declaration.firstEndSample,
       units: "Hz",
     };
-    records = internal.records.map((record) => ({
-      index: record.sequence - 1,
-      support: support(record),
-      spectralEnergy: record.energy,
-      centroidHz: record.centroidHz,
-    }));
   }
   return {
     status: internal.status === "completed" ? "complete" : internal.status,

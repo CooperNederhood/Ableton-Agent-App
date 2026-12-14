@@ -11,7 +11,7 @@ function record(overrides = {}) {
     sequence: 1,
     startSample: 10_000,
     endSample: 15_625,
-    values: [1, 0, 5_625, 5_625, 0.5, 0.25, 351.5625, 87.890625],
+    values: [1, 0, 5_625, -175.78125, 0.5, 0.25, 351.5625, 87.890625],
     ...overrides,
   };
 }
@@ -65,7 +65,7 @@ test("declares variable musical support separately from fixed detector cadence",
       "sequence",
       "startSample",
       "endSample",
-      "count",
+      "sumCross",
       "peakL",
       "peakR",
       "sumSquaresL",
@@ -92,6 +92,7 @@ test("normalizes actual musical sample moments, not a split 100ms summary", () =
       peak: [0.5, 0.25],
       rms: [0.25, 0.125],
       sumSquares: [351.5625, 87.890625],
+      crossMean: -0.03125,
     },
   );
 });
@@ -185,7 +186,7 @@ test("rejects sequence, support, origin and impossible sample moments", () => {
 test("preserves very quiet sample moments without an absolute silence tolerance", () => {
   const sum = 5_625 * 1e-24;
   const normalized = measurements.normalizeMetricRecord(
-    record({ values: [1, 0, 5_625, 5_625, 1e-12, 0, sum, 0] }),
+    record({ values: [1, 0, 5_625, 0, 1e-12, 0, sum, 0] }),
     declaration(),
     expectation(),
   );

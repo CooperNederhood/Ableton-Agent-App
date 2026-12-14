@@ -59,6 +59,8 @@ import {
   projectMetricListeningReport,
   LISTENING_FEATURE_DEFINITIONS,
   compareListeningFeatures,
+  selectListeningChannel,
+  listeningChannelIndices,
   listeningFeatureDefinition,
   MAX_METRIC_RECORD_CHUNK_BYTES,
   aggregateMelBandFrames,
@@ -870,6 +872,7 @@ export function createSessionContextHost(
       ...(requested?.featureTypes
         ? { featureTypes: requested.featureTypes }
         : {}),
+      ...(requested?.channel ? { channel: requested.channel } : {}),
     };
     const geometry =
       payload.schema === "metric-record-stream-context/v1"
@@ -981,6 +984,7 @@ export function createSessionContextHost(
           ...source.readTarget,
           range: target.range ?? source.observedRange,
           ...(target.featureTypes ? { featureTypes: target.featureTypes } : {}),
+          ...(target.channel ? { channel: target.channel } : {}),
         };
         return { ...source, readTarget, requestedRange: readTarget.range };
       } catch (error) {
@@ -1029,6 +1033,7 @@ export function createSessionContextHost(
     if (
       !source ||
       !matchesAnalysisSource(source, original.source) ||
+      analysisSource.readTarget.channel !== original.channel ||
       fingerprint(analysisSource.requestedRange) !==
         fingerprint(original.range ?? analysisSource.observedRange) ||
       fingerprint(analysisSource.readTarget.featureTypes ?? []) !==
@@ -1324,7 +1329,10 @@ export function createSessionContextHost(
           : null,
         comparison:
           sameLength && complete && other
-            ? compareListeningFeatures(record.feature, other.record.feature)
+            ? compareListeningFeatures(record.feature, other.record.feature, {
+                left: left.source.readTarget.channel,
+                right: right.source.readTarget.channel,
+              })
             : null,
         reason: !sameLength
           ? "unequal-requested-extents"
@@ -1353,15 +1361,26 @@ export function createSessionContextHost(
                       other.segment.endBeat - other.segment.startBeat),
                 },
                 leftValues:
-                  record.feature.values?.slice(
+                  selectListeningChannel(
+                    record.feature,
+                    left.source.readTarget.channel,
+                  )?.slice(
                     0,
-                    listeningFeatureDefinition(record.feature.type).dimensions,
+                    listeningChannelIndices(
+                      record.feature.type,
+                      left.source.readTarget.channel,
+                    ).length,
                   ) ?? null,
                 rightValues:
-                  other.record.feature.values?.slice(
+                  selectListeningChannel(
+                    other.record.feature,
+                    right.source.readTarget.channel,
+                  )?.slice(
                     0,
-                    listeningFeatureDefinition(other.record.feature.type)
-                      .dimensions,
+                    listeningChannelIndices(
+                      other.record.feature.type,
+                      right.source.readTarget.channel,
+                    ).length,
                   ) ?? null,
                 scope: record.feature.grid
                   ? ("first-canonical-cell" as const)

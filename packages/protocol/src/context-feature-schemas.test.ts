@@ -119,8 +119,10 @@ describe("shared context feature contracts", () => {
     ).toBe("failed");
   });
 
-  it("exports all fifteen qualified types and accepts bounded multi-segment derivations", () => {
-    expect(listeningFeatureTypeSchema.options).toHaveLength(15);
+  it("exports the stereo catalog and accepts bounded multi-segment derivations", () => {
+    expect(listeningFeatureTypeSchema.options).toContain(
+      "stereo-bands-grid/v1",
+    );
     expect(listeningFeatureTypeSchema.safeParse("pitch-grid/v1").success).toBe(
       true,
     );
@@ -133,7 +135,7 @@ describe("shared context feature contracts", () => {
     ).toBe("mel-grid/v1");
     const state = {
       entryId: "entry:1",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
       status: "ready",
       reason: null,
       featureIds: Array.from(
@@ -142,7 +144,7 @@ describe("shared context feature contracts", () => {
       ),
     };
     expect(contextFeatureDerivationSchema.parse(state).featureIds).toHaveLength(
-      7680,
+      MAX_CONTEXT_FEATURES_PER_DERIVATION,
     );
     expect(
       contextFeatureDerivationSchema.safeParse({

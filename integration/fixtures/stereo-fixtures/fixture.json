@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 1,
+  "id": "stereo-fixtures",
+  "qualification": "reviewed-live",
+  "provenance": {
+    "ownership": "user-authorized",
+    "description": "User-authorized Live 11 Set and nine AIFFs. Original Set SHA-256 197601bbb203f092f162a218fff3a2dc487f98404b21c6eb7cbfc2dfbc7b5b8a. Only sample FileRef paths normalized to project-local resource names. Saved stopped at beat 4.597551020408163 with scene 9 remembered, Global One Bar. Four-beat warped loops at 120 BPM. Listener supplied by the candidate build."
+  },
+  "resources": [
+    {
+      "path": "project.als",
+      "target": "project.als",
+      "sha256": "246daab7f87570463b1e0352b05989b989eb8e35507edbef40499da7bcf94506",
+      "bytes": 10162
+    },
+    {
+      "path": "Samples/Imported/resource-001.aif",
+      "bytes": 529254,
+      "sha256": "12d85fcaa89f2e0eff8d945912dfdb5db16417790363ddb71dfa0f2cdf00154d",
+      "target": "Samples/Imported/resource-001.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-002.aif",
+      "bytes": 479286,
+      "sha256": "d9b5779d42f844aa79c16d49a8702614d8993f68006c80af560c8605fcd7c7b9",
+      "target": "Samples/Imported/resource-002.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-003.aif",
+      "bytes": 529254,
+      "sha256": "a30cb35f28067bd50f50add0396d9a7f8c1f3f591009ffefe0e6c67b6306535f",
+      "target": "Samples/Imported/resource-003.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-004.aif",
+      "bytes": 529254,
+      "sha256": "e5c3134c5489818326a0be710d3ce3fd372b5b15e8201552da993ff7e7bbf74a",
+      "target": "Samples/Imported/resource-004.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-005.aif",
+      "bytes": 529254,
+      "sha256": "1a0b74085e04fbc90249fb2b00538a5f00e3c93e228122e65387a4c86eb9fd75",
+      "target": "Samples/Imported/resource-005.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-006.aif",
+      "bytes": 529254,
+      "sha256": "3ab2d536ed62d716aea7b6a97abfe6f573ca0d792fada801617df1286139b00f",
+      "target": "Samples/Imported/resource-006.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-007.aif",
+      "bytes": 529254,
+      "sha256": "d36ee1d6ce349f8356b8017621cb66a7adf324f0966a4fd4d259889281644bbe",
+      "target": "Samples/Imported/resource-007.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-008.aif",
+      "bytes": 529254,
+      "sha256": "bcc45f0f1bdbbec7dbd96fd5c96fb918aa81e8741cd8919065d06839af22cbaf",
+      "target": "Samples/Imported/resource-008.aif"
+    },
+    {
+      "path": "Samples/Imported/resource-009.aif",
+      "bytes": 529254,
+      "sha256": "7159ce0eeecc479b95f87ae3b0e61a0968bc98d84699c87fd7ff3784d01f9787",
+      "target": "Samples/Imported/resource-009.aif"
+    }
+  ],
+  "dependencies": ["machine-listening"],
+  "sources": [
+    {
+      "id": "clip-1",
+      "clipName": "clip-1",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 0,
+      "mediaTarget": "Samples/Imported/resource-001.aif"
+    },
+    {
+      "id": "clip-2",
+      "clipName": "clip-2",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 1,
+      "mediaTarget": "Samples/Imported/resource-002.aif"
+    },
+    {
+      "id": "clip-3",
+      "clipName": "clip-3",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 2,
+      "mediaTarget": "Samples/Imported/resource-003.aif"
+    },
+    {
+      "id": "clip-4",
+      "clipName": "clip-4",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 3,
+      "mediaTarget": "Samples/Imported/resource-004.aif"
+    },
+    {
+      "id": "clip-5",
+      "clipName": "clip-5",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 4,
+      "mediaTarget": "Samples/Imported/resource-005.aif"
+    },
+    {
+      "id": "clip-6",
+      "clipName": "clip-6",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 5,
+      "mediaTarget": "Samples/Imported/resource-006.aif"
+    },
+    {
+      "id": "clip-7",
+      "clipName": "clip-7",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 6,
+      "mediaTarget": "Samples/Imported/resource-007.aif"
+    },
+    {
+      "id": "clip-8",
+      "clipName": "clip-8",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 7,
+      "mediaTarget": "Samples/Imported/resource-008.aif"
+    },
+    {
+      "id": "clip-9",
+      "clipName": "clip-9",
+      "trackName": "audio-fixtures",
+      "sceneIndex": 8,
+      "mediaTarget": "Samples/Imported/resource-009.aif"
+    }
+  ],
+  "listenerBindings": [
+    {
+      "slot": "AudioTrack:8/DeviceChain/DeviceChain/Devices/MxDeviceAudioEffect:2",
+      "sourcePath": "Presets/Audio Effects/Max Audio Effect/Machine-Listening-Development/Machine-Listening-Development.amxd",
+      "dependency": "machine-listening",
+      "trackIndex": 0,
+      "deviceIndex": 0
+    }
+  ],
+  "baseline": {
+    "tempo": 120,
+    "globalQuantization": "bar",
+    "clipLaunchQuantization": "global",
+    "transportPlaying": false,
+    "currentSongTime": 4.597551146769897,
+    "playingSessionClips": 1,
+    "queuedSessionClips": 0,
+    "recording": false,
+    "signatureNumerator": 4,
+    "signatureDenominator": 4,
+    "clipWarped": true,
+    "clipStart": 0,
+    "loopStart": 0,
+    "loopEnd": 4,
+    "activeLengthBeats": 4,
+    "launchMode": "trigger",
+    "legato": false,
+    "followActionsEnabled": false,
+    "listenerBoundToSource": true,
+    "rememberedSceneIndex": 8
+  }
+}

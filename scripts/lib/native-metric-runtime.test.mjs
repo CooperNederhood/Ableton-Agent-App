@@ -256,22 +256,33 @@ describe("metric Node-for-Max entry wiring", () => {
     expect(f.outlet).toHaveBeenCalledWith("heartbeat");
   });
 
-  it("fails closed on identity replacement while retaining cleanup packet delivery", () => {
+  it("delivers cleanup to the active owner before reconnecting under a replacement identity", () => {
     const f = fixture();
     f.ready();
-    f.send(
-      "identity",
-      JSON.stringify({ ...identity, device: { id: "3", name: "Other" } }),
-    );
-    expect(f.controllers[0].dispose).toHaveBeenCalledOnce();
-    expect(f.clients[0].stop).toHaveBeenCalledOnce();
+    const previous = f.controllers[0];
+    previous.snapshot.mockReturnValue({
+      state: "capturing",
+      cleanup: "pending",
+    });
+    const next = { ...identity, device: { id: "3", name: "Other" } };
+    f.send("identity", JSON.stringify(next));
+    expect(previous.dispose).not.toHaveBeenCalled();
+    expect(f.clients[0].stop).not.toHaveBeenCalled();
     f.send("native_metric_status", '{"cleanup":"completed"}');
-    expect(f.controllers[0].receiveNative).toHaveBeenCalledWith(
-      "metric_envelope",
-      ["native_metric_status", '{"cleanup":"completed"}'],
-    );
-    f.send("dsp", 1, 48000, 64);
-    expect(f.clients).toHaveLength(1);
+    expect(previous.receiveNative).toHaveBeenCalledWith("metric_envelope", [
+      "native_metric_status",
+      '{"cleanup":"completed"}',
+    ]);
+    previous.snapshot.mockReturnValue({
+      state: "completed",
+      cleanup: "completed",
+    });
+    f.tick();
+    expect(previous.dispose).toHaveBeenCalledOnce();
+    expect(f.clients[0].stop).toHaveBeenCalledOnce();
+    f.respondToSyntheticProbe();
+    expect(f.clients).toHaveLength(2);
+    expect(f.clients[1].configureProducer).toHaveBeenCalledWith(next);
   });
 
   it("keeps polling and the SDK alive until owned cleanup settles on shutdown", async () => {

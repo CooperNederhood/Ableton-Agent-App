@@ -3,6 +3,9 @@
   "goals": ["arrangement-pan-ramp", "arrangement-send-ramp"],
   "scenarios": [
     "session-clip-identify",
+    "session-stereo-position",
+    "session-stereo-width",
+    "session-stereo-switches",
     "session-listening-feature-search",
     "session-listening-peak-smoke",
     "session-flucoma-flatness-smoke",

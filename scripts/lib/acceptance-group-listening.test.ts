@@ -88,6 +88,16 @@ describe("group listening attribution", () => {
   it("requires the answer to attribute the parts rather than just mention the instruments", () => {
     expect(() =>
       checkGroupAnswer(
+        "DRUM-A: backbeat. DRUM-B: steady hats. BUS is the sum of A and B.",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      checkGroupAnswer(
+        "DRUM-A: snare on the backbeat. DRUM-B: steady hats. BUS: the sum of the two drums.",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      checkGroupAnswer(
         "DRUM-A: snare on the backbeat. DRUM-B: steady hats. BUS: a mix of both.",
       ),
     ).not.toThrow();

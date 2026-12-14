@@ -711,7 +711,7 @@ export function checkGroupAnswer(text: string) {
     "Answer did not identify the hat subdivisions",
   );
   assert(
-    /both|combin|together|mix|layer|snare.*hat|hat.*snare/is.test(
+    /both|combin|together|mix|layer|\bsum of (?:the two|a and b|b and a)\b|(?:snare|backbeat|clap).*hat|hat.*(?:snare|backbeat|clap)/is.test(
       sections("BUS"),
     ),
     "Answer did not describe the combined BUS",

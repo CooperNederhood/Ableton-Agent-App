@@ -3,6 +3,15 @@
 // Metric pipeline only: passive ABI2 clock and retained FFT, never coupled
 // envelope or latest-value capture. Musical envelopes use their separate IO.
 
+var SPECTRUM_WIDTH = 15;
+var SPECTRUM_ROW_WIDTH = SPECTRUM_WIDTH + 14;
+
+// Only the aggregate descriptors and FIFO bookends belong to diagnostic
+// snapshots and cleanup receipts. The reader validates the entire slot.
+function spectrumEvidenceRow(row) {
+  return row.slice(0, 16).concat(row.slice(-4));
+}
+
 var RETENTION_REJECTION_REASONS = Object.freeze([
   "reentrant_poll",
   "invalid_arity",
@@ -466,7 +475,7 @@ NativeMessageIO.prototype.packet = function (type, values) {
         }
       : {
           fftInfo: 4,
-          spectrum: 6,
+          spectrum: SPECTRUM_WIDTH,
           "abi-spectrum": 1,
           "spectrum-acquisition": 4,
           "spectrum-readback": 6,
@@ -622,6 +631,11 @@ NativeMessageIO.prototype.beginRetention = function (epoch, sampleRate) {
     ["frameEndCounter", "samples"],
     ["invalidFrames", "count"],
   ];
+  ["low", "mid", "high"].forEach(function (band) {
+    ["Left", "Right", "Cross"].forEach(function (term) {
+      layout.push([band + term, "linear"]);
+    });
+  });
   var queue = { produced: 0, acknowledged: 0, capacity: 128, highWaterMark: 0 };
   this.retentionQueue = queue;
   this.retentionProgressAt = this.retentionUnstableAt = -250;
@@ -635,12 +649,12 @@ NativeMessageIO.prototype.beginRetention = function (epoch, sampleRate) {
     reader = this.retentionAPI.createReader({
       declaration: {
         version: 1,
-        kind: "native-spectrum/v2",
+        kind: "native-stereo-spectrum/v1",
         algorithmVersion: "2.0.0",
         sampleRate: sampleRate,
         hopSamples: 2048,
         windowSamples: 2048,
-        width: 6,
+        width: SPECTRUM_WIDTH,
         capacity: 128,
         fields: layout.map(function (field) {
           return { name: field[0], unit: field[1] };
@@ -748,7 +762,7 @@ NativeMessageIO.prototype.beginRetention = function (epoch, sampleRate) {
 };
 
 NativeMessageIO.prototype.coherentSpectrumHeader = function (values, epoch) {
-  var width = 6;
+  var width = SPECTRUM_WIDTH;
   var limit = 17592186044415;
   var coherent =
     Array.isArray(values) &&
@@ -775,7 +789,7 @@ NativeMessageIO.prototype.coherentSpectrumHeader = function (values, epoch) {
 NativeMessageIO.prototype.readSpectrumRow = function (values) {
   var reader = this.retentionReader;
   if (!this.generation || !reader || this.stopping) return false;
-  var width = 6;
+  var width = SPECTRUM_WIDTH;
   var coherent = this.coherentSpectrumHeader(values, this.retentionEpoch);
   if (coherent) {
     // Fault rows terminate synchronously in poll; terminal telemetry needs these raw counters first.
@@ -786,13 +800,16 @@ NativeMessageIO.prototype.readSpectrumRow = function (values) {
       Math.max(this.retentionQueue.highWaterMark, values[7] - values[8])
     );
   }
-  this.retentionReadbacks.push(retentionRejectionRow(values));
+  this.retentionReadbacks.push(
+    retentionRejectionRow(spectrumEvidenceRow(values))
+  );
   if (this.retentionReadbacks.length > 3) this.retentionReadbacks.shift();
   var wasPolling = this.retentionPolling;
   var wasMetricInvalid = this.retentionMetricInvalid;
   var result;
   this.retentionPolling = true;
-  this.retentionMetricInvalid = coherent && !this.validNumbers(values, 20);
+  this.retentionMetricInvalid =
+    coherent && !this.validNumbers(values, SPECTRUM_ROW_WIDTH);
   try {
     result = reader.poll(values);
   } finally {
@@ -1084,12 +1101,13 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
   if (this.stopping && !this.spectrumCleanupTick(generation, epoch))
     return false;
   var reason = null;
-  if (!Array.isArray(values) || values.length !== 22)
+  var end = SPECTRUM_ROW_WIDTH + 1;
+  if (!Array.isArray(values) || values.length !== end + 1)
     reason = "invalid_readback";
   else if (
     !spectrumCleanupCounter(values[0]) ||
-    !spectrumCleanupCounter(values[21]) ||
-    values[21] < values[0]
+    !spectrumCleanupCounter(values[end]) ||
+    values[end] < values[0]
   )
     reason = "counter_incoherent";
   if (reason) {
@@ -1097,7 +1115,7 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     var detail;
     if (reason === "counter_incoherent") {
       var first = spectrumFaultOperand(values[0]);
-      var last = spectrumFaultOperand(values[21]);
+      var last = spectrumFaultOperand(values[end]);
       detail = JSON.stringify({
         predicate: spectrumCounterPredicate(first, last),
         first: first,
@@ -1117,7 +1135,7 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     if (this.stopping) return this.failSpectrumCleanup("counter_regression");
     return this.rejectSpectrumInput("counter_regression");
   }
-  if (values[21] > counter) {
+  if (values[end] > counter) {
     this.retentionEvent({
       stage: "progress",
       reason: "unstable_acquisition",
@@ -1126,7 +1144,7 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     });
     return false;
   }
-  var row = values.slice(1, 21);
+  var row = values.slice(1, end);
   if (
     !this.stopping &&
     [row[0], row[1], row[7], row[9]].every(function (value) {
@@ -1155,18 +1173,22 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
       }) ||
       (row[0] === 1 &&
         spectrumCleanupCounter(row[2]) &&
-        row[2] === row[18] &&
+        row[2] === row[row.length - 2] &&
         row.every(function (cell, index) {
-          return index === 0 || index === 2 || index === 18 || cell === 0;
+          return (
+            index === 0 || index === 2 || index === row.length - 2 || cell === 0
+          );
         }));
     if (!this.retentionReadySent && idle) {
-      this.retentionReadbacks.push(retentionRejectionRow(row));
+      this.retentionReadbacks.push(
+        retentionRejectionRow(spectrumEvidenceRow(row))
+      );
       if (this.retentionReadbacks.length > 3) this.retentionReadbacks.shift();
       this.publishRetentionSnapshot("waiting");
       return false;
     }
     var reader = this.retentionReader;
-    var acquisition = Object.freeze([values[0], values[21]]);
+    var acquisition = Object.freeze([values[0], values[end]]);
     this.spectrumAcquisition = acquisition;
     var accepted;
     try {
@@ -1184,17 +1206,17 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
       this.spectrumCounterHighWater = counter;
     return accepted;
   }
-  if (!this.validNumbers(row, 20))
+  if (!this.validNumbers(row, SPECTRUM_ROW_WIDTH))
     return this.failSpectrumCleanup("invalid_readback");
   var acquiring = state.phase === "acquiring-watermark";
   if (acquiring && counter === this.spectrumCounterHighWater) return false;
   if (!acquiring && !this.stopControlsSent) return false;
   if (
     row[0] !== 1 ||
-    row[1] !== row[19] ||
-    row[2] !== row[18] ||
-    row[3] !== row[17] ||
-    row[4] !== row[16]
+    row[1] !== row[row.length - 1] ||
+    row[2] !== row[row.length - 2] ||
+    row[3] !== row[row.length - 3] ||
+    row[4] !== row[row.length - 4]
   )
     return this.failSpectrumCleanup("invalid_readback");
   if (row[1] !== 0 && row[1] !== epoch)
@@ -1205,14 +1227,14 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     if (!spectrumCleanupCounter(row[2]))
       return this.failSpectrumCleanup("disabled_readback_invalid");
     for (var index = 1; index < row.length; index++)
-      if (index !== 2 && index !== 18 && row[index] !== 0)
+      if (index !== 2 && index !== row.length - 2 && row[index] !== 0)
         return this.failSpectrumCleanup("disabled_readback_invalid");
   }
   if (acquiring) {
     state.watermarkReceipt = spectrumExecutedReceipt(
-      row,
+      spectrumEvidenceRow(row),
       counter,
-      values[21],
+      values[end],
       state.lastHostMs
     );
     state.stopWatermark = counter;
@@ -1234,9 +1256,9 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     return false;
   }
   state.receipt = spectrumExecutedReceipt(
-    row,
+    spectrumEvidenceRow(row),
     counter,
-    values[21],
+    values[end],
     state.lastHostMs
   );
   this.spectrumCounterHighWater = counter;

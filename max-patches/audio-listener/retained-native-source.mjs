@@ -5,12 +5,13 @@ import {
   MUSICAL_CONFIGURATION_FIELDS,
   MUSICAL_RECORD_FIELDS,
 } from "./synchronized-envelope-source.mjs";
-import { descriptiveSpectrumCode } from "./synchronized-spectrum-source.mjs";
+import {
+  descriptiveSpectrumCode,
+  STEREO_POWER_FIELDS,
+} from "./synchronized-spectrum-source.mjs";
 import { genDocument } from "./native-source.mjs";
 
-// Prototype compositions only. Production graph selection requires native-host
-// readback/compilation evidence and a matching versioned reader handshake.
-export function retainedNativeSpectrumSource() {
+export function retainedNativeSpectrumSource({ stereo = false } = {}) {
   const retention = retainedMeasurementSource({
     capacity: 128,
     firstOutput: 12,
@@ -21,6 +22,9 @@ export function retainedNativeSpectrumSource() {
       "publishedStart",
       "publishedEnd",
       "invalidFrames",
+      ...(stereo
+        ? STEREO_POWER_FIELDS.map((field) => `published${field}`)
+        : []),
     ],
     startSample: "publishedStart",
     endSample: "publishedEnd",
@@ -30,7 +34,7 @@ export function retainedNativeSpectrumSource() {
   const code = `${retention.declarations}
 History retainedSpectrumOwner(0);
 History retainedSpectrumEnd(-1); History retainedInvalidFrames(-1);
-${descriptiveSpectrumCode()}
+${descriptiveSpectrumCode({ stereo })}
 out11 = 2;
 if (measurementEpoch != retainedSpectrumOwner) {
  retainedSpectrumOwner = measurementEpoch;
@@ -39,7 +43,11 @@ if (measurementEpoch != retainedSpectrumOwner) {
 ${retention.step}
 retainedSpectrumEnd = publishedEnd; retainedInvalidFrames = invalidFrames;
 ${retention.outputs}`;
-  return Object.freeze({ code, retention, outputs: 31 });
+  return Object.freeze({
+    code,
+    retention,
+    outputs: 11 + retention.readbackWidth,
+  });
 }
 
 export function retainedNativeEnvelopeSource() {
@@ -64,9 +72,8 @@ ${retention.outputs}`;
   return Object.freeze({ code, retention, outputs: 53 });
 }
 
-// Explicit opt-in only: no selection by nativeRuntimeDocuments or installed
-// capability. Both independent descriptor rings reuse the existing capacity16
-// machinery; a slow reader faults rather than growing or overwriting records.
+// Reuse the redundant level count slot (end - start) to stay within Gen's
+// 64 outlets. Detector records keep their original count and cadence.
 export function retainedMusicalEnvelopeSource() {
   const recordNames = [
     "Sequence",
@@ -83,7 +90,11 @@ export function retainedMusicalEnvelopeSource() {
       name: `${name}Measurement`,
       capacity: 16,
       firstOutput,
-      values: recordNames.map((field) => `${name}Published${field}`),
+      values: recordNames.map((field) =>
+        name === "level" && field === "Count"
+          ? "levelPublishedCross"
+          : `${name}Published${field}`,
+      ),
       startSample: `out7 + ${name}PublishedStart`,
       endSample: `out7 + ${name}PublishedEnd`,
       publish: `epoch > 0 && epoch == seenEpoch && seenEpoch == ${name}MeasurementEpoch && rejected == 0 && ${name}PublishedSequence > retained${name === "level" ? "Level" : "Attack"}Sequence`,
@@ -128,7 +139,14 @@ ${attacks.outputs}`;
       level: Object.freeze({ firstOutput: 21, width: 22 }),
       attacks: Object.freeze({ firstOutput: 43, width: 22 }),
     }),
-    fields: MUSICAL_RECORD_FIELDS,
+    fields: Object.freeze({
+      level: Object.freeze(
+        MUSICAL_RECORD_FIELDS.map((field) =>
+          field === "count" ? "sumCross" : field,
+        ),
+      ),
+      attacks: MUSICAL_RECORD_FIELDS,
+    }),
     coordinates: "capture-local-values/native-source-headers",
     level,
     attacks,

@@ -9,7 +9,10 @@ import {
   appendNativeRuntimeGraph,
 } from "./native-runtime-source.mjs";
 import { addDevicePreviewRouting, sourceDocuments } from "./native-source.mjs";
-import { retainedMusicalEnvelopeSource } from "./retained-native-source.mjs";
+import {
+  retainedMusicalEnvelopeSource,
+  retainedNativeSpectrumSource,
+} from "./retained-native-source.mjs";
 import { genModel } from "./gen-model.mjs";
 
 const hash = (value) =>
@@ -167,15 +170,15 @@ test("FFT ownership controls exactly one parent scheduler and preserves cleanup 
   }
 });
 
-test("v5 FFT readout carries the actual executed counter around all twenty retained cells", () => {
+test("v5 FFT readout carries the actual executed counter around all 29 retained cells", () => {
   const documents = nativeRuntimeDocuments({ nativeVersion: 5 });
   const fft = documents["audio_listener_native_fft.maxpat"];
   const readback = boxes(fft).get("measurementReadback");
-  assert.equal(readback.numinlets, 22);
-  assert.ok(connected(fft, "energy", 31, "measurementReadback", 0));
-  assert.ok(!connected(fft, "energy", 31, "measurementReadback", 21));
-  assert.ok(connected(fft, "infoOrder", 0, "measurementReadback", 21));
-  for (let index = 0; index < 20; index++)
+  assert.equal(readback.numinlets, 31);
+  assert.ok(connected(fft, "energy", 40, "measurementReadback", 0));
+  assert.ok(!connected(fft, "energy", 40, "measurementReadback", 30));
+  assert.ok(connected(fft, "infoOrder", 0, "measurementReadback", 30));
+  for (let index = 0; index < 29; index++)
     assert.ok(
       connected(fft, "energy", 11 + index, "measurementReadback", 1 + index),
     );
@@ -188,9 +191,9 @@ test("v5 FFT readout carries the actual executed counter around all twenty retai
     boxes(readback).get("acquisitionOrder")?.text,
     "trigger b 2 b b 1",
   );
-  assert.equal(boxes(readback).get("channels").text, "mc.pack~ 20");
+  assert.equal(boxes(readback).get("channels").text, "mc.pack~ 29");
   assert.ok(connected(readback, "input0", 0, "counterSnapshot"));
-  assert.ok(connected(readback, "input21", 0, "acquisitionOrder"));
+  assert.ok(connected(readback, "input30", 0, "acquisitionOrder"));
   assert.ok(connected(readback, "acquisitionOrder", 4, "counterGate"));
   assert.ok(connected(readback, "acquisitionOrder", 3, "counterSnapshot"));
   assert.ok(connected(readback, "acquisitionOrder", 2, "snapshot"));
@@ -199,7 +202,7 @@ test("v5 FFT readout carries the actual executed counter around all twenty retai
   assert.ok(connected(readback, "counterSnapshot", 0, "counterGate", 1));
   assert.ok(connected(readback, "counterGate", 0, "pack", 1));
   assert.ok(connected(readback, "counterGate", 1, "hot"));
-  for (let index = 0; index < 20; index++) {
+  for (let index = 0; index < 29; index++) {
     assert.ok(connected(readback, `input${index + 1}`, 0, "channels", index));
     assert.ok(connected(readback, "gate", index, "pack", index + 2));
   }
@@ -212,8 +215,8 @@ test("v5 FFT readout carries the actual executed counter around all twenty retai
   const code = boxes(documents["audio_listener_native_spectrum.gendsp"]).get(
     "code",
   );
-  assert.equal(code.numoutlets, 32);
-  const model = genModel(code.code, 32);
+  assert.equal(code.numoutlets, 41);
+  const model = genModel(code.code, 41);
   for (const counter of [1048575, 1048576, 1048577])
     assert.equal(
       model.step(
@@ -224,7 +227,7 @@ test("v5 FFT readout carries the actual executed counter around all twenty retai
         0,
         counter % 1048576,
         Math.floor(counter / 1048576),
-      )[31],
+      )[40],
       counter,
     );
 });
@@ -320,7 +323,7 @@ test("v5 preserves retained FFT computation with coherent silence and a counter 
     assert.deepEqual(docs[resource], old[resource], resource);
   assert.equal(
     boxes(docs["audio_listener_native_spectrum.gendsp"]).get("code").code,
-    `${boxes(old["audio_listener_native_spectrum.gendsp"]).get("code").code}\nout23 = out24 == 0 ? 0 : out23;\nout32 = sourceClock;`,
+    `${retainedNativeSpectrumSource({ stereo: true }).code}\nout23 = out24 == 0 ? 0 : out23;\nout41 = sourceClock;`,
   );
   const clockGraph = docs["audio_listener_native_clock.maxpat"];
   assert.equal(

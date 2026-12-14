@@ -694,7 +694,7 @@ function createMetricRuntime({
         values = JSON.parse(packet[3]);
         if (
           !Array.isArray(values) ||
-          values.length !== 6 ||
+          values.length !== 15 ||
           values.some(
             (value) =>
               typeof value !== "number" ||

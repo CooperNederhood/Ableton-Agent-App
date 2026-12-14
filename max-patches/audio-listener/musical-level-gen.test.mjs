@@ -8,7 +8,6 @@ import {
   musicalEnvelopeCode,
   musicalEnvelopeDocument,
   MUSICAL_CONFIGURATION_FIELDS,
-  MUSICAL_RECORD_FIELDS,
 } from "./synchronized-envelope-source.mjs";
 import {
   retainedMusicalEnvelopeSource,
@@ -107,21 +106,32 @@ test("opt-in production Gen closes its first 128 BPM musical level row at sample
   assert.equal(first, 5625);
 });
 
-function reference(bounds, pcm) {
+function reference(bounds, pcm, cross = false) {
   return bounds.slice(1).map((end, index) => {
     const start = bounds[index];
     let peakL = 0,
       peakR = 0,
       sumL = 0,
-      sumR = 0;
+      sumR = 0,
+      sumCross = 0;
     for (let sample = start; sample < end; sample++) {
       const [left, right] = pcm(sample);
       peakL = Math.max(peakL, Math.abs(left));
       peakR = Math.max(peakR, Math.abs(right));
       sumL += left * left;
       sumR += right * right;
+      sumCross += left * right;
     }
-    return [index + 1, start, end, end - start, peakL, peakR, sumL, sumR];
+    return [
+      index + 1,
+      start,
+      end,
+      cross ? sumCross : end - start,
+      peakL,
+      peakR,
+      sumL,
+      sumR,
+    ];
   });
 }
 
@@ -440,7 +450,7 @@ function framingReaders(
             windowSamples: 1,
             width: 8,
             capacity: 16,
-            fields: MUSICAL_RECORD_FIELDS.map((name) => ({
+            fields: source.fields[family].map((name) => ({
               name,
               unit: "descriptor",
             })),
@@ -496,7 +506,7 @@ test("both bounded retained DSP families deliver exact sufficient statistics and
   ]) {
     assert.deepEqual(
       records[family].map((record) => record.values),
-      reference(bounds, pcm),
+      reference(bounds, pcm, family === "level"),
     );
     for (const record of records[family]) {
       assert.equal(record.startSample, h.origin + record.values[1]);
@@ -532,7 +542,7 @@ for (const rate of [44100, 48000]) {
       const source = retainedMusicalEnvelopeSource();
       const h = harness(g, pcm, { code: source.code, outputs: source.outputs });
       const expected = {
-        level: reference(g.bounds, pcm),
+        level: reference(g.bounds, pcm, true),
         attacks: reference(detectorBounds(g), pcm),
       };
       const accepted = { level: [], attacks: [] };
@@ -557,9 +567,11 @@ for (const rate of [44100, 48000]) {
           );
           assert.deepEqual(normalized.peak, row.slice(4, 6));
           assert.deepEqual(normalized.sumSquares, row.slice(6, 8));
+          if (family === "level")
+            assert.equal(normalized.crossMean, row[3] / (row[2] - row[1]));
           assert.deepEqual(normalized.rms, [
-            Math.sqrt(row[6] / row[3]),
-            Math.sqrt(row[7] / row[3]),
+            Math.sqrt(row[6] / normalized.count),
+            Math.sqrt(row[7] / normalized.count),
           ]);
           accepted[family].push(normalized);
           return true;
@@ -598,7 +610,7 @@ for (const rate of [44100, 48000]) {
     h.run((output) => {
       for (const reader of readers) reader.poll(output);
     }, 8);
-    assert.deepEqual(records.level, reference(g.bounds, pcm));
+    assert.deepEqual(records.level, reference(g.bounds, pcm, true));
     assert.deepEqual(records.attacks, reference([0, rate / 10, total], pcm));
     assert.equal(records.attacks[1][3], 1);
     assert.equal(records.attacks[1][4], 1);

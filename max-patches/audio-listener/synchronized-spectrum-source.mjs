@@ -59,7 +59,42 @@ export function clockSplitDocument() {
 
 // Same full-frame/native split-counter layout; rate comes from DSP, not the
 // calibration default. Publication still names the actual complete 2048 frame.
-export function descriptiveSpectrumCode() {
+const stereoBands = ["Low", "Mid", "High"];
+const stereoTerms = {
+  Left: "in1 * in1 + in2 * in2",
+  Right: "in3 * in3 + in4 * in4",
+  Cross: "in1 * in3 + in2 * in4",
+};
+export const STEREO_POWER_FIELDS = stereoBands.flatMap((band) =>
+  Object.keys(stereoTerms).map((term) => `${band}${term}`),
+);
+
+// Match the centroid's one-sided, unscaled FFT bins, including DC and Nyquist.
+// Retain the real cross-power before pooling, not a product of magnitudes.
+function stereoPowerStep() {
+  const accumulate = (band) =>
+    Object.entries(stereoTerms)
+      .map(([term, value]) => `${band}${term} = ${band}${term} + (${value});`)
+      .join("\n");
+  return `if (bin == 0) {
+${STEREO_POWER_FIELDS.map((field) => `${field} = 0;`).join("\n")}
+}
+if (bin <= 1024) {
+ binHz = bin * sourceSampleRate / 2048;
+ if (binHz < 250) {
+${accumulate("Low")}
+ } else if (binHz < 2000) {
+${accumulate("Mid")}
+ } else {
+${accumulate("High")}
+ }
+}
+if (bin == 2047 && frameValid > 0) {
+${STEREO_POWER_FIELDS.map((field) => `published${field} = ${field};`).join("\n")}
+}`;
+}
+
+export function descriptiveSpectrumCode({ stereo = false } = {}) {
   const components = [1, 2, 3, 4];
   const finiteWords = components
     .map((n) => descriptiveFiniteWords(`in${n}`, n))
@@ -67,7 +102,13 @@ export function descriptiveSpectrumCode() {
   const finiteChecks = components
     .map((n) => descriptiveFinitePredicate(n))
     .join(" &&\n    ");
+  const declarations = stereo
+    ? STEREO_POWER_FIELDS.map(
+        (field) => `History ${field}(0); History published${field}(0);\n`,
+      ).join("")
+    : "";
   return (
+    declarations +
     TAGGED_SPECTRUM_CODE.replace(
       "Param sourceSampleRate(48000);",
       "History previousBin(-1); History previousFrameEnd(-1);",
@@ -92,7 +133,7 @@ if (!(samplerate == 44100 || samplerate == 48000) ||
     !(${finiteChecks}) ||
     !(in6 >= 0 && in6 < 1048576 && floor(in6) == in6 &&
       in7 >= 0 && in7 < 16777216 && floor(in7) == in7)) { frameValid = 0; }
-${SPECTRUM_STEP}
+${SPECTRUM_STEP}${stereo ? "\n" + stereoPowerStep() : ""}
 previousBin = in5;`,
       )
       .replace(

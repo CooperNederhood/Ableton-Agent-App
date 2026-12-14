@@ -34,6 +34,34 @@ export interface ListeningFeatureRange extends Interval {
 }
 type RecordWithSupport = { readonly support: Interval };
 
+function energyBalance(left: number, right: number) {
+  return left + right === 0 ? null : (right - left) / (left + right);
+}
+
+/** Pool L², R² and real LR over identical support before deriving any ratios. */
+export function deriveStereoMetrics(
+  leftEnergy: number,
+  rightEnergy: number,
+  crossEnergy: number,
+) {
+  const total = leftEnergy + rightEnergy;
+  // RMS and cross-power can round independently at the correlation limits.
+  const bound = Math.sqrt(leftEnergy * rightEnergy);
+  const cross = Math.min(bound, Math.max(-bound, crossEnergy));
+  const midEnergy = (total + 2 * cross) / 4;
+  const sideEnergy = (total - 2 * cross) / 4;
+  const sideShare = total === 0 ? null : sideEnergy / (total / 2);
+  return {
+    balance: energyBalance(leftEnergy, rightEnergy),
+    midEnergy,
+    sideEnergy,
+    correlation: bound === 0 ? null : cross / bound,
+    sideShare,
+    // Loss relative to mean channel power, not the sum of channel powers.
+    monoLoss: sideShare,
+  };
+}
+
 function normalize(values: (number | null)[]): (number | null)[] | undefined {
   const norm = Math.sqrt(
     values.reduce<number>((sum, value) => sum + (value ?? 0) ** 2, 0),
@@ -67,13 +95,31 @@ export function extractListeningFeature(
   const attacks = observation.metrics.attacks;
   const mel = observation.metrics["mel-bands"];
   const family = definition.profile;
+  const channelAttacks =
+    type === "channel-attack-activity-grid/v1" ||
+    type === "channel-attack-strength-grid/v1";
+  const attackRecords = channelAttacks
+    ? attacks.records.filter((r) => r.channels !== undefined)
+    : attacks.records;
+  const spectralRecords =
+    type === "stereo-bands-grid/v1"
+      ? spectral.records.filter((r) => r.stereoBands !== undefined)
+      : spectral.records;
+  const needsCross =
+    family === "sample-grid-peak-rms/v1" &&
+    type !== "peak-summary/v1" &&
+    type !== "level-grid/v1" &&
+    type !== "balance-grid/v1";
+  const levelRecords = needsCross
+    ? level.records.filter((r) => r.crossMean !== undefined)
+    : level.records;
   const records: readonly RecordWithSupport[] =
     family === "sample-grid-peak-rms/v1"
-      ? level.records
+      ? levelRecords
       : family === "fft-energy-centroid/v1"
-        ? spectral.records
+        ? spectralRecords
         : family === "level-window-rise/v1"
-          ? attacks.records
+          ? attackRecords
           : (mel?.frames ?? []);
   const algorithm =
     family === "sample-grid-peak-rms/v1"
@@ -212,13 +258,21 @@ export function extractListeningFeature(
     }
   } else if (grid !== null && range.grid !== undefined) {
     const flattened: (number | null)[] = [];
+    const eventStreams =
+      family !== "level-window-rise/v1"
+        ? []
+        : channelAttacks
+          ? [0, 1].map((channel) =>
+              attackRecords.flatMap((r) => r.channels![channel]!.events),
+            )
+          : [attackRecords.flatMap((r) => r.events)];
     for (const [index, cell] of range.grid.cells.entries()) {
       const metadata = grid.cells[index]!;
       let cellValues: number[] | undefined;
       if (metadata.coveredSamples !== metadata.expectedSamples)
         metadata.reason = "insufficient-support";
-      else if (type === "level-grid/v1") {
-        const selected = level.records.filter(
+      else if (family === "sample-grid-peak-rms/v1") {
+        const selected = levelRecords.filter(
           (record) => overlap(record.support, cell) > 0,
         );
         if (
@@ -229,18 +283,52 @@ export function extractListeningFeature(
           )
         )
           metadata.reason = "straddling-level-record";
-        else
-          cellValues = [0, 1].map((channel) =>
-            Math.sqrt(
-              selected.reduce(
-                (sum, r) =>
-                  sum +
-                  r.rms[channel]! ** 2 *
-                    (r.support.endSample - r.support.startSample),
-                0,
-              ) / metadata.expectedSamples,
-            ),
-          );
+        else {
+          const means = weighted(selected, cell, (r) => [
+            r.rms[0] ** 2,
+            r.rms[1] ** 2,
+            ...(needsCross ? [r.crossMean!] : []),
+          ])!;
+          const left = means[0]!;
+          const right = means[1]!;
+          if (type === "level-grid/v1")
+            cellValues = [Math.sqrt(left), Math.sqrt(right)];
+          else if (type === "balance-grid/v1") {
+            const balance = energyBalance(left, right);
+            if (balance === null) metadata.reason = "silence";
+            else cellValues = [balance];
+          } else {
+            const stereo = deriveStereoMetrics(left, right, means[2]!);
+            if (type === "mid-side-grid/v1")
+              cellValues = [stereo.midEnergy, stereo.sideEnergy];
+            else {
+              const ratio =
+                type === "correlation-grid/v1"
+                  ? stereo.correlation
+                  : type === "mono-loss-grid/v1"
+                    ? stereo.monoLoss
+                    : stereo.sideShare;
+              if (ratio === null)
+                metadata.reason =
+                  left + right === 0 ? "silence" : "zero-denominator";
+              else cellValues = [ratio];
+            }
+          }
+        }
+      } else if (type === "stereo-bands-grid/v1") {
+        const means = weighted(spectralRecords, cell, (r) =>
+          r.stereoBands!.flatMap((band) => [
+            band.leftEnergy,
+            band.rightEnergy,
+            band.crossEnergy,
+          ]),
+        )!;
+        cellValues = [0, 3, 6].flatMap((offset) => {
+          const left = means[offset]!;
+          const right = means[offset + 1]!;
+          const stereo = deriveStereoMetrics(left, right, means[offset + 2]!);
+          return [left, right, stereo.midEnergy, stereo.sideEnergy];
+        });
       } else if (type === "centroid-grid/v1") {
         if (
           spectral.records.some(
@@ -250,24 +338,31 @@ export function extractListeningFeature(
           metadata.reason = "undefined-descriptor";
         else
           cellValues = weighted(spectral.records, cell, (r) => [r.centroidHz!]);
-      } else if (
-        type === "attack-activity-grid/v1" ||
-        type === "attack-strength-grid/v1"
-      ) {
-        const events = attacks.records
-          .flatMap((r) => r.events)
-          .filter(
-            (event) =>
-              event.sample >= cell.startSample &&
-              (event.sample < cell.endSample ||
-                (cell.endSample === observation.geometry.endSample &&
-                  event.sample === cell.endSample)),
-          );
-        cellValues = [
-          type === "attack-activity-grid/v1"
-            ? events.length
-            : events.reduce((max, event) => Math.max(max, event.strength), 0),
-        ];
+      } else if (family === "level-window-rise/v1") {
+        // A detector endpoint on the left edge belongs here, even though
+        // its input window belongs entirely to the preceding cell.
+        if (
+          channelAttacks &&
+          attacks.records.some(
+            (r) =>
+              r.support.endSample === cell.startSample &&
+              r.channels === undefined,
+          )
+        )
+          metadata.reason = "insufficient-support";
+        else
+          cellValues = eventStreams.map((stream) => {
+            const events = stream.filter(
+              (event) =>
+                event.sample >= cell.startSample &&
+                (event.sample < cell.endSample ||
+                  (cell.endSample === observation.geometry.endSample &&
+                    event.sample === cell.endSample)),
+            );
+            return definition.units === "count"
+              ? events.length
+              : events.reduce((max, event) => Math.max(max, event.strength), 0);
+          });
       } else {
         cellValues = weighted(mel!.frames, cell, (r) => r.magnitudes.flat());
       }

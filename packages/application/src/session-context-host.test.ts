@@ -966,7 +966,7 @@ async function analysisFixture() {
     .mockResolvedValue({
       entryId: "entry",
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
       reason: null,
       featureIds: [seeded.record.id],
     });
@@ -1279,6 +1279,7 @@ describe("musical analysis host", () => {
               ...frame,
               peak: [0.8, 0.7] as [number, number],
               rms: [0.5, 0.4] as [number, number],
+              crossMean: 0.1,
             })),
           ];
           break;
@@ -1289,11 +1290,25 @@ describe("musical analysis host", () => {
               ...frame,
               spectralEnergy: 2,
               centroidHz: 500 + frame.index / 3,
+              stereoBands: [0.25, 0.25, 0.5].map((energy) => ({
+                leftEnergy: energy,
+                rightEnergy: energy,
+                crossEnergy: 0,
+              })),
             })),
           ];
           break;
         case "attacks":
-          measured.attacks = [...(measured.attacks ?? []), ...chunk.records];
+          measured.attacks = [
+            ...(measured.attacks ?? []),
+            ...chunk.records.map((frame) => ({
+              ...frame,
+              channels: [
+                { events: frame.events },
+                { events: frame.events },
+              ] satisfies [object, object],
+            })),
+          ];
           break;
         case "mel-bands":
           measured["mel-bands"] = [
@@ -1381,7 +1396,7 @@ describe("musical analysis host", () => {
         feature: extractListeningFeature(type, source, aligned),
       })),
     ).flat();
-    for (const item of records.slice(0, 15)) {
+    for (const item of records.slice(0, LISTENING_FEATURE_DEFINITIONS.length)) {
       expect(item.feature.status).toBe("ready");
       expect(item.feature.values?.some((value) => value !== null)).toBe(true);
     }
@@ -1458,16 +1473,19 @@ describe("musical analysis host", () => {
       expect(encoded).toBeLessThanOrEqual(MAX_METRIC_CONTEXT_RESPONSE_BYTES);
       bytes += encoded;
       cursor = result.nextCursor ?? undefined;
-      expect(++pages).toBeLessThanOrEqual(28);
+      expect(++pages).toBeLessThanOrEqual(
+        Math.ceil((records.length * 28) / 300),
+      );
     } while (cursor);
-    expect(bytes).toBeLessThan(1800000);
+    expect(bytes / records.length).toBeLessThan(6000);
     for (const [index, item] of records.entries()) {
-      const startBeat = Math.floor(index / 15) * 4;
+      const startBeat =
+        Math.floor(index / LISTENING_FEATURE_DEFINITIONS.length) * 4;
       expect(delivered.get(`${startBeat}:${item.feature.type}`)).toEqual(
         item.feature.values ?? [],
       );
     }
-    expect(delivered.size).toBe(300);
+    expect(delivered.size).toBe(records.length);
     expect(finalBeat).toBe(80);
     expect(finalSeconds).toBeCloseTo(
       40 + aligned.startSample / aligned.sampleRate,
@@ -1534,13 +1552,15 @@ describe("musical analysis host", () => {
           ).rejects.toThrow();
         }
         if (!cursor) expect(shapeOffset).toBe(page.detail.totalItems);
-        expect(++shapePages).toBeLessThanOrEqual(4);
+        expect(++shapePages).toBeLessThanOrEqual(
+          Math.ceil(records.length / 75),
+        );
       } while (cursor);
-      expect(shapeBytes).toBeLessThan(160_000);
-      expect(shapes.size).toBe(300);
+      expect(shapeBytes / records.length).toBeLessThan(160_000 / 300);
+      expect(shapes.size).toBe(records.length);
       for (const [index, item] of records.entries()) {
         const shape = shapes.get(
-          `${Math.floor(index / 15) * 4}:${item.feature.type}`,
+          `${Math.floor(index / LISTENING_FEATURE_DEFINITIONS.length) * 4}:${item.feature.type}`,
         );
         expect(shape).toMatchObject({
           valueCount: item.feature.values!.length,
@@ -1594,8 +1614,8 @@ describe("musical analysis host", () => {
         ).rejects.toMatchObject({ code: "invalid_cursor" });
       expect(++evidencePages).toBeLessThanOrEqual(32);
     } while (cursor);
-    expect(metadata.size).toBe(15);
-    for (const item of records.slice(0, 15)) {
+    expect(metadata.size).toBe(LISTENING_FEATURE_DEFINITIONS.length);
+    for (const item of records.slice(0, LISTENING_FEATURE_DEFINITIONS.length)) {
       expect(metadata.get(item.feature.type)).toMatchObject({
         id: item.id,
         segmentId: item.segmentId,
@@ -2243,7 +2263,9 @@ describe("musical analysis host", () => {
     expect(result.action).toBe("read");
     if (result.action !== "read") throw new Error("Expected read");
     const analysis = result.analyses[0]!;
-    expect(analysis.overview).toHaveLength(15);
+    expect(analysis.overview).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
     expect(analysis.readTarget).toEqual(target);
     const rows = analysis.timeline.filter((item) => item.kind === "interval");
     expect(rows[0]).toMatchObject({
@@ -2618,7 +2640,7 @@ describe("musical analysis host", () => {
         entryId: "entry",
         status: "failed",
         reason: "quota",
-        definitionSet: "qualified-listening/v1",
+        definitionSet: "qualified-listening/v2",
         featureIds: [],
       });
       vi.spyOn(store, "listFeatures").mockResolvedValue({ items: [] });
@@ -2832,7 +2854,7 @@ describe("musical analysis host", () => {
         expect(++pages).toBeLessThan(30);
       } while (cursor);
       expect(pages).toBeGreaterThan(1);
-      expect(comparisons).toBe(300);
+      expect(comparisons).toBe(20 * LISTENING_FEATURE_DEFINITIONS.length);
       cursor = undefined;
       pages = 0;
       const received = [0, 0];
@@ -2884,7 +2906,9 @@ describe("musical analysis host", () => {
       } while (cursor);
       expect(pages).toBeGreaterThan(1);
       expect(received).toEqual(totals);
-      expect(bundledComparisons).toBe(detail ? 30 : 300);
+      expect(bundledComparisons).toBe(
+        (detail ? 2 : 20) * LISTENING_FEATURE_DEFINITIONS.length,
+      );
       const ranks = new Map<number, number>();
       cursor = undefined;
       pages = 0;
@@ -2996,7 +3020,9 @@ describe("musical analysis host", () => {
       } while (cursor);
       expect(pages).toBeGreaterThan(1);
       expect(ranks.size).toBe(20);
-      expect([...ranks.values()]).toEqual(Array(20).fill(15));
+      expect([...ranks.values()]).toEqual(
+        Array(20).fill(LISTENING_FEATURE_DEFINITIONS.length),
+      );
     },
   );
 

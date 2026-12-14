@@ -988,15 +988,17 @@ export function nativeRuntimeDocuments({
     box(fft, "nativeIO").text =
       `js ${resource("audio_listener_native_io.js")} spectrum metric-v1`;
     // Retained ABI outputs 23/24 are centroid/energy; normalize silence after storage.
+    const spectrum = retainedNativeSpectrumSource({ stereo: true });
+    const width = spectrum.retention.readbackWidth;
     documents["audio_listener_native_spectrum.gendsp"] = genDocument(
-      `${retainedNativeSpectrumSource().code}
+      `${spectrum.code}
 out23 = out24 == 0 ? 0 : out23;
-out32 = sourceClock;`,
+out${spectrum.outputs + 1} = sourceClock;`,
       7,
-      32,
+      spectrum.outputs + 1,
       { outputSpacing: 12 },
     );
-    box(fft, "energy").numoutlets = 32;
+    box(fft, "energy").numoutlets = spectrum.outputs + 1;
     add(fft, "metricSpectrumPollControl", "prepend native_spectrum_poll", 1, 1);
     add(fft, "metricNativeMessages", "prepend native_spectrum", 1, 1);
     fft.patcher.lines = fft.patcher.lines.filter(
@@ -1013,9 +1015,9 @@ out32 = sourceClock;`,
       wire("metricNativeMessages", 0, "out"),
     );
     const readback = box(fft, "measurementReadback");
-    readback.numinlets = 22;
+    readback.numinlets = width + 2;
     readback.patcher = configurationReadbackPatcher(
-      22,
+      width + 2,
       "spectrum_measurement_frame",
       2047,
       true,
@@ -1026,11 +1028,11 @@ out32 = sourceClock;`,
         patchline.destination[0] !== "measurementReadback",
     );
     fft.patcher.lines.push(
-      wire("energy", 31, "measurementReadback", 0),
-      wire("infoOrder", 0, "measurementReadback", 21),
+      wire("energy", spectrum.outputs, "measurementReadback", 0),
+      wire("infoOrder", 0, "measurementReadback", width + 1),
       wire("measurementReadback", 0, "nativeIO"),
     );
-    for (let index = 0; index < 20; index++)
+    for (let index = 0; index < width; index++)
       fft.patcher.lines.push(
         wire("energy", 11 + index, "measurementReadback", 1 + index),
       );

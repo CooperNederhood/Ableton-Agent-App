@@ -57,7 +57,7 @@ describe("bounded listening feature views", () => {
       status: "ready",
       definitionSet: LISTENING_FEATURE_DEFINITION_SET,
       reason: null,
-      featureCount: 7680,
+      featureCount: MAX_CONTEXT_FEATURES_PER_DERIVATION,
     });
     expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThan(1024);
   });

@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "session-stereo-width",
+  "fixtureId": "stereo-fixtures",
+  "requiredCapabilities": ["automation", "session-audio"],
+  "permissions": [
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-4",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-4",
+        "listenerIds.0": "$source.listenerId"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-5",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-5",
+        "listenerIds.0": "$source.listenerId"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-6",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-6",
+        "listenerIds.0": "$source.listenerId"
+      }
+    }
+  ],
+  "budget": {
+    "runMs": 660000,
+    "cleanupMs": 60000,
+    "persistenceMs": 30000
+  },
+  "steps": [
+    {
+      "id": "comprehend",
+      "message": "Listen to clip-4, clip-5 and clip-6 on audio-fixtures. Which is mono, which is wide stereo, and which has opposite polarity and cancels in mono? Give one line per clip with its name and label.",
+      "timeoutMs": 600000,
+      "assertions": [
+        {
+          "name": "stereo-answer",
+          "parameters": {
+            "clip-4": "wide",
+            "clip-5": "inverted",
+            "clip-6": "mono"
+          }
+        }
+      ]
+    }
+  ],
+  "assertions": [
+    {
+      "name": "capture-count",
+      "parameters": {
+        "expected": 3
+      }
+    },
+    {
+      "name": "native-freshness",
+      "parameters": {}
+    },
+    {
+      "name": "context",
+      "parameters": {
+        "afterRestart": false
+      }
+    },
+    {
+      "name": "unchanged",
+      "parameters": {
+        "scopes": "session-structure,source-settings,fixture-media,unrelated-playback,project-file"
+      }
+    }
+  ]
+}

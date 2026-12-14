@@ -109,18 +109,34 @@ export const metricLevelRecordSchema = z
   .strictObject({
     ...baseRecord,
     ...levelValues,
+    crossMean: z.number().finite().optional(),
   })
   .refine(rmsWithinPeak, "Linear RMS cannot exceed peak");
 export const metricSpectralRecordSchema = z
   .strictObject({
     ...baseRecord,
     spectralEnergy: z.number().finite().min(0).max(Number.MAX_SAFE_INTEGER),
+    stereoBands: z
+      .array(
+        z.strictObject({
+          leftEnergy: z.number().finite().nonnegative(),
+          rightEnergy: z.number().finite().nonnegative(),
+          crossEnergy: z.number().finite(),
+        }),
+      )
+      .length(3)
+      .optional(),
     centroidHz: z.number().finite().min(0).max(24_000).nullable(),
   })
   .refine(
     (v) => (v.spectralEnergy === 0) === (v.centroidHz === null),
     "Zero spectral energy is valid silence; missing frames are not zero energy",
   );
+const attackEvent = z.strictObject({
+  sample,
+  strength: z.number().finite().min(0).max(MAX_METRIC_ATTACK_STRENGTH_DB),
+});
+const channelAttacks = z.strictObject({ events: z.array(attackEvent).max(1) });
 export const metricAttackRecordSchema = z.strictObject({
   ...baseRecord,
   // Sufficient detector input from the independently retained 100ms accumulator,
@@ -129,14 +145,8 @@ export const metricAttackRecordSchema = z.strictObject({
   inputLevel: inputLevelSchema,
   // Support is [start,end); sample is the detector's end-of-window timestamp,
   // not a claim that the physical transient began at this sample.
-  events: z
-    .array(
-      z.strictObject({
-        sample,
-        strength: z.number().finite().min(0).max(MAX_METRIC_ATTACK_STRENGTH_DB),
-      }),
-    )
-    .max(512),
+  events: z.array(attackEvent).max(512),
+  channels: z.tuple([channelAttacks, channelAttacks]).optional(),
 });
 
 const levelMetric = z.strictObject({
@@ -212,6 +222,7 @@ const attackInputRecordSchema = z.strictObject({
 export function deriveMetricAttackEvents(
   records: readonly MetricAttackInputRecord[],
   algorithm: MetricAttackAlgorithm,
+  channel?: 0 | 1,
 ): MetricAttackEvent[] {
   if (records.length > 300) throw new RangeError("metric_attack_prefix_limit");
   const settings = metricAttackAlgorithmSchema.parse(algorithm);
@@ -236,13 +247,13 @@ export function deriveMetricAttackEvents(
     ) {
       throw new RangeError("invalid_metric_attack_input_prefix");
     }
-    const level = Math.max(
-      ...window.inputLevel.rms.map((rms) =>
-        rms <= 10 ** (ATTACK_FLOOR_DBFS / 20)
-          ? ATTACK_FLOOR_DBFS
-          : 20 * Math.log10(rms),
-      ),
+    const levels = window.inputLevel.rms.map((rms) =>
+      rms <= 10 ** (ATTACK_FLOOR_DBFS / 20)
+        ? ATTACK_FLOOR_DBFS
+        : 20 * Math.log10(rms),
     );
+    const level =
+      channel === undefined ? Math.max(...levels) : levels[channel]!;
     const rise = level - previousLevel;
     if (rise <= 0) riseHasAttack = false;
     if (
@@ -779,6 +790,31 @@ export const metricAudioObservationSchema = body.superRefine((value, ctx) => {
         metrics.attacks.records,
         metrics.attacks.algorithm,
       );
+      if (metrics.attacks.records.some((record) => record.channels)) {
+        for (const channel of [0, 1] as const) {
+          const expected = new Map(
+            deriveMetricAttackEvents(
+              metrics.attacks.records,
+              metrics.attacks.algorithm,
+              channel,
+            ).map((event) => [event.sample, event.strength]),
+          );
+          for (const record of metrics.attacks.records) {
+            if (!record.channels) continue;
+            const actual = record.channels[channel].events[0];
+            const strength = expected.get(record.support.endSample);
+            if (
+              strength === undefined
+                ? actual !== undefined
+                : actual?.sample !== record.support.endSample ||
+                  !metricAttackStrengthMatches(actual.strength, strength)
+            )
+              issue(
+                "Channel attack events must match the retained channel levels",
+              );
+          }
+        }
+      }
     } catch (cause) {
       if (!(cause instanceof RangeError) && !(cause instanceof z.ZodError))
         throw cause;

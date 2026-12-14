@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import {
   LISTENING_FEATURE_DEFINITIONS,
+  MAX_CONTEXT_FEATURES_PER_DERIVATION,
   metricAudioObservationSchema,
   createMetricObservationReportRows,
   pitchTimelineSchema,
@@ -914,10 +915,10 @@ function buildFixture(
           derivations: [
             {
               entryId: sources[1]!.contextId,
-              definitionSet: "qualified-listening/v1",
+              definitionSet: "qualified-listening/v2",
               status: "ready",
               reason: null,
-              featureCount: 15,
+              featureCount: LISTENING_FEATURE_DEFINITIONS.length,
             },
           ],
         },
@@ -3103,7 +3104,7 @@ describe("bounded independent feature search oracle", () => {
       },
     ],
     [
-      "incomplete fifteen-definition catalog",
+      "incomplete qualified feature catalog",
       (turns: TurnEvidence[]) => {
         const catalog = result(turns[1]!, "feature-definitions");
         catalog.definitions = (
@@ -3306,7 +3307,7 @@ describe("bounded independent feature search oracle", () => {
           result(turns[1]!, "derive-features").derivations as {
             featureCount: number;
           }[]
-        )[0]!.featureCount = 7681;
+        )[0]!.featureCount = MAX_CONTEXT_FEATURES_PER_DERIVATION + 1;
       },
     ],
     [

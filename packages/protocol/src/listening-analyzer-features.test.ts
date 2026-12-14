@@ -226,6 +226,14 @@ describe("qualified analyzer feature arithmetic", () => {
         expect(feature.status).toBe("ready");
         expect(feature.values![1]).toBeNull();
         expect(feature.channelSupport).toEqual([[[0, 8192]], []]);
+        const swapped = fixture({ shape: () => [absent, healthyShape] });
+        expect(
+          compareListeningFeatures(
+            feature,
+            extractListeningFeature(type, swapped.observation),
+            { left: "left", right: "right" },
+          ),
+        ).toMatchObject({ distance: 0 });
         expect(feature.channelReasons![1]).toBe(
           state === "undefined"
             ? "undefined-descriptor"

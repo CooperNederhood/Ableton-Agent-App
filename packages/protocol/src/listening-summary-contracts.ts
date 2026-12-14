@@ -16,6 +16,14 @@ export const listeningFeatureTypeSchema = z.enum([
   "flatness-summary/v1",
   "spread-summary/v1",
   "rolloff-summary/v1",
+  "channel-attack-activity-grid/v1",
+  "channel-attack-strength-grid/v1",
+  "balance-grid/v1",
+  "mid-side-grid/v1",
+  "correlation-grid/v1",
+  "side-share-grid/v1",
+  "mono-loss-grid/v1",
+  "stereo-bands-grid/v1",
 ]);
 export type ListeningFeatureType = z.infer<typeof listeningFeatureTypeSchema>;
 
@@ -28,7 +36,10 @@ export const analysisRangeSchema = z
 const relationshipEvidenceSchema = z.strictObject({
   action: z.literal("read"),
   range: analysisRangeSchema,
-  featureTypes: z.array(listeningFeatureTypeSchema).min(1).max(15),
+  featureTypes: z
+    .array(listeningFeatureTypeSchema)
+    .min(1)
+    .max(listeningFeatureTypeSchema.options.length),
 });
 const relationshipBase = {
   version: z.literal(1),
@@ -36,6 +47,22 @@ const relationshipBase = {
   evidence: z.array(relationshipEvidenceSchema).min(1).max(4),
 };
 export const featureRelationshipSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...relationshipBase,
+    kind: z.literal("stereo-modulation"),
+    metric: z.enum(["balance", "sideShare"]),
+    periodBeats: z.number().positive(),
+  }),
+  z.strictObject({
+    ...relationshipBase,
+    kind: z.literal("stereo-switching"),
+    startsOn: z.enum(["left", "right"]),
+    switchIntervalBeats: z.number().positive(),
+    switches: z.number().int().positive(),
+    alternatingAttacks: z.boolean().nullable(),
+    repeatedSpectrum: z.boolean().nullable(),
+    decaying: z.boolean(),
+  }),
   z.strictObject({
     ...relationshipBase,
     kind: z.literal("repeated-attack-spacing"),
@@ -49,17 +76,37 @@ export const featureRelationshipSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...relationshipBase,
     kind: z.literal("local-change"),
-    metric: z.enum(["attackCount", "rmsAmplitude", "centroidHz"]),
+    metric: z.enum([
+      "attackCount",
+      "rmsAmplitude",
+      "centroidHz",
+      "balance",
+      "sideShare",
+    ]),
     before: z.number(),
     after: z.number(),
   }),
 ]);
 const summarySeries = z.array(z.number().nonnegative().nullable()).max(2048);
+const stereoImage = z.strictObject({
+  balance: z.number().min(-1).max(1).nullable(),
+  correlation: z.number().min(-1).max(1).nullable(),
+  sideShare: z.number().min(0).max(1).nullable(),
+  monoLoss: z.number().min(0).max(1).nullable(),
+});
 /**
  * The musical content of a listening summary: what an explicit listen returns
  * for a stored capture and what a monitor attaches to a pattern it heard.
  */
 export const listeningSummaryContentSchema = z.strictObject({
+  stereo: stereoImage
+    .extend({
+      rms: z.tuple([z.number().nonnegative(), z.number().nonnegative()]),
+      bands: z
+        .strictObject({ low: stereoImage, mid: stereoImage, high: stereoImage })
+        .nullable(),
+    })
+    .optional(),
   grid: z
     .strictObject({
       startBeat: z.number().nonnegative(),
@@ -91,7 +138,7 @@ export const listeningSummaryContentSchema = z.strictObject({
       "Zero-based bins start at startBeat; the first has width firstBinBeats, subsequent bins have width stepBeats except the last is clipped at the read target end. Attacks are sparse [bin, count]; unlisted bins are zero only inside attackCoverage [first bin, exclusive end] runs. Null means incomplete or unavailable support. RMS is linear stereo aggregate; coarser bins report duration-weighted means of native values and summed attack counts.",
     ),
   peakAmplitude: z.number().nonnegative().nullable(),
-  featureRelationships: z.array(featureRelationshipSchema).max(8),
+  featureRelationships: z.array(featureRelationshipSchema).max(10),
   candidateChecks: z
     .array(
       z.strictObject({

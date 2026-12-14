@@ -17,8 +17,19 @@ fabricated. Session and ordinary v1 observations remain limited to 30 seconds.
   64-slot stores. `metric_record_ack` releases only the exact owner/family/
   sequence handed to the bounded Node sink. Unacknowledged exhaustion fails
   explicitly without overwriting existing slots. This is not a storage ACK.
+- The level ring uses the count slot for the signed sum of simultaneous L/R
+  products. The reader gets the sample count from the support endpoints and
+  publishes `crossMean` in linear amplitude squared. The separate 100 ms ring
+  still carries both channel levels; aggregate, left and right rise detectors
+  share the configured threshold and spacing but maintain independent state.
+- Each retained FFT slot includes left and right power and real cross-power
+  (`Lre * Rre + Lim * Rim`) summed over bins below 250 Hz, from 250 to below
+  2000 Hz, and from 2000 Hz through Nyquist. These use the centroid's unscaled
+  one-sided bins. The 128-slot Gen ring stores 19 doubles per slot including
+  headers; the 29-cell readback includes FIFO bookends. Diagnostic and cleanup
+  receipts omit the nine band values after full-slot validation.
 - Continuous reducers deliver canonical records through `onRecord`, retain one
-  last record/fingerprint per family, and preserve the attack detector and FFT
+  last record/fingerprint per family, and preserve the attack detectors and FFT
   phase across batches. `finalizeStream` returns bounded collector accounting,
   never a v1 observation or a whole-pass projection.
 - Mel/pitch/spectral-shape handoffs have bounded streaming sinks and explicit

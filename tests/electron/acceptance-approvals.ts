@@ -184,13 +184,20 @@ export class ScopedApprovalPolicy {
           rule.sourceId &&
           rule.action === "play-session-and-listen" &&
           selected &&
-          "midi" in selected
+          "facts" in selected
         ) {
-          const settings = selected.midi.source.settings;
-          const start = settings.looping
-            ? settings.loopStart
-            : settings.startMarker;
-          const end = settings.looping ? settings.loopEnd : settings.endMarker;
+          const settings =
+            "midi" in selected ? selected.midi.source.settings : undefined;
+          const start = !settings
+            ? 0
+            : settings.looping
+              ? settings.loopStart
+              : settings.startMarker;
+          const end = !settings
+            ? selected.facts.activeLengthBeats
+            : settings.looping
+              ? settings.loopEnd
+              : settings.endMarker;
           if (
             typeof start === "number" &&
             typeof end === "number" &&

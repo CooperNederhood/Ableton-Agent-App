@@ -310,6 +310,8 @@ test("running clock acquisition cannot reuse a previous owner's tempo", () => {
   );
 });
 
+const evidenceRow = (bank) => [...bank.slice(1, 17), ...bank.slice(-5, -1)];
+
 function deliverOne(f) {
   f.advance();
   assert.equal(f.poll(), false);
@@ -447,7 +449,7 @@ test("FFT phase provenance carries actual readout bookends, not the retained fra
     "spectrum-acquisition",
     EPOCH,
     f.frame[0],
-    f.frame[21],
+    f.frame.at(-1),
     firstEnd,
   ]);
   assert.notEqual(witness[4], firstEnd);
@@ -516,7 +518,7 @@ function disabled(f) {
   const actual = f.advance();
   assert.equal(f.poll(), true);
   assert.equal(f.evidence().status, "completed");
-  assert.deepEqual(f.evidence().receipt.value.raw, actual.slice(1, -1));
+  assert.deepEqual(f.evidence().receipt.value.raw, evidenceRow(actual));
   return actual;
 }
 
@@ -559,7 +561,7 @@ for (const [first, last, expected] of [
     f.begin();
     const row = [...f.advance()];
     row[0] = first;
-    row[21] = last;
+    row[30] = last;
     assert.equal(f.poll(row), false);
     const packet = f.packets.find((p) => p[2] === "spectrum-input-rejection");
     assert.deepEqual(packet.slice(0, 6), [
@@ -576,7 +578,7 @@ for (const [first, last, expected] of [
     assert.equal(f.io.retentionReader.stats().accepted, 0);
     const second = [...row];
     second[0] = NaN;
-    second[21] = Infinity;
+    second[30] = Infinity;
     f.poll(second);
     f.request("failed");
     acquire(f);
@@ -622,7 +624,7 @@ test("advancing FFT counter bookends discard the acquisition without admitting o
   const row = f.advance();
   const controls = f.controls.length;
   const torn = [...row];
-  torn[21] += 64;
+  torn[30] += 64;
   assert.equal(f.poll(torn), false);
   assert.equal(f.io.spectrumInputFailure, false);
   assert.equal(f.io.retentionReader.stats().state, "started");
@@ -648,7 +650,7 @@ test("actual Max FFT selector discards torn readout and recovers with the execut
   c.begin(GENERATION, EPOCH, 48000);
   const row = f.advance();
   const torn = [...row];
-  torn[21] += 64;
+  torn[30] += 64;
   const controlCount = controls.length;
   assert.equal(c.spectrum_measurement_frame(...torn), false);
   assert.equal(c.nativeIO.spectrumInputFailure, false);
@@ -665,10 +667,10 @@ for (const corruption of ["backwards-bookend", "regressing-cohort"])
     f.begin();
     deliverOne(f);
     const row = [...f.frame];
-    if (corruption === "backwards-bookend") row[21]--;
+    if (corruption === "backwards-bookend") row[30]--;
     else {
       row[0] -= 64;
-      row[21] += 64;
+      row[30] += 64;
     }
     assert.equal(f.poll(row), false);
     assert.equal(f.io.spectrumInputFailure, true);
@@ -688,14 +690,14 @@ for (const outcome of ["complete", "failed", "cancelled"])
     f.request(outcome);
     const controls = f.controls.length;
     const watermark = [...f.advance()];
-    watermark[21] += 64;
+    watermark[30] += 64;
     assert.equal(f.poll(watermark), false);
     assert.equal(f.evidence().status, "pending");
     assert.equal(f.evidence().stopWatermark, null);
     assert.equal(f.controls.length, controls);
     acquire(f);
     const receipt = [...f.advance()];
-    receipt[21] += 64;
+    receipt[30] += 64;
     assert.equal(f.poll(receipt), false);
     assert.equal(f.evidence().status, "pending");
     assert.equal(f.evidence().receipt.available, false);
@@ -712,7 +714,7 @@ test("continually advancing FFT acquisitions still expire the original cleanup d
   deliverOne(f);
   f.request();
   const torn = [...f.advance()];
-  torn[21] += 64;
+  torn[30] += 64;
   assert.equal(f.poll(torn), false);
   assert.equal(f.evidence().deadlineMs, 100);
   f.setTime(101);
@@ -750,7 +752,7 @@ for (const rate of [44100, 48000])
       f.setTime(20);
       const captured = acquire(f);
       const watermark = f.evidence().watermarkReceipt.value;
-      assert.deepEqual(watermark.raw, captured.slice(1, -1));
+      assert.deepEqual(watermark.raw, evidenceRow(captured));
       assert.equal(watermark.nativeSourceCounter, captured[0]);
       assert.equal(watermark.observedHostReceiptMs, 20);
       assert.equal(watermark.raw[1], EPOCH);
@@ -853,7 +855,7 @@ test("active malformed FIFO ownership is shared corruption, not a local metric-v
   f.begin();
   deliverOne(f);
   const row = [...f.advance()];
-  row[4] = row[18] = Number.NaN;
+  row[4] = row[27] = Number.NaN;
   assert.equal(f.poll(row), false);
   assert.equal(f.io.retentionReader.stats().accepted, 1);
   assert.equal(
@@ -880,11 +882,11 @@ for (const phase of ["acquiring", "disabled"])
       f.request();
       if (phase === "disabled") acquire(f);
       const row = [...f.advance()];
-      if (corruption === "counter") row[21]--;
-      if (corruption === "nan") row[0] = row[21] = Number.NaN;
-      if (corruption === "fractional") row[0] = row[21] = row[0] + 0.5;
-      if (corruption === "foreign") row[2] = row[20] = EPOCH + 1;
-      if (corruption === "footer") row[19]++;
+      if (corruption === "counter") row[30]--;
+      if (corruption === "nan") row[0] = row[30] = Number.NaN;
+      if (corruption === "fractional") row[0] = row[30] = row[0] + 0.5;
+      if (corruption === "foreign") row[2] = row[29] = EPOCH + 1;
+      if (corruption === "footer") row[28]++;
       if (corruption === "abi") row[1] = 9;
       if (corruption === "arity") row.pop();
       if (corruption === "body") row[phase === "disabled" ? 11 : 3] = 0.5;
@@ -1172,9 +1174,9 @@ test("receipts are fixed-size immutable slots and explicit getters never refresh
 });
 
 test("executed counter tap preserves all production Gen outputs and crosses split-counter carry exactly", () => {
-  const source = retainedNativeSpectrumSource();
+  const source = retainedNativeSpectrumSource({ stereo: true });
   const plain = genModel(source.code, source.outputs);
-  const tapped = genModel(`${source.code}\nout32 = sourceClock;`, 32);
+  const tapped = genModel(`${source.code}\nout41 = sourceClock;`, 41);
   for (let n = 0; n < 4096; n++) {
     const counter = 1048576 - 2048 + n;
     const args = [
@@ -1187,8 +1189,8 @@ test("executed counter tap preserves all production Gen outputs and crosses spli
       Math.floor(counter / 1048576),
     ];
     const actual = tapped.step(...args);
-    assert.deepEqual(actual.slice(0, 31), plain.step(...args));
-    assert.equal(actual[31], counter);
+    assert.deepEqual(actual.slice(0, 40), plain.step(...args));
+    assert.equal(actual[40], counter);
   }
 });
 
@@ -1261,8 +1263,8 @@ test("single new Max entry owns real numeric banks and the explicit evidence/tic
   c.spectrum_cleanup_evidence(GENERATION, EPOCH);
   const evidence = JSON.parse(packets.at(-1)[1]);
   assert.equal(packets.at(-1)[0], "native_metric_spectrum_cleanup");
-  assert.deepEqual(evidence.watermarkReceipt.value.raw, watermark.slice(1, -1));
-  assert.deepEqual(evidence.receipt.value.raw, zero.slice(1, -1));
+  assert.deepEqual(evidence.watermarkReceipt.value.raw, evidenceRow(watermark));
+  assert.deepEqual(evidence.receipt.value.raw, evidenceRow(zero));
   assert.equal(
     evidence.watermarkReceipt.value.nativeSourceCounter,
     watermark[0],

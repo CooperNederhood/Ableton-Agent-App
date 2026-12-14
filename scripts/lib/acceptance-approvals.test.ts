@@ -517,6 +517,18 @@ describe("reviewed scoped approvals", () => {
         ...captureRequest,
         arguments: { ...arguments_, maximumDurationMs: 900_000 },
       };
+      const audio = { ...source, facts: { activeLengthBeats: 4 } };
+      for (const durationBeats of [4, 8]) {
+        expect(
+          new ScopedApprovalPolicy([captureRule]).decide(
+            { ...captureRequest, arguments: { ...arguments_, durationBeats } },
+            owner,
+            audio,
+            "listen",
+            { a: audio },
+          ),
+        ).toBe(namedSource && durationBeats === 4);
+      }
       expect(
         policy.decide(
           {

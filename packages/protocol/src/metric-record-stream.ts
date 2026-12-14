@@ -439,6 +439,34 @@ export const metricRecordChunkSchema = z
   });
 export type MetricRecordChunk = z.infer<typeof metricRecordChunkSchema>;
 
+const detectorState = z.strictObject({
+  previousLevelDb: z
+    .number()
+    .finite()
+    .min(-120)
+    .max(MAX_METRIC_ATTACK_STRENGTH_DB - 120),
+  lastAttackSample:
+    metricContinuousListeningGeometrySchema.shape.startSample.nullable(),
+  riseHasAttack: z.boolean(),
+});
+type DetectorState = z.infer<typeof detectorState>;
+
+function initialDetectorState(): DetectorState {
+  return {
+    previousLevelDb: -120,
+    lastAttackSample: null,
+    riseHasAttack: false,
+  };
+}
+
+function matchesDetector(a: DetectorState, b: DetectorState): boolean {
+  return (
+    a.lastAttackSample === b.lastAttackSample &&
+    a.riseHasAttack === b.riseHasAttack &&
+    metricAttackStrengthMatches(a.previousLevelDb, b.previousLevelDb)
+  );
+}
+
 export const metricRecordStreamMetricStateSchema = z.strictObject({
   metric: metricObservationMetricSchema,
   nextChunkSequence: count,
@@ -449,16 +477,9 @@ export const metricRecordStreamMetricStateSchema = z.strictObject({
   lastDigest: metricRecordDigestSchema,
   lastRecordEndSample:
     metricContinuousListeningGeometrySchema.shape.startSample.nullable(),
-  attackReplay: z
-    .strictObject({
-      previousLevelDb: z
-        .number()
-        .finite()
-        .min(-120)
-        .max(MAX_METRIC_ATTACK_STRENGTH_DB - 120),
-      lastAttackSample:
-        metricContinuousListeningGeometrySchema.shape.startSample.nullable(),
-      riseHasAttack: z.boolean(),
+  attackReplay: detectorState
+    .extend({
+      channels: z.tuple([detectorState, detectorState]),
     })
     .nullable(),
 });
@@ -790,9 +811,8 @@ export async function createMetricRecordStreamState(
       attackReplay:
         metric === "attacks"
           ? {
-              previousLevelDb: -120,
-              lastAttackSample: null,
-              riseHasAttack: false,
+              ...initialDetectorState(),
+              channels: [initialDetectorState(), initialDetectorState()],
             }
           : null,
     })),
@@ -1019,36 +1039,45 @@ export async function acceptMetricRecordChunk(
       definition.metric === "attacks" ? definition.algorithm : null;
     if (chunk.records.length !== 0 && algorithm === null)
       throw new Error("metric_stream_attack_algorithm_missing");
-    const replay = previous.attackReplay!;
     for (const record of chunk.records) {
-      const level = Math.max(
-        ...record.inputLevel.rms.map((rms) =>
-          rms <= 10 ** (-120 / 20) ? -120 : 20 * Math.log10(rms),
-        ),
+      const levels = record.inputLevel.rms.map((rms) =>
+        rms <= 10 ** (-120 / 20) ? -120 : 20 * Math.log10(rms),
       );
-      const rise = level - replay.previousLevelDb;
-      if (rise <= 0) replay.riseHasAttack = false;
-      const detects =
-        !replay.riseHasAttack &&
-        level > -120 &&
-        rise > 0 &&
-        rise >= algorithm!.thresholdDb &&
-        (replay.lastAttackSample === null ||
-          record.support.endSample - replay.lastAttackSample >=
-            algorithm!.minSpacingSamples);
-      if (
-        detects
-          ? record.events.length !== 1 ||
-            record.events[0]!.sample !== record.support.endSample ||
-            !metricAttackStrengthMatches(record.events[0]!.strength, rise)
-          : record.events.length !== 0
-      )
-        throw new Error("metric_stream_attack_replay_mismatch");
-      if (detects) {
-        replay.lastAttackSample = record.support.endSample;
-        replay.riseHasAttack = true;
-      }
-      replay.previousLevelDb = level;
+      const verify = (
+        replay: DetectorState,
+        level: number,
+        events: typeof record.events | undefined,
+      ) => {
+        const rise = level - replay.previousLevelDb;
+        if (rise <= 0) replay.riseHasAttack = false;
+        const detects =
+          !replay.riseHasAttack &&
+          level > -120 &&
+          rise > 0 &&
+          rise >= algorithm!.thresholdDb &&
+          (replay.lastAttackSample === null ||
+            record.support.endSample - replay.lastAttackSample >=
+              algorithm!.minSpacingSamples);
+        if (
+          events &&
+          (detects
+            ? events.length !== 1 ||
+              events[0]!.sample !== record.support.endSample ||
+              !metricAttackStrengthMatches(events[0]!.strength, rise)
+            : events.length !== 0)
+        )
+          throw new Error("metric_stream_attack_replay_mismatch");
+        if (detects) {
+          replay.lastAttackSample = record.support.endSample;
+          replay.riseHasAttack = true;
+        }
+        replay.previousLevelDb = level;
+      };
+      const replay = previous.attackReplay!;
+      verify(replay, Math.max(...levels), record.events);
+      replay.channels.forEach((state, i) =>
+        verify(state, levels[i]!, record.channels?.[i]?.events),
+      );
     }
   }
   if (
@@ -1149,13 +1178,10 @@ export async function verifyMetricRecordStreamManifest(
           prefix.attackReplay
         ) {
           return (
-            item.attackReplay.lastAttackSample !==
-              prefix.attackReplay.lastAttackSample ||
-            item.attackReplay.riseHasAttack !==
-              prefix.attackReplay.riseHasAttack ||
-            !metricAttackStrengthMatches(
-              item.attackReplay.previousLevelDb,
-              prefix.attackReplay.previousLevelDb,
+            !matchesDetector(item.attackReplay, prefix.attackReplay) ||
+            item.attackReplay.channels.some(
+              (state, i) =>
+                !matchesDetector(state, prefix.attackReplay!.channels[i]!),
             )
           );
         }

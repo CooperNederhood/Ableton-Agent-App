@@ -24,18 +24,19 @@ export function sourceStoppedAtZero(
 export function sourceStoppedAtPosition(
   source: Pick<InspectSessionListeningSourceResult, "before" | "after">,
   expectedBeat: number,
-  rememberedTargetSlot?: number,
+  rememberedSlot?: number,
+  targetSlot = rememberedSlot,
 ): boolean {
   const remembered =
-    Number.isInteger(rememberedTargetSlot) &&
-    rememberedTargetSlot! >= 0 &&
-    rememberedTargetSlot! <= 255 &&
+    Number.isInteger(rememberedSlot) &&
+    rememberedSlot! >= 0 &&
+    rememberedSlot! <= 255 &&
     [source.before, source.after].every(
       (state) =>
-        state.targetPlaying === true &&
-        state.playingSlotIndex === rememberedTargetSlot,
+        state.targetPlaying === (targetSlot === rememberedSlot) &&
+        state.playingSlotIndex === rememberedSlot,
     );
-  if (rememberedTargetSlot !== undefined && !remembered) return false;
+  if (rememberedSlot !== undefined && !remembered) return false;
   return (
     Number.isFinite(expectedBeat) &&
     expectedBeat >= 0 &&
@@ -179,6 +180,7 @@ export function sessionStructureFingerprint(
 export function unrelatedPlaybackFingerprint(
   snapshot: DesktopLiveSetSnapshot,
   allowedClipIds: readonly string[] = [],
+  displacedClipId?: string,
 ): string {
   if (
     !snapshot.sessionClips ||
@@ -192,7 +194,14 @@ export function unrelatedPlaybackFingerprint(
       JSON.stringify(
         snapshot.sessionClips
           .filter((clip) => !allowedClipIds.includes(clip.id))
-          .map(({ id, status }) => ({ id, status }))
+          .map(({ id, status }) => ({
+            id,
+            // Launching a Session clip necessarily displaces a remembered clip on its track.
+            status:
+              id === displacedClipId && status === "playing"
+                ? "stopped"
+                : status,
+          }))
           .sort((a, b) => a.id.localeCompare(b.id)),
       ),
     )

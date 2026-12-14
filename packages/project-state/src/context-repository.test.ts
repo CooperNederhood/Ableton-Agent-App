@@ -23,6 +23,7 @@ import {
 } from "@ableton-agent/protocol/testing";
 import {
   createMetricObservationReportRows,
+  LISTENING_FEATURE_DEFINITIONS,
   metricAudioObservationSchema,
   compareListeningFeatures,
   contextFeatureSchema,
@@ -2654,9 +2655,11 @@ describe("phase 1 derived context features", () => {
     const state = await store.getFeatureDerivation(value.entries[0]!.id);
     expect(state).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
-    expect(state!.featureIds).toHaveLength(15);
+    expect(state!.featureIds).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
     const feature = await store.getFeature(state!.featureIds[0]!);
     expect(feature).toMatchObject({
       entryId: value.entries[0]!.id,
@@ -2704,7 +2707,7 @@ describe("phase 1 derived context features", () => {
     ).toEqual(sourceBytes);
     expect(
       after.exec("SELECT COUNT(*) FROM context_features")[0]!.values,
-    ).toEqual([[15]]);
+    ).toEqual([[LISTENING_FEATURE_DEFINITIONS.length]]);
     after.close();
     const names = events.map((event) => event.name);
     expect(names.indexOf("context.publish.completed")).toBeLessThan(
@@ -2863,7 +2866,7 @@ describe("phase 1 derived context features", () => {
     const spectrumState = await store.getFeatureDerivation("entry:spectrum:0");
     expect(spectrumState).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
     expect(
       (await store.getFeature(spectrumState!.featureIds[0]!))?.feature,
@@ -3419,9 +3422,11 @@ describe("stored feature catalog persistence", () => {
     const state = await initial.getFeatureDerivation("entry:pitch-a:0");
     expect(state).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
-    expect(state!.featureIds).toHaveLength(15);
+    expect(state!.featureIds).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
     const pitch = (
       await initial.listFeatures({
         entryId: "entry:pitch-a:0",
@@ -3466,7 +3471,7 @@ describe("stored feature catalog persistence", () => {
     ).toEqual([]);
   });
 
-  it("leaves stored-ten definitions and bytes untouched until explicit fifteen-type upgrade", async () => {
+  it("leaves stored-ten definitions and bytes untouched until explicit catalog upgrade", async () => {
     const path = await diskPath();
     const initial = await openSessionContextStore({ ...ownership, path });
     await initial.appendPass(analyzerPublication("old-ten"));
@@ -3477,7 +3482,7 @@ describe("stored feature catalog persistence", () => {
     const source = database.exec("SELECT payload FROM context_entries")[0]!
       .values;
     database.run(
-      "DELETE FROM context_features WHERE feature_type IN ('pitch-grid/v1','pitch-confidence-summary/v1','flatness-summary/v1','spread-summary/v1','rolloff-summary/v1')",
+      "DELETE FROM context_features WHERE feature_type NOT IN ('peak-summary/v1','level-grid/v1','spectral-energy-summary/v1','centroid-grid/v1','attack-activity-grid/v1','attack-strength-grid/v1','mel-shape/v1','mel-grid/v1','mel-region-summary/v1','mel-ratio-summary/v1')",
     );
     for (const [id, payload] of database.exec(
       "SELECT id,payload FROM context_features",
@@ -3536,10 +3541,10 @@ describe("stored feature catalog persistence", () => {
     stores.push(upgrade);
     const state = await upgrade.deriveFeatures("entry:old-ten:0");
     expect(state).toMatchObject({
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
       status: "ready",
     });
-    expect(state.featureIds).toHaveLength(15);
+    expect(state.featureIds).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect(
       oldState.featureIds.every((id) => state.featureIds.includes(id)),
     ).toBe(true);
@@ -3565,9 +3570,11 @@ describe("stored feature catalog persistence", () => {
     const ready = await initial.getFeatureDerivation("entry:large-status:0");
     expect(ready).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
-    expect(ready!.featureIds).toHaveLength(960);
+    expect(ready!.featureIds).toHaveLength(
+      64 * LISTENING_FEATURE_DEFINITIONS.length,
+    );
     expect(Buffer.byteLength(JSON.stringify(ready))).toBeGreaterThan(32 * 1024);
     await initial.close();
     const sql = await loadSqlJs();
@@ -3665,11 +3672,15 @@ describe("stored feature catalog persistence", () => {
     expect((await resumed.listFeatures()).items).toHaveLength(1);
     const upgraded = await resumed.deriveFeatures("entry:metric:0");
     expect(upgraded).toMatchObject({
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
       status: "ready",
     });
-    expect(upgraded.featureIds).toHaveLength(15);
-    expect((await resumed.listFeatures()).items).toHaveLength(15);
+    expect(upgraded.featureIds).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
+    expect((await resumed.listFeatures({ limit: 100 })).items).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
     await resumed.close();
     const final = new sql.Database(await readFile(path));
     expect(
@@ -3697,9 +3708,11 @@ describe("stored feature catalog persistence", () => {
     const state = await store.getFeatureDerivation("entry:aligned:0");
     expect(state).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
-    expect(state!.featureIds).toHaveLength(30);
+    expect(state!.featureIds).toHaveLength(
+      2 * LISTENING_FEATURE_DEFINITIONS.length,
+    );
     const levels = await store.listFeatures({
       entryId: "entry:aligned:0",
       featureType: "level-grid/v1",
@@ -3776,7 +3789,7 @@ describe("stored feature catalog persistence", () => {
     expect(
       (await resumed.listFeatures({ entryId: "entry:other:0", limit: 100 }))
         .items,
-    ).toHaveLength(30);
+    ).toHaveLength(2 * LISTENING_FEATURE_DEFINITIONS.length);
   });
 
   it("retains fractional 3/4 partials and short ranges without inventing sub-record RMS", async () => {
@@ -3787,7 +3800,9 @@ describe("stored feature catalog persistence", () => {
     });
     await store.appendPass(value);
     const state = await store.getFeatureDerivation("entry:fractional:0");
-    expect(state!.featureIds).toHaveLength(45);
+    expect(state!.featureIds).toHaveLength(
+      3 * LISTENING_FEATURE_DEFINITIONS.length,
+    );
     const features = await store.listFeatures({
       entryId: "entry:fractional:0",
       featureType: "level-grid/v1",
@@ -3969,11 +3984,13 @@ describe("stored feature catalog persistence", () => {
     const state = await store.getFeatureDerivation("entry:metric:0");
     expect(state).toMatchObject({
       status: "ready",
-      definitionSet: "qualified-listening/v1",
+      definitionSet: "qualified-listening/v2",
     });
-    expect(state!.featureIds).toHaveLength(15);
-    const inventory = await store.listFeatures();
-    expect(inventory.items).toHaveLength(15);
+    expect(state!.featureIds).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
+    const inventory = await store.listFeatures({ limit: 100 });
+    expect(inventory.items).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect(revalidate).toHaveBeenCalledTimes(1);
     expect(
       inventory.items
@@ -4171,8 +4188,11 @@ describe("feature source snapshot attribution", () => {
       freshness: { status: "historical" },
     });
     expect((await store.listFeatures()).items).toEqual([]);
-    const historical = await store.listFeatures({ includeHistorical: true });
-    expect(historical.items).toHaveLength(15);
+    const historical = await store.listFeatures({
+      includeHistorical: true,
+      limit: 100,
+    });
+    expect(historical.items).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect(
       historical.items.every(
         (feature) =>

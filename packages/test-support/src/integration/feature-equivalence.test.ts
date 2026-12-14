@@ -9,6 +9,7 @@ import {
 } from "@ableton-agent/protocol";
 import { withSyntheticAnalyzerTimelines } from "@ableton-agent/protocol/testing";
 import { melSmokeFixture } from "./mel-smoke-test-support.js";
+import { addStereoMeasurements } from "./feature-equivalence-test-support.js";
 import {
   verifyStoredFeatureEquivalence,
   measureStoredFeatureDifferences,
@@ -16,10 +17,15 @@ import {
   type FeatureEquivalenceTolerances,
 } from "./feature-equivalence.js";
 
-function sequence(side: "session" | "arrangement", measures = 1) {
+function sequence(
+  side: "session" | "arrangement",
+  measures = 1,
+  stereo = false,
+) {
   const observation = withSyntheticAnalyzerTimelines(
     melSmokeFixture().observation,
   );
+  if (stereo) addStereoMeasurements(observation);
   const coordinate: ContextSegment["coordinate"] =
     side === "session" ? "clip-local-beats" : "transport-beats";
   const alignment = {
@@ -125,18 +131,41 @@ function feature(
 }
 
 describe("stored cross-source feature equivalence", () => {
-  it("compares all fifteen definitions without matching source IDs or clocks", () => {
+  it("compares all 23 definitions without matching source IDs or clocks", () => {
     const input = fixture();
     const result = verifyStoredFeatureEquivalence(input);
     expect(result.measures).toBe(1);
-    expect(result.features).toBe(15);
+    expect(result.features).toBe(23);
     expect(result.values).toBeGreaterThan(0);
     expect(result.maximumAbsoluteDifferences["peak-summary/v1"]).toBe(0);
+    expect(
+      result.maximumAbsoluteDifferences["mid-side-grid/v1"],
+    ).toBeUndefined();
+  });
+
+  it("checks measured stereo values and rejects absent channel evidence on one side", () => {
+    const input = {
+      ...fixture(),
+      left: sequence("session", 1, true),
+      right: sequence("arrangement", 1, true),
+    };
+    const report = verifyStoredFeatureEquivalence(input);
+    expect(Object.keys(report.maximumAbsoluteDifferences)).toHaveLength(23);
+    const values = feature(input.right, "stereo-bands-grid/v1").values!;
+    const index = values.findIndex((value) => value !== null);
+    values[index]! += 0.125;
+    expect(() => verifyStoredFeatureEquivalence(input)).toThrow(
+      /stereo-bands-grid.*tolerance/u,
+    );
+    input.right = sequence("arrangement");
+    expect(() => verifyStoredFeatureEquivalence(input)).toThrow(
+      /availability/u,
+    );
   });
 
   it("checks every measure, including the last measure of a long capture", () => {
     const input = fixture(20);
-    expect(verifyStoredFeatureEquivalence(input).features).toBe(300);
+    expect(verifyStoredFeatureEquivalence(input).features).toBe(460);
     feature(input.right, "peak-summary/v1", 19).values![0]! += 0.125;
     expect(() => verifyStoredFeatureEquivalence(input)).toThrow(
       /measure 20.*peak-summary/u,

@@ -1066,6 +1066,48 @@ describe("bounded continuous six-metric record stream", () => {
     },
   );
 
+  it("replays channel rises across chunks even when the aggregate stays constant", async () => {
+    const d = descriptor();
+    let state = await createMetricRecordStreamState(d);
+    const hit = (sample: number) => [{ sample, strength: 120 }];
+    state = await acceptMetricRecordChunk(
+      d,
+      state,
+      await chunk(d, state, "attacks", [
+        {
+          index: 0,
+          support: { startSample: 10000, endSample: 14800 },
+          inputLevel: { peak: [1, 0], rms: [1, 0] },
+          events: hit(14800),
+          channels: [{ events: hit(14800) }, { events: [] }],
+        },
+      ]),
+    );
+    const second = {
+      index: 1,
+      support: { startSample: 14800, endSample: 19600 },
+      inputLevel: { peak: [1, 1], rms: [1, 1] },
+      events: [],
+      channels: [{ events: [] }, { events: hit(19600) }],
+    };
+    await expect(
+      acceptMetricRecordChunk(
+        d,
+        state,
+        await chunk(d, state, "attacks", [second]),
+      ),
+    ).resolves.toBeDefined();
+    await expect(
+      acceptMetricRecordChunk(
+        d,
+        state,
+        await chunk(d, state, "attacks", [
+          { ...second, channels: second.channels.reverse() },
+        ]),
+      ),
+    ).rejects.toThrow("attack_replay_mismatch");
+  });
+
   it("replays exact attack history across chunks and refuses resumption after a history gap", async () => {
     const d = descriptor();
     let state = await createMetricRecordStreamState(d);

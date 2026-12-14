@@ -141,6 +141,15 @@ function frame(index = 1, changes = {}) {
     changes.start ?? end - 2048,
     changes.frameEnd ?? end,
     changes.invalidFrames ?? 0,
+    0,
+    0,
+    0,
+    changes.energy ?? 2,
+    0,
+    0,
+    0,
+    0,
+    0,
   ];
 }
 test("invalid spectral values retain bounded observed energy and centroid facts", () => {
@@ -279,10 +288,10 @@ function executedFixture(
   sampleRate,
   { beforeDrain, expectedAccepted = 5, dropFirst = false } = {},
 ) {
-  const source = retainedNativeSpectrumSource();
+  const source = retainedNativeSpectrumSource({ stereo: true });
   const model = genModel(
-    `${source.code}\nout32 = sourceClock;`,
-    32,
+    `${source.code}\nout41 = sourceClock;`,
+    41,
     sampleRate,
   );
   const frames = new Map(),
@@ -293,7 +302,11 @@ function executedFixture(
         index === 2 ? 0 : 0.25 * Math.sin((2 * Math.PI * 16 * sample) / 2048),
       );
       const right = Array.from({ length: 2048 }, (_, sample) =>
-        index === 2 ? 0 : 0.125 * Math.sin((2 * Math.PI * 48 * sample) / 2048),
+        index === 2
+          ? 0
+          : index === 1
+            ? -left[sample]
+            : 0.125 * Math.sin((2 * Math.PI * 48 * sample) / 2048),
       );
       frames.set(index, {
         left,
@@ -369,8 +382,8 @@ function executedFixture(
     );
     if (bin === 2047) references.push(reference(index));
     counter++;
-    sourceCounter = row[31];
-    page = row.slice(11, 31);
+    sourceCounter = row[40];
+    page = row.slice(11, 40);
     return row;
   }
   assert.equal(io.begin(GENERATION, OWNER.nativeEpoch, sampleRate), true);
@@ -469,8 +482,22 @@ for (const sampleRate of [44100, 48000])
     assert.equal(records.at(-1).support.endSample, CAPTURE_END);
     assert.equal(records[2].spectralEnergy, 0);
     assert.equal(records[2].centroidHz, null);
+    assert.equal(
+      records[1].stereoBands[1].crossEnergy,
+      -records[1].stereoBands[1].leftEnergy,
+    );
+    assert(records[1].stereoBands[1].leftEnergy > 0);
+    assert(Math.abs(records[0].stereoBands[1].crossEnergy) < 1e-8);
     records.forEach((record, index) => {
       const expected = f.references[index];
+      const pooled = record.stereoBands.reduce(
+        (sum, band) => sum + band.leftEnergy + band.rightEnergy,
+        0,
+      );
+      assert(
+        Math.abs(pooled - expected.energy) <=
+          Math.max(1, expected.energy) * 1e-12,
+      );
       assert(
         Math.abs(record.spectralEnergy - expected.energy) <=
           Math.max(1, expected.energy) * 1e-12,
@@ -478,6 +505,7 @@ for (const sampleRate of [44100, 48000])
       if (record.centroidHz !== null)
         assert(Math.abs(record.centroidHz - expected.centroidHz) < 1e-9);
     });
+
     const acks = f.controls.filter(
       (control) => control[0] === "measurementAcknowledged",
     );
@@ -503,8 +531,30 @@ for (const sampleRate of [44100, 48000])
   });
 
 for (const sampleRate of [44100, 48000]) {
+  test(`${sampleRate}: one-sided FFT assigns complex power to the correct band and ignores mirrored bins`, () => {
+    const source = retainedNativeSpectrumSource({ stereo: true });
+    const model = genModel(source.code, source.outputs, sampleRate);
+    model.configure({ measurementEpoch: 1 });
+    const mid = Math.ceil((250 * 2048) / sampleRate);
+    const high = Math.ceil((2000 * 2048) / sampleRate);
+    const bins = new Map([
+      [0, [1, 0, 0, 0]],
+      [mid - 1, [0, 2, 0, -3]],
+      [mid, [1, 2, 2, 4]],
+      [high - 1, [1, 0, 0, 1]],
+      [high, [3, 0, -1, 0]],
+      [1024, [0, 0, 1, 0]],
+      [1025, [8, 0, 8, 0]],
+    ]);
+    let output;
+    for (let bin = 0; bin < 2048; bin++)
+      output = model.step(...(bins.get(bin) ?? [0, 0, 0, 0]), bin, bin, 0);
+    assert.deepEqual(output.slice(27, 36), [5, 9, -6, 6, 21, 10, 9, 2, -3]);
+    assert.equal(output[23], 52);
+  });
+
   test(`actual retained FFT preserves phase across epochs and can enqueue a pre-arm cached endpoint at ${sampleRate} Hz`, () => {
-    const source = retainedNativeSpectrumSource();
+    const source = retainedNativeSpectrumSource({ stereo: true });
     const model = genModel(source.code, source.outputs, sampleRate);
     const origin = SOURCE_START + 137;
     let counter = origin;
@@ -536,7 +586,7 @@ for (const sampleRate of [44100, 48000]) {
     model.configure({ measurementEpoch: 7, measurementReadSequence: 1 });
     const firstActivation = advance(1);
     assert.equal(firstActivation[3], idleEnd);
-    assert.equal(firstActivation.slice(-6)[0], idleEnd);
+    assert.equal(firstActivation[25], idleEnd);
     const preflight = advance(2047);
     const verifiedEnd = idleEnd + 2048;
     assert.equal(preflight[2], idleEnd);
@@ -548,7 +598,7 @@ for (const sampleRate of [44100, 48000]) {
     const activated = advance(1);
     const captureStart = counter;
     assert.equal(activated[3], verifiedEnd);
-    assert.equal(activated.slice(-6)[0], verifiedEnd);
+    assert.equal(activated[25], verifiedEnd);
     assert(verifiedEnd < captureStart);
 
     const firstAfter = (start) =>
@@ -737,7 +787,7 @@ test("raw/torn readback snapshots never become measurement records; existing rea
   const f = executedFixture(48000, {
     beforeDrain({ readback, reader, handoff, controls, page }) {
       const torn = page();
-      torn[16]++;
+      torn[torn.length - 4]++;
       const before = controls.length;
       assert.equal(readback(torn), false);
       assert.equal(reader.stats().unstable, 1);

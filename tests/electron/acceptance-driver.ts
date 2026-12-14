@@ -343,6 +343,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
     }
   >();
   #historyCollected = false;
+  #displacedClipId?: string;
   #agentListening: AgentListeningEvidence[] = [];
   #restoredAgentListening: AgentListeningEvidence[] = [];
   readonly #setupExecuted = new Set<string>();
@@ -1889,14 +1890,35 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
           .length
       : (context.fixture.baseline.rememberedSessionClips ??
         context.fixture.baseline.playingSessionClips);
+    const rememberedClip = snapshot.sessionClips!.find(
+      (clip) =>
+        clip.trackId === target.target.track.expectedReference &&
+        clip.status === "playing",
+    );
+    const rememberedSlot = review
+      ? rememberedClip?.sceneIndex
+      : context.fixture.baseline.rememberedSceneIndex;
+    if (!review && typeof rememberedSlot === "number") {
+      if (
+        expectedRemembered !== 1 ||
+        rememberedClip?.sceneIndex !== rememberedSlot
+      )
+        throw new Error(
+          "Expected one remembered Session clip on the source track",
+        );
+      this.#displacedClipId = rememberedClip.id;
+    }
     if (
       typeof expectedBeat !== "number" ||
       !sourceStoppedAtPosition(
         source,
         expectedBeat,
-        typeof expectedRemembered === "number" && expectedRemembered > 0
-          ? target.target.sceneIndex
-          : undefined,
+        typeof rememberedSlot === "number"
+          ? rememberedSlot
+          : typeof expectedRemembered === "number" && expectedRemembered > 0
+            ? target.target.sceneIndex
+            : undefined,
+        target.target.sceneIndex,
       )
     )
       throw new Error(
@@ -2082,6 +2104,9 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
       ),
       transportPlaying: source.after.transportPlaying,
       currentSongTime: source.after.globalBeat,
+      ...(rememberedClip
+        ? { rememberedSceneIndex: rememberedClip.sceneIndex }
+        : {}),
       playingSessionClips: snapshot.sessionClips!.filter(
         (clip) => clip.status === "playing",
       ).length,
@@ -2589,10 +2614,15 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         "Protected Session structure changed during the conversation",
       );
     if (
-      unrelatedPlaybackFingerprint(snapshot, allowedClipIds) !==
+      unrelatedPlaybackFingerprint(
+        snapshot,
+        allowedClipIds,
+        this.#displacedClipId,
+      ) !==
       unrelatedPlaybackFingerprint(
         required(this.#snapshot, "baseline"),
         allowedClipIds,
+        this.#displacedClipId,
       )
     )
       throw new Error("Unrelated playback changed during the conversation");
@@ -2667,9 +2697,12 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         sourceStoppedAtPosition(
           preflight.source,
           context.fixture.baseline.currentSongTime,
-          typeof remembered === "number" && remembered > 0
-            ? request.target.sceneIndex
-            : undefined,
+          typeof context.fixture.baseline.rememberedSceneIndex === "number"
+            ? context.fixture.baseline.rememberedSceneIndex
+            : typeof remembered === "number" && remembered > 0
+              ? request.target.sceneIndex
+              : undefined,
+          request.target.sceneIndex,
         ) &&
         preflight.recording.state.arrangementRecord === false &&
         preflight.recording.state.sessionRecord === false;
@@ -2691,12 +2724,18 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
     this.#assertAcceptanceExecution();
     this.#assertBridgeTimingHealthy(true);
     context.signal.throwIfAborted();
-    if (step.assertions.some((assertion) => assertion.name === "capture")) {
+    const multiSource = step.assertions.some(
+      ({ name }) => name === "stereo-answer",
+    );
+    if (
+      multiSource ||
+      step.assertions.some((assertion) => assertion.name === "capture")
+    ) {
       if (this.#afterOwnedRestart)
         throw new Error(
           "Capture after the owned persistence restart is forbidden",
         );
-      if (!step.sourceId || !this.#sources[step.sourceId])
+      if (!multiSource && (!step.sourceId || !this.#sources[step.sourceId]))
         throw new Error("Capture turn requires an admitted source");
       const state = await this.#verifyWorld(context, step.sourceId);
       const originalBaseline =
@@ -3047,9 +3086,10 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
             "Terminal response has no attributable SDK turn activity",
           );
         const sdkTrace = { traceId: sdkTurnId, correlationId: sdkTurnId };
-        const jobs = (await this.#jobs(context)).filter(
-          (job) => !link.priorPasses.has(job.passId),
-        );
+        // Desktop lists newest first; native epochs are checked in launch order.
+        const jobs = (await this.#jobs(context))
+          .filter((job) => !link.priorPasses.has(job.passId))
+          .reverse();
         if (
           jobs.some(
             (job) =>
@@ -3249,7 +3289,9 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
               ...context.scenario.assertions,
             ].some(
               ({ name }) =>
-                name === "storage-shape" || name === "listening-comprehension",
+                name === "storage-shape" ||
+                name === "listening-comprehension" ||
+                name === "stereo-answer",
             )
               ? sessionCaptureToolCausation(
                   events,
@@ -3421,6 +3463,7 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
           link.step.assertions.some(
             ({ name }) =>
               name === "agent-listening-result" ||
+              name === "stereo-answer" ||
               name === "feature-search" ||
               name === "monitoring-episodes",
           )
@@ -3766,10 +3809,12 @@ export class PackagedAcceptanceDriver implements AcceptanceDriver {
         beforeSha256: unrelatedPlaybackFingerprint(
           required(this.#snapshot, "baseline"),
           Object.values(this.#sources).map((source) => source.source.clipId),
+          this.#displacedClipId,
         ),
         afterSha256: unrelatedPlaybackFingerprint(
           snapshot,
           Object.values(this.#sources).map((source) => source.source.clipId),
+          this.#displacedClipId,
         ),
       },
     ];

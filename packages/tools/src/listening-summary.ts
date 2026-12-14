@@ -1,6 +1,7 @@
-import type {
-  ListeningFeature,
-  ListeningSummaryContent,
+import {
+  deriveStereoMetrics,
+  type ListeningFeature,
+  type ListeningSummaryContent,
 } from "@ableton-agent/protocol";
 import type {
   ListeningAnalysisFeature,
@@ -15,6 +16,60 @@ const STEP = 0.25;
 const EPSILON = 1e-8;
 const round = (value: number | null) =>
   value === null ? null : Number(value.toPrecision(4));
+
+// Weight energies by their measured support, not by how many bins were loud.
+function stereoSummary(
+  cells: ListeningSummaryCell[],
+): ListeningSummaryContent["stereo"] {
+  let left = 0,
+    right = 0,
+    cross = 0,
+    samples = 0;
+  let complete = true;
+  const bands = [0, 1, 2].map(() => ({ left: 0, right: 0, cross: 0 }));
+  let bandSamples = 0;
+  for (const cell of cells) {
+    if (!cell.level) return undefined;
+    const { rms, count } = cell.level;
+    samples += count;
+    left += rms[0] ** 2 * count;
+    right += rms[1] ** 2 * count;
+    if (cell.midSide) cross += (cell.midSide[0] - cell.midSide[1]) * count;
+    else complete = false;
+    const spectrum = cell.stereoBands;
+    if (spectrum) {
+      bandSamples += spectrum.count;
+      bands.forEach((band, i) => {
+        const offset = 4 * i;
+        band.left += spectrum.values[offset]! * spectrum.count;
+        band.right += spectrum.values[offset + 1]! * spectrum.count;
+        band.cross +=
+          (spectrum.values[offset + 2]! - spectrum.values[offset + 3]!) *
+          spectrum.count;
+      });
+    }
+  }
+  if (!samples) return undefined;
+  const image = (
+    energy: { left: number; right: number; cross: number },
+    known = true,
+  ) => {
+    const m = deriveStereoMetrics(energy.left, energy.right, energy.cross);
+    return {
+      balance: round(m.balance),
+      correlation: known ? round(m.correlation) : null,
+      sideShare: known ? round(m.sideShare) : null,
+      monoLoss: known ? round(m.monoLoss) : null,
+    };
+  };
+  return {
+    ...image({ left, right, cross }, complete),
+    rms: [Math.sqrt(left / samples), Math.sqrt(right / samples)],
+    bands: bandSamples
+      ? { low: image(bands[0]!), mid: image(bands[1]!), high: image(bands[2]!) }
+      : null,
+  };
+}
 
 /** One derived feature and the beat span it was measured over. */
 export interface ListeningSummaryInput {
@@ -116,6 +171,9 @@ export function summarizeListeningFeatures<B extends object>(
         "level-grid/v1",
         "centroid-grid/v1",
         "mel-grid/v1",
+        "mid-side-grid/v1",
+        "stereo-bands-grid/v1",
+        "channel-attack-activity-grid/v1",
       ].includes(feature.type)
     )
       continue;
@@ -136,7 +194,8 @@ export function summarizeListeningFeatures<B extends object>(
       aligned = true;
       if (
         native.reason !== null ||
-        native.coveredSamples !== native.expectedSamples ||
+        (native.coveredSamples !== native.expectedSamples &&
+          feature.type !== "stereo-bands-grid/v1") ||
         !feature.values
       )
         continue;
@@ -147,8 +206,30 @@ export function summarizeListeningFeatures<B extends object>(
         case "level-grid/v1": {
           const left = feature.values[i * 2];
           const right = feature.values[i * 2 + 1];
-          if (left != null && right != null)
+          if (left != null && right != null) {
             cell.rmsAmplitude = Math.hypot(left, right) / Math.SQRT2;
+            cell.level = { rms: [left, right], count: native.coveredSamples };
+            if (cell.rmsAmplitude > 0)
+              cell.balance =
+                (right ** 2 - left ** 2) / (right ** 2 + left ** 2);
+          }
+          break;
+        }
+        case "channel-attack-activity-grid/v1":
+        case "mid-side-grid/v1": {
+          const a = feature.values[i * 2],
+            b = feature.values[i * 2 + 1];
+          if (a == null || b == null) break;
+          if (feature.type === "mid-side-grid/v1") {
+            cell.midSide = [a, b];
+            if (a + b > 0) cell.sideShare = b / (a + b);
+          } else cell.channelAttacks = [a, b];
+          break;
+        }
+        case "stereo-bands-grid/v1": {
+          const values = feature.values.slice(i * 12, i * 12 + 12);
+          if (values.length === 12 && values.every((v) => v !== null))
+            cell.stereoBands = { values, count: native.coveredSamples };
           break;
         }
         case "centroid-grid/v1":
@@ -164,6 +245,8 @@ export function summarizeListeningFeatures<B extends object>(
     }
   }
   if (!aligned) return result;
+  const stereo = stereoSummary(cells);
+  if (stereo) result.stereo = stereo;
   Object.assign(result, detectListeningRelationships(cells, signal));
   for (let stride = 1; ; stride *= 2) {
     const binCount = Math.ceil(count / stride);
@@ -210,6 +293,7 @@ export function summarizeListeningFeatures<B extends object>(
         if (result.candidateChecks.length) result.candidateChecks.pop();
         else if (result.featureRelationships.length)
           result.featureRelationships.pop();
+        else if (result.stereo) delete result.stereo;
         else
           throw new Error(
             "Listening summary metadata exceeds its response budget",

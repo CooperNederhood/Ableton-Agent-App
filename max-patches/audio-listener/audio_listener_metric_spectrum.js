@@ -83,7 +83,7 @@ function exactBinding(packet, owner, type, values) {
  *
  * Existing FFT selector measurement_frame -> NativeMessageIO.retainedFrame:
  * the existing ABI1 width6/capacity128 reader settles immutable DSP slots, forwards
- * ["native",generation,"spectrum",end,centroid,energy,start,end,invalidFrames],
+ * ["native",generation,"spectrum",end,centroid,energy,start,end,invalidFrames,...bandPowers],
  * then requests its next slot before ACKing the current slot. Node MUST NOT ACK.
  * Forwarding/Max ACK is not durable Node acceptance; send(false) is not checked
  * by NativeMessageIO.packet. Lost forwards remain gaps, never reconstructed.
@@ -625,7 +625,7 @@ function createMetricSpectrumHandoff(config, options) {
   }
   function spectrum(values) {
     increment("spectrumPackets");
-    if (values.length !== WIDTH)
+    if (values.length !== WIDTH + 9)
       return metricFailure("invalid_spectrum_framing", "analyzer_failed");
     if (!values.every(finite)) return metricFailure("invalid_spectrum_numeric");
     const [end, centroid, energy, start, frameEnd, invalidFrames] = values;
@@ -696,6 +696,11 @@ function createMetricSpectrumHandoff(config, options) {
       endSample: end,
       centroidHz: energy === 0 ? null : centroid,
       energy,
+      stereoBands: [6, 9, 12].map((offset) => ({
+        leftEnergy: values[offset],
+        rightEnergy: values[offset + 1],
+        crossEnergy: values[offset + 2],
+      })),
     };
     const admitted = collector.ingestSpectrum(record);
     if (admitted.duplicate === true) {

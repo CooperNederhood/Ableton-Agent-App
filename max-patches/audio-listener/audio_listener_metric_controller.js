@@ -621,6 +621,7 @@ function createMetricController(options) {
       count: r.count,
       peak: r.peak,
       sumSquares: r.sumSquares,
+      ...(family === "level" ? { crossMean: r.crossMean } : {}),
     };
     const result =
       family === "level"
@@ -897,7 +898,7 @@ function createMetricController(options) {
       );
     } else if (kind === "spectrum") {
       requireValue(
-        values.length === 6 && values.every(Number.isFinite),
+        values.length === 15 && values.every(Number.isFinite),
         "metric_invalid_spectrum_record",
       );
       s.receivedRecords = (s.receivedRecords || 0) + 1;

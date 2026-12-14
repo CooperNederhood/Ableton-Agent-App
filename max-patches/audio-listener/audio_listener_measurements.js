@@ -18,6 +18,8 @@ var AudioListenerMeasurements = (function () {
     ["sumSquaresL", "linear-squared-samples"],
     ["sumSquaresR", "linear-squared-samples"],
   ];
+  var LEVEL_FIELDS = METRIC_FIELDS.slice();
+  LEVEL_FIELDS[3] = ["sumCross", "linear-squared-samples"];
 
   function integer(value, min, max) {
     return (
@@ -56,6 +58,7 @@ var AudioListenerMeasurements = (function () {
     var musical = value && value.kind === "native-musical-level/v1";
     var detector = value && value.kind === "native-detector-level/v1";
     var metric = musical || detector;
+    var fieldsForMetric = musical ? LEVEL_FIELDS : METRIC_FIELDS;
     if (
       !keys(value, [
         "version",
@@ -109,8 +112,8 @@ var AudioListenerMeasurements = (function () {
         value.fields.some(function (field, index) {
           return (
             !field ||
-            field.name !== METRIC_FIELDS[index][0] ||
-            field.unit !== METRIC_FIELDS[index][1]
+            field.name !== fieldsForMetric[index][0] ||
+            field.unit !== fieldsForMetric[index][1]
           );
         }))
     )
@@ -158,7 +161,7 @@ var AudioListenerMeasurements = (function () {
       windowSamples: musical ? null : Math.round(options.sampleRate / 10),
       width: 8,
       capacity: 16,
-      fields: METRIC_FIELDS.map(function (field) {
+      fields: (musical ? LEVEL_FIELDS : METRIC_FIELDS).map(function (field) {
         return { name: field[0], unit: field[1] };
       }),
     });
@@ -246,7 +249,7 @@ var AudioListenerMeasurements = (function () {
       values[0] !== expected.sequence ||
       values[1] !== expected.startSample ||
       values[2] !== expected.endSample ||
-      values[3] !== count ||
+      (d.kind === "native-detector-level/v1" && values[3] !== count) ||
       record.endSample - record.startSample !== count ||
       count > Math.ceil((d.sampleRate * 60) / (20 * 4)) + 1 ||
       !integer(origin, 0, COUNTER_MAX - expected.endSample) ||
@@ -278,7 +281,7 @@ var AudioListenerMeasurements = (function () {
       if (channelRms > 64) throw new Error("metric_record_moments_mismatch");
       rms.push(channelRms);
     }
-    return Object.freeze({
+    var normalized = {
       kind: d.kind,
       epoch: record.epoch,
       sequence: record.sequence,
@@ -289,7 +292,17 @@ var AudioListenerMeasurements = (function () {
       peak: Object.freeze(peaks),
       rms: Object.freeze(rms),
       sumSquares: Object.freeze(sums),
-    });
+    };
+    if (d.kind === "native-musical-level/v1") {
+      var bound = Math.sqrt(sums[0] * sums[1]);
+      if (
+        Math.abs(values[3]) >
+        bound * (1 + 16 * 2.220446049250313e-16 * count)
+      )
+        throw new Error("metric_record_moments_mismatch");
+      normalized.crossMean = values[3] / count;
+    }
+    return Object.freeze(normalized);
   }
   function ownerSnapshot(context) {
     var result = {};

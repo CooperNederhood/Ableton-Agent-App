@@ -12,11 +12,11 @@ export const OTHER = "22222222-2222-4222-8222-222222222222";
 export const EPOCH = 7;
 
 export function spectrumFixture(options = {}) {
-  const source = retainedNativeSpectrumSource();
+  const source = retainedNativeSpectrumSource({ stereo: true });
   // Test instrumentation of the executed counter; not a production graph tap.
   const model = genModel(
-    `${source.code}\nout32 = sourceClock;`,
-    32,
+    `${source.code}\nout41 = sourceClock;`,
+    41,
     options.rate ?? 48000,
   );
   const packets = [],
@@ -65,7 +65,7 @@ export function spectrumFixture(options = {}) {
         Math.floor(counter / 1048576),
       );
     } while (!oneSample && (nextCounter - 1) % 2048 !== 2047);
-    frame = [output[31], ...output.slice(11, 31), output[31]];
+    frame = [output[40], ...output.slice(11, 40), output[40]];
     return frame;
   }
   return {

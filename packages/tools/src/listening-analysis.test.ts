@@ -9,6 +9,7 @@ import {
 } from "@ableton-agent/protocol";
 import { createSyntheticMetricListeningObservation } from "@ableton-agent/protocol/testing";
 import { createListeningTools } from "./listening-tools.js";
+import { summarizeListeningFeatures } from "./listening-summary.js";
 import {
   analysisOperationParamsSchema,
   analysisTimelineItemSchema,
@@ -19,6 +20,42 @@ import {
 } from "./listening-feature-views.js";
 
 describe("musical listening contract", () => {
+  it("pools stereo energy rather than averaging phase or counting silent cells as mono", () => {
+    const observation = createSyntheticMetricListeningObservation();
+    const alignment = {
+      version: 1,
+      coordinate: "transport-beats",
+      meter: { numerator: 4, denominator: 4 },
+      barOriginBeat: 0,
+      tempoBpm: observation.geometry.tempoBpm,
+      tempoEvidence: "message-rate-monitored-constant",
+      provenance: "capture-snapshot/v1",
+    } as const;
+    const [segment] = segmentListeningObservation(observation, alignment);
+    for (const record of observation.metrics.level.records) {
+      const positive = record.index % 2 === 0;
+      const amp = positive ? 1 : 0.5;
+      record.peak = [amp, amp];
+      record.rms = [amp, amp];
+      record.crossMean = positive ? 1 : -0.25;
+    }
+    const views = (["level-grid/v1", "mid-side-grid/v1"] as const).map(
+      (type) => ({
+        segment: segment!,
+        record: {
+          feature: extractListeningFeature(type, observation, segment),
+        },
+      }),
+    );
+    expect(
+      summarizeListeningFeatures({}, segment!, views, 8192).stereo,
+    ).toMatchObject({
+      balance: 0,
+      correlation: 0.6,
+      sideShare: 0.2,
+      monoLoss: 0.2,
+    });
+  });
   it("replaces storage actions with read, compare and search", () => {
     expect(
       analysisOperationParamsSchema.options.map((s) => s.shape.action.value),
@@ -156,6 +193,21 @@ describe("musical listening contract", () => {
       },
     }));
     const rows = projectListeningTimeline(views, segment!.startSample);
+    const right = projectListeningTimeline(views, segment!.startSample, {
+      kind: "capture",
+      sessionId: "session",
+      liveSetId: "set",
+      contextId: "entry",
+      coordinate: "transport-beats",
+      range: { startBeat: 8, endBeat: 8.25 },
+      channel: "right",
+    });
+    expect(
+      right.find((row) => row.kind === "interval")?.features[0],
+    ).toMatchObject({
+      dimensions: ["right"],
+      values: [views[0]!.record.feature.values![1]],
+    });
     const first = rows.find((row) => row.kind === "interval")!;
     expect(first).toMatchObject({
       startBeat: 8,

@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   METRIC_CONTINUOUS_LISTENING_CAPABILITY,
+  LISTENING_FEATURE_DEFINITIONS,
   MEL_BAND_PROFILE,
   PITCH_PROFILE,
   SPECTRAL_SHAPE_PROFILE,
@@ -947,8 +948,9 @@ describe("incremental metric context", () => {
       (await store.getFeatureDerivation(publication.contextId))?.status,
     ).toBe("ready");
     expect(
-      (await store.listFeatures({ entryId: publication.contextId })).items,
-    ).toHaveLength(15);
+      (await store.listFeatures({ entryId: publication.contextId, limit: 100 }))
+        .items,
+    ).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect((await store.getEntry(publication.contextId))?.payload.schema).toBe(
       "metric-record-stream-context/v1",
     );

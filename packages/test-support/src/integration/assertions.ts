@@ -3,6 +3,7 @@ import type {
   AssertionInput,
   AssertionReference,
   AssertionResult,
+  CaptureEvidence,
   Facts,
   SourceIdentity,
 } from "./contracts.js";
@@ -20,7 +21,9 @@ import { verifyPitchSmoke } from "./pitch-smoke.js";
 import {
   verifyAgentListeningResult,
   verifyRestoredAgentListeningEvidence,
+  verifySessionDeliveries,
 } from "./agent-listening-result.js";
+import { matchesStereoAnswer, validateStereoAnswer } from "./stereo-answer.js";
 import { verifyFeatureSearch } from "./feature-search.js";
 import {
   verifyArrangementListening,
@@ -95,6 +98,24 @@ function result(
   detail: string,
 ): Omit<AssertionResult, "name"> {
   return { passed, code: passed ? "ok" : code, detail };
+}
+function completeCapture(
+  capture: CaptureEvidence,
+  expectedSeconds: number,
+  families: readonly string[],
+): boolean {
+  return (
+    capture.complete &&
+    capture.nonSilent &&
+    !capture.truncated &&
+    capture.missingRecords === 0 &&
+    capture.cleanupComplete &&
+    capture.failure === null &&
+    (capture.sampleRate === 44100 || capture.sampleRate === 48000) &&
+    capture.endSample - capture.startSample ===
+      Math.round(expectedSeconds * capture.sampleRate) &&
+    families.every((family) => capture.metricFamilies.includes(family))
+  );
 }
 export function sameSource(
   left: SourceIdentity,
@@ -264,6 +285,56 @@ export function createDefaultAssertions(): AssertionRegistry {
           "Expected one or twenty complete measures",
         );
       },
+    )
+    .register(
+      "stereo-answer",
+      (input, expected) => {
+        try {
+          const { answer, deliveries } = verifySessionDeliveries(
+            input,
+            Object.keys(expected),
+          );
+          for (const { sourceId, capture, summary } of deliveries) {
+            const label = String(expected[sourceId]);
+            const switching = label.includes("/");
+            const width = ["wide", "mono", "inverted"].includes(label);
+            const stereo = summary.stereo;
+            requireCondition(
+              completeCapture(
+                capture,
+                2,
+                switching ? ["level", "attacks"] : ["level"],
+              ) &&
+                summary.readTarget.range.endBeat === 4 &&
+                stereo &&
+                stereo.balance !== null &&
+                (!width ||
+                  (stereo.correlation !== null && stereo.monoLoss !== null)) &&
+                (!switching ||
+                  summary.featureRelationships.some(
+                    ({ kind }) => kind === "stereo-switching",
+                  )),
+              `Missing complete stereo measurements before the answer for ${sourceId}`,
+            );
+          }
+          requireCondition(
+            matchesStereoAnswer(answer, expected),
+            "Incorrect or ambiguous clip assignments",
+          );
+          return result(
+            true,
+            "ok",
+            "Three attributable stereo captures and final answer verified",
+          );
+        } catch (error) {
+          return result(
+            false,
+            "stereo-answer-invalid",
+            error instanceof Error ? error.message : "Invalid stereo evidence",
+          );
+        }
+      },
+      validateStereoAnswer,
     )
     .register(
       "listening-comprehension",
@@ -659,19 +730,11 @@ export function createDefaultAssertions(): AssertionRegistry {
             "Capture source, listener, or operation mismatch",
           );
         const families = String(parameters.metricFamilies).split(",");
-        const complete =
-          capture.complete &&
-          capture.nonSilent &&
-          !capture.truncated &&
-          capture.missingRecords === 0 &&
-          capture.cleanupComplete &&
-          capture.failure === null &&
-          (capture.sampleRate === 44100 || capture.sampleRate === 48000) &&
-          capture.endSample - capture.startSample ===
-            Math.round(
-              Number(parameters.expectedSeconds) * capture.sampleRate,
-            ) &&
-          families.every((family) => capture.metricFamilies.includes(family));
+        const complete = completeCapture(
+          capture,
+          Number(parameters.expectedSeconds),
+          families,
+        );
         return result(
           complete,
           "incomplete-capture",

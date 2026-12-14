@@ -281,8 +281,8 @@ async function controllerHarness({
   ];
   const spectrumModel = spectrumEnabled
     ? genModel(
-        `${retainedNativeSpectrumSource().code}\nout32 = sourceClock;`,
-        32,
+        `${retainedNativeSpectrumSource({ stereo: true }).code}\nout41 = sourceClock;`,
+        41,
         sampleRate,
       )
     : null;
@@ -833,9 +833,9 @@ async function controllerHarness({
         ]);
         for (let read = 0; read < spectrumReadsPerTick; read++)
           spectrumIO.retainedSpectrumFrame(GENERATION, 7, [
-            spectrumOutput[31],
-            ...spectrumOutput.slice(11, 31),
-            spectrumOutput[31],
+            spectrumOutput[40],
+            ...spectrumOutput.slice(11, 40),
+            spectrumOutput[40],
           ]);
       }
     }
@@ -2218,9 +2218,9 @@ for (const [value, last] of [
       requestedMetrics: ["level", "spectral-centroid", "attacks"],
     });
     h.launch();
-    const row = Array(22).fill(0);
+    const row = Array(31).fill(0);
     row[0] = value;
-    row[21] = last === null ? h.counter : last;
+    row[30] = last === null ? h.counter : last;
     h.spectrumIO.retainedSpectrumFrame(GENERATION, 7, row);
     const packet = h.spectrumPackets.find(
       (p) => p[2] === "spectrum-input-rejection",
@@ -2826,6 +2826,7 @@ test("requested spectrum without proven phase publishes honest partial data with
   for (const record of stream.records("level")) {
     assert.deepEqual(record.peak, [0.25, 0.125]);
     assert.deepEqual(record.rms, [0.25, 0.125]);
+    assert.equal(record.crossMean, 0.25 * 0.125);
   }
   assert.deepEqual(stream.records("spectral-centroid"), []);
   assert.equal(h.controller.snapshot().spectrum.started, false);
@@ -2835,6 +2836,8 @@ test("requested spectrum without proven phase publishes honest partial data with
   assert.equal(stream.manifest.nativeProof.spectrumPhase, null);
   for (const record of stream.records("attacks")) {
     assert.deepEqual(record.inputLevel.rms, [0.25, 0.125]);
+    assert.deepEqual(record.channels[0].events, record.events);
+    assert.equal(record.channels[1].events.length, record.events.length);
   }
   assert.ok(
     h.events.some(
@@ -3804,9 +3807,9 @@ test("unavailable FFT phase retains healthy silence without inventing a first en
 
 for (const outcome of ["complete", "failed", "cancelled"]) {
   test(`controller transport prerequisite: FFT ${outcome} cleanup retains ownership until genuine disabled receipt`, () => {
-    const source = retainedNativeSpectrumSource();
+    const source = retainedNativeSpectrumSource({ stereo: true });
     // Test-only tap of the executed counter; not a descriptor endpoint or JS clock.
-    const model = genModel(`${source.code}\nout32 = sourceClock;`, 32);
+    const model = genModel(`${source.code}\nout41 = sourceClock;`, 41);
     const packets = [];
     const controls = [];
     let counter = 65536;
@@ -3839,8 +3842,8 @@ for (const outcome of ["complete", "failed", "cancelled"]) {
         Math.floor(counter / 1048576),
       );
       counter++;
-      page = output.slice(11, 31);
-      bank = [output[31], ...page, output[31]];
+      page = output.slice(11, 40);
+      bank = [output[40], ...page, output[40]];
       return output;
     }
 
@@ -3875,6 +3878,7 @@ for (const outcome of ["complete", "failed", "cancelled"]) {
       65536,
       67584,
       0,
+      ...Array(9).fill(0),
     ]);
 
     const controlsAtRequest = controls.length;
@@ -3939,7 +3943,10 @@ for (const outcome of ["complete", "failed", "cancelled"]) {
     assert.equal(completed.deadlineMs, deadline);
     assert.equal(completed.requestedHostMs, pending.requestedHostMs);
     assert.equal(completed.receipt.available, true);
-    assert.deepEqual(completed.receipt.value.raw, page);
+    assert.deepEqual(completed.receipt.value.raw, [
+      ...page.slice(0, 16),
+      ...page.slice(-4),
+    ]);
     assert.equal(completed.receipt.value.nativeSourceCounter, bank[0]);
     assert.ok(
       completed.receipt.value.nativeSourceCounter > completed.stopWatermark,

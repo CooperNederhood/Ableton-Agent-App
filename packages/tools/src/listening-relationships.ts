@@ -8,6 +8,12 @@ export interface ListeningSummaryCell {
   attacks: number | null;
   rmsAmplitude: number | null;
   centroidHz: number | null;
+  level?: { rms: [number, number]; count: number };
+  balance?: number;
+  sideShare?: number;
+  channelAttacks?: [number, number];
+  midSide?: [number, number];
+  stereoBands?: { values: number[]; count: number };
   /** Fully supported stereo 24-band mel-grid vector, when available. */
   mel?: readonly number[];
 }
@@ -179,9 +185,21 @@ const LOCAL_METRICS = [
     minimum: 0.01,
   },
   { metric: "centroidHz", key: "centroidHz", feature: CENTROID, minimum: 100 },
+  {
+    metric: "balance",
+    key: "balance",
+    feature: "balance-grid/v1",
+    minimum: 0.25,
+  },
+  {
+    metric: "sideShare",
+    key: "sideShare",
+    feature: "side-share-grid/v1",
+    minimum: 0.1,
+  },
 ] as const satisfies readonly {
   metric: Metric;
-  key: "attacks" | "rmsAmplitude" | "centroidHz";
+  key: "attacks" | "rmsAmplitude" | "centroidHz" | "balance" | "sideShare";
   feature: Evidence["featureTypes"][number];
   minimum: number;
 }[];
@@ -210,8 +228,10 @@ const localChanges: Detector = (cells, result, signal) => {
       const bv = b[key];
       const cv = c[key];
       const dv = d[key];
-      if (!measured(av) || !measured(bv) || !measured(cv) || !measured(dv))
-        continue;
+      const valid = (value: number | null | undefined): value is number =>
+        value != null &&
+        (key === "balance" ? Number.isFinite(value) : measured(value));
+      if (!valid(av) || !valid(bv) || !valid(cv) || !valid(dv)) continue;
 
       const width = (cell: ListeningSummaryCell) =>
         cell.endBeat - cell.startBeat;
@@ -237,7 +257,8 @@ const localChanges: Detector = (cells, result, signal) => {
       if (
         !Number.isFinite(delta) ||
         delta <= bestDelta ||
-        delta < Math.max(minimum, 0.2 * Math.max(before, after))
+        delta <
+          Math.max(minimum, 0.2 * Math.max(Math.abs(before), Math.abs(after)))
       )
         continue;
       bestDelta = delta;
@@ -334,7 +355,127 @@ const spectralRecurrenceCandidates: Detector = (cells, result, signal) => {
   if (best) result.candidateChecks.push(best);
 };
 
+// Use the first active cell of each side, not the length of a loud tail.
+// A single switch gives an observed interval, not proof of periodicity.
+const stereoSwitching: Detector = (cells, result, signal) => {
+  const peak = cells.reduce((p, c) => Math.max(p, c.rmsAmplitude ?? 0), 0);
+  if (!peak) return;
+  const switches: ListeningSummaryCell[] = [];
+  let previous: ListeningSummaryCell | undefined;
+  let side: number | undefined;
+  for (const cell of cells) {
+    signal?.throwIfAborted();
+    if ((previous && !touches(previous, cell)) || cell.rmsAmplitude === null)
+      return;
+    previous = cell;
+    if (
+      cell.rmsAmplitude < peak * 0.05 ||
+      cell.balance == null ||
+      Math.abs(cell.balance) < 0.5
+    )
+      continue;
+    const next = Math.sign(cell.balance);
+    if (next !== side) switches.push(cell);
+    side = next;
+  }
+  if (switches.length < 2) return;
+  const first = switches[0]!;
+  const interval = switches[1]!.startBeat - first.startBeat;
+  if (
+    !switches.every((c, i) =>
+      sameBeats(c.startBeat - first.startBeat, i * interval),
+    )
+  )
+    return;
+  const types: Evidence["featureTypes"] = ["level-grid/v1", "balance-grid/v1"];
+  const alternatingAttacks = switches.every((c) => c.channelAttacks)
+    ? switches.every((c) => {
+        const index = c.balance! < 0 ? 0 : 1;
+        return (
+          c.channelAttacks![index] > 0 && c.channelAttacks![1 - index] === 0
+        );
+      })
+    : null;
+  if (alternatingAttacks !== null)
+    types.push("channel-attack-activity-grid/v1");
+  const shapes = switches.map((c) => {
+    if (!c.mel) return null;
+    const offset = c.balance! < 0 ? 0 : 24;
+    const values = c.mel.slice(offset, offset + 24);
+    const norm = Math.hypot(...values);
+    return norm ? values.map((v) => v / norm) : null;
+  });
+  const repeatedSpectrum = shapes.every((s) => s !== null)
+    ? shapes.every((s) => shapeDistance(s, shapes[0]!) <= 0.15)
+    : null;
+  if (repeatedSpectrum !== null) types.push(MEL);
+  result.featureRelationships.push({
+    kind: "stereo-switching",
+    version: 1,
+    observations: switches.length,
+    switches: switches.length - 1,
+    startsOn: first.balance! < 0 ? "left" : "right",
+    switchIntervalBeats: interval,
+    alternatingAttacks,
+    repeatedSpectrum,
+    decaying:
+      switches.length >= 3 &&
+      switches.every(
+        (c, i) => !i || c.rmsAmplitude! < switches[i - 1]!.rmsAmplitude! * 0.95,
+      ),
+    evidence: [evidence(first, switches.at(-1)!, ...types)],
+  });
+};
+
+// A modulation period is a complete cycle, unlike the interval between sides.
+const stereoModulation: Detector = (cells, result, signal) => {
+  const first = cells[0];
+  if (!first || cells.length < 4) return;
+  const step = first.endBeat - first.startBeat;
+  if (
+    !cells.every(
+      (c, i) =>
+        sameBeats(c.endBeat - c.startBeat, step) &&
+        (i === 0 || touches(cells[i - 1]!, c)),
+    )
+  )
+    return;
+  for (const metric of ["balance", "sideShare"] as const) {
+    const values = cells.map((c) => c[metric]);
+    if (!values.every((v) => v !== undefined)) continue;
+    for (
+      let lag = 2;
+      lag <= MAX_SPECTRAL_LAG_CELLS && lag * 2 <= values.length;
+      lag++
+    ) {
+      signal?.throwIfAborted();
+      const cycle = values.slice(0, lag);
+      const swing = Math.max(...cycle) - Math.min(...cycle);
+      if (swing < (metric === "balance" ? 0.25 : 0.1)) continue;
+      if (!values.every((v, i) => Math.abs(v - cycle[i % lag]!) <= swing * 0.1))
+        continue;
+      result.featureRelationships.push({
+        kind: "stereo-modulation",
+        version: 1,
+        observations: values.length,
+        metric,
+        periodBeats: lag * step,
+        evidence: [
+          evidence(
+            first,
+            cells.at(-1)!,
+            metric === "balance" ? "balance-grid/v1" : "side-share-grid/v1",
+          ),
+        ],
+      });
+      break;
+    }
+  }
+};
+
 const DETECTORS: readonly Detector[] = [
+  stereoSwitching,
+  stereoModulation,
   repeatedAttackSpacing,
   alternatingAttackBrightness,
   localChanges,

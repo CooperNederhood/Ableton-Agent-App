@@ -14,6 +14,7 @@ import {
 } from "@ableton-agent/protocol/testing";
 import {
   projectListeningFeatureRecord,
+  MAX_METRIC_CONTEXT_RESPONSE_BYTES,
   projectListeningFeatureInventory,
   expandListeningFeatureInventory,
   contextFeatureViewSchema,
@@ -35,6 +36,7 @@ import {
 import { MAX_AGENT_LISTENING_EVIDENCE_BYTES } from "./agent-listening-result.js";
 import { arrangementTestEvidence } from "./arrangement-test-support.js";
 import { melSmokeFixture } from "./mel-smoke-test-support.js";
+import { addStereoMeasurements } from "./feature-equivalence-test-support.js";
 import {
   projectFeatureSearchHistory,
   readCompleteAnalyses,
@@ -55,6 +57,7 @@ function buildFixture(
   measures = 1,
   modern: boolean | "feature-shapes" = "feature-shapes",
   unavailablePitch: boolean | "first-measure" = false,
+  stereo = false,
 ) {
   const base = agentListeningFixture();
   const arrangement = arrangementTestEvidence();
@@ -66,6 +69,7 @@ function buildFixture(
   const observation = withSyntheticAnalyzerTimelines(
     melSmokeFixture().observation,
   );
+  if (stereo) addStereoMeasurements(observation);
   const readyObservation = structuredClone(observation);
   if (unavailablePitch) {
     observation.metrics.pitch = pitchTimelineSchema.parse({
@@ -193,14 +197,22 @@ function buildFixture(
       ...metric,
       expectedRecords: metric.expectedRecords * measures,
       retainedRecords: metric.retainedRecords * measures,
-      acquiredSupport: Array.from({ length: measures }, (_, measure) =>
-        (metric.acquiredSupport ?? []).map(
-          ([start, end]) =>
-            [start + measure * 90000, end + measure * 90000] as const,
-        ),
-      ).flat(),
+      acquiredSupport: repeatSupport(metric.acquiredSupport),
+      ...(metric.stereoSupport
+        ? { stereoSupport: repeatSupport(metric.stereoSupport) }
+        : {}),
     })),
   }));
+  function repeatSupport(
+    intervals: readonly (readonly [number, number])[] = [],
+  ) {
+    return Array.from({ length: measures }, (_, measure) =>
+      intervals.map(
+        ([start, end]) =>
+          [start + measure * 90000, end + measure * 90000] as const,
+      ),
+    ).flat();
+  }
   const restoredFeatures = structuredClone(featureGroups);
   const restoredShapes = shapes.map((shape) => ({
     ...structuredClone(shape),
@@ -448,7 +460,7 @@ function buildFixture(
               derivation: {
                 entryId: contextId,
                 status: "ready",
-                definitionSet: "qualified-listening/v1",
+                definitionSet: "qualified-listening/v2",
                 reason: null,
                 featureCount: features.length,
               },
@@ -526,6 +538,34 @@ function fixture(...args: Parameters<typeof buildFixture>) {
 }
 
 describe("message-driven storage shape acceptance", () => {
+  it.each([true, false])(
+    "checks stereo acquisition independently of aggregate coverage (stereo=%s)",
+    (stereo) => {
+      const f = fixture(1, "feature-shapes", false, stereo);
+      expect(() => verifyStorageShape(f.input, 1)).not.toThrow();
+      for (const turn of f.input.turns) {
+        const [analysis] = readCompleteAnalyses([turn], true, "feature-shapes");
+        const midSide = analysis!.timeline
+          .flatMap((row) => row.featureShapes ?? [])
+          .find((shape) => shape.type === "mid-side-grid/v1")!;
+        expect(midSide).toMatchObject(
+          stereo
+            ? { status: "ready", coveredSamples: 90000, valueCount: 32 }
+            : {
+                status: "unavailable",
+                reason: "no-level-records",
+                coveredSamples: 0,
+                valueCount: 0,
+              },
+        );
+      }
+      for (const shape of [...f.shapes, ...f.restoredShapes]) {
+        const level = shape.metrics.find((item) => item.metric === "level")!;
+        level.stereoSupport = stereo ? [] : level.acquiredSupport;
+      }
+      expect(() => verifyStorageShape(f.input, 1)).toThrow(/native coverage/u);
+    },
+  );
   it.each(["missing", "malformed", "changed"] as const)(
     "rejects %s full-feature checksums",
     (fault) => {
@@ -618,7 +658,7 @@ describe("message-driven storage shape acceptance", () => {
       expect(deliveredAnalysisRowGroups(shapes[0]!)).toHaveLength(measures);
       expect(
         shapes[0]!.timeline.flatMap((row) => row.featureShapes!),
-      ).toHaveLength(measures * 15);
+      ).toHaveLength(measures * LISTENING_FEATURE_DEFINITIONS.length);
     },
   );
   it.each([
@@ -988,8 +1028,31 @@ describe("message-driven storage shape acceptance", () => {
     const f = fixture(1, true);
     const defaults = readCompleteAnalyses([f.session], true);
     expect(
+      defaults[0]!.timeline
+        .filter((row) => row.kind === "availability")
+        .flatMap((row) => row.features.map((block) => block.type))
+        .sort(),
+    ).toEqual([
+      "channel-attack-activity-grid/v1",
+      "channel-attack-strength-grid/v1",
+      "correlation-grid/v1",
+      "mid-side-grid/v1",
+      "mono-loss-grid/v1",
+      "side-share-grid/v1",
+      "stereo-bands-grid/v1",
+    ]);
+    expect(
       defaults[0]!.timeline.every(
-        (row) => row.kind === "interval" || row.kind === "segment-summary",
+        (row) =>
+          row.kind === "interval" ||
+          row.kind === "segment-summary" ||
+          (row.kind === "availability" &&
+            row.features.every(
+              (block) =>
+                block.status === "unavailable" &&
+                block.values === null &&
+                block.coveredSamples === 0,
+            )),
       ),
     ).toBe(true);
     f.history(f.restart, f.restoredFeatures, true, undefined, "evidence");
@@ -1001,7 +1064,7 @@ describe("message-driven storage shape acceptance", () => {
         true,
       );
       const features = deliveredAnalysisFeatures(analysis);
-      expect(features).toHaveLength(15);
+      expect(features).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
       expect(
         features.every(
           (feature) => feature.row.featureRecord && feature.row.definition,
@@ -1131,8 +1194,10 @@ describe("message-driven storage shape acceptance", () => {
     expect(bytes).toBeLessThan(64 * 1024);
     expect(bytes).toBeLessThan(Buffer.byteLength(JSON.stringify(original)) / 4);
     expect(page.provenance).toHaveLength(1);
-    expect(page.segments).toHaveLength(7);
-    expect(page.metadata).toHaveLength(15);
+    expect(page.segments).toHaveLength(
+      Math.ceil(original.length / LISTENING_FEATURE_DEFINITIONS.length),
+    );
+    expect(page.metadata).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect(projectListeningFeatureInventory([]).features).toEqual([]);
     expect(() =>
       projectListeningFeatureInventory([...original, original[0]!]),
@@ -1418,10 +1483,14 @@ describe("message-driven storage shape acceptance", () => {
       ).passed,
     ).toBe(true);
   });
-  it.each([1, 20])(
-    "verifies %i complete measures without numerical value reads",
-    (measures) => {
-      const f = fixture(measures);
+  it.each([
+    [1, false],
+    [20, false],
+    [20, true],
+  ] as const)(
+    "verifies %i complete measures without numerical value reads (stereo=%s)",
+    (measures, stereo) => {
+      const f = fixture(measures, "feature-shapes", false, stereo);
       const input = {
         ...f.input,
         turns: f.input.turns.map((turn) => ({
@@ -1446,13 +1515,20 @@ describe("message-driven storage shape acceptance", () => {
           if (content.action !== "read") continue;
           const contextId = content.analyses![0]!.readTarget.contextId;
           const report = reports.get(contextId) ?? { bytes: 0, pages: 0 };
-          report.bytes += Buffer.byteLength(JSON.stringify(content));
+          const bytes = Buffer.byteLength(JSON.stringify(content));
+          expect(bytes).toBeLessThanOrEqual(MAX_METRIC_CONTEXT_RESPONSE_BYTES);
+          report.bytes += bytes;
           report.pages++;
           reports.set(contextId, report);
         }
         for (const report of reports.values()) {
-          expect(report.bytes).toBeLessThan(160_000);
-          expect(report.pages).toBeLessThanOrEqual(4);
+          const shapeCount = measures * LISTENING_FEATURE_DEFINITIONS.length;
+          expect(report.bytes).toBeLessThan(
+            measures === 1
+              ? MAX_METRIC_CONTEXT_RESPONSE_BYTES
+              : (160_000 / 300) * shapeCount,
+          );
+          expect(report.pages).toBeLessThanOrEqual(Math.ceil(shapeCount / 75));
         }
       }
       expect(Buffer.byteLength(JSON.stringify(input))).toBeLessThan(1_500_000);

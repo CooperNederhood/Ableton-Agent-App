@@ -105,6 +105,7 @@ export const contextFeatureDerivationSchema = z
       "peak-summary/v1",
       "stored-listening/v1",
       "qualified-listening/v1",
+      "qualified-listening/v2",
     ]),
     reason: z.string().max(512).nullable(),
     featureIds: z

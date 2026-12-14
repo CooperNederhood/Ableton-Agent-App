@@ -140,7 +140,8 @@ describe("features backed by persisted measurement streams", () => {
       state,
     );
     expect(
-      (await store.listFeatures({ entryId: owner.captureId })).items,
+      (await store.listFeatures({ entryId: owner.captureId, limit: 100 }))
+        .items,
     ).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
   });
 
@@ -234,7 +235,7 @@ describe("features backed by persisted measurement streams", () => {
       entryId: owner.captureId,
       limit: 100,
     });
-    expect(page.items).toHaveLength(15);
+    expect(page.items).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
     expect(
       page.items.every(
         (item) =>
@@ -258,7 +259,7 @@ describe("features backed by persisted measurement streams", () => {
         entryId: owner.captureId,
         limit: 100,
       });
-      expect(page.items).toHaveLength(15);
+      expect(page.items).toHaveLength(LISTENING_FEATURE_DEFINITIONS.length);
       values.push(
         page.items
           .map((item) => item.feature)

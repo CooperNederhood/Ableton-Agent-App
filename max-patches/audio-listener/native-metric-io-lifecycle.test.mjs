@@ -139,7 +139,7 @@ for (const rate of [44100, 48000])
     finish(f);
     const reset = f.frame.slice(1, -1);
     assert.equal(reset[2], 144);
-    assert.equal(reset[18], 144);
+    assert.equal(reset.at(-2), 144);
     assert.equal(reset[1], 0);
     assert.equal(f.begin(OTHER, EPOCH + 1), true);
     assert.equal(f.poll(f.frame, OTHER, EPOCH + 1), false);

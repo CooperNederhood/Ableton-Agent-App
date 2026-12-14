@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "session-stereo-switches",
+  "fixtureId": "stereo-fixtures",
+  "requiredCapabilities": ["automation", "session-audio"],
+  "permissions": [
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-7",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-7",
+        "listenerIds.0": "$source.listenerId"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-8",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-8",
+        "listenerIds.0": "$source.listenerId"
+      }
+    },
+    {
+      "tool": "ableton_listening",
+      "action": "play-session-and-listen",
+      "risk": "medium",
+      "maxUses": 1,
+      "sourceId": "clip-9",
+      "stepIds": ["comprehend"],
+      "arguments": {
+        "action": "play-session-and-listen",
+        "target.view": "session",
+        "target.track.kind": "regular",
+        "target.track.index": 0,
+        "target.track.expectedReference": "$source.trackId",
+        "target.track.expectedName": "audio-fixtures",
+        "target.sceneIndex": "$source.slotIndex",
+        "target.expectedClipReference": "$source.clipId",
+        "target.expectedClipName": "clip-9",
+        "listenerIds.0": "$source.listenerId"
+      }
+    }
+  ],
+  "budget": {
+    "runMs": 660000,
+    "cleanupMs": 60000,
+    "persistenceMs": 30000
+  },
+  "steps": [
+    {
+      "id": "comprehend",
+      "message": "Listen to clip-7, clip-8 and clip-9 on audio-fixtures. For each clip, which side plays first and how often do the hats switch sides? Give one line per clip with its name, starting side and switch interval in note values (1/8, 1/4 or 1/2).",
+      "timeoutMs": 600000,
+      "assertions": [
+        {
+          "name": "stereo-answer",
+          "parameters": {
+            "clip-7": "left-1/8",
+            "clip-8": "left-1/4",
+            "clip-9": "left-1/2"
+          }
+        }
+      ]
+    }
+  ],
+  "assertions": [
+    {
+      "name": "capture-count",
+      "parameters": {
+        "expected": 3
+      }
+    },
+    {
+      "name": "native-freshness",
+      "parameters": {}
+    },
+    {
+      "name": "context",
+      "parameters": {
+        "afterRestart": false
+      }
+    },
+    {
+      "name": "unchanged",
+      "parameters": {
+        "scopes": "session-structure,source-settings,fixture-media,unrelated-playback,project-file"
+      }
+    }
+  ]
+}

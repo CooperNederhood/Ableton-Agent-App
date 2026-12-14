@@ -33,18 +33,25 @@ export function isListeningFeatureValueValid(
     return (
       value >= MIN_SPECTRAL_FLATNESS_DB && value <= MAX_SPECTRAL_FLATNESS_DB
     );
+  if (type === "balance-grid/v1" || type === "correlation-grid/v1")
+    return Math.abs(value) <= 1;
   if (value < 0) return false;
   switch (type) {
     case "peak-summary/v1":
     case "level-grid/v1":
       return value <= 64;
+    case "mid-side-grid/v1":
+      return value <= 64 ** 2;
+    case "stereo-bands-grid/v1":
     case "spectral-energy-summary/v1":
       return value <= Number.MAX_SAFE_INTEGER;
     case "centroid-grid/v1":
       return value <= 24000;
     case "attack-activity-grid/v1":
+    case "channel-attack-activity-grid/v1":
       return Number.isInteger(value) && value <= 300;
     case "attack-strength-grid/v1":
+    case "channel-attack-strength-grid/v1":
       return value <= MAX_METRIC_ATTACK_STRENGTH_DB;
     case "mel-shape/v1":
     case "mel-grid/v1":
@@ -59,6 +66,8 @@ export function isListeningFeatureValueValid(
         value <= 69 + 12 * Math.log2(PITCH_OUTPUT_MAXIMUM_HZ / 440) + 1e-10
       );
     case "pitch-confidence-summary/v1":
+    case "side-share-grid/v1":
+    case "mono-loss-grid/v1":
       return value <= 1;
     case "spread-summary/v1":
     case "rolloff-summary/v1":
@@ -76,10 +85,13 @@ export const LISTENING_FEATURE_LIMITS = Object.freeze({
 });
 export const MAX_CONTEXT_FEATURES_PER_DERIVATION =
   LISTENING_FEATURE_LIMITS.segments * listeningFeatureTypeSchema.options.length;
-export const LISTENING_FEATURE_DEFINITION_SET = "qualified-listening/v1";
+export const LISTENING_FEATURE_DEFINITION_SET = "qualified-listening/v2";
 export const listeningFeatureDistanceSchema = z.enum([
   "euclidean-linear-amplitude/v1",
   "rms-linear-amplitude/v1",
+  "rms-mean-square/v1",
+  "rms-native-fft-energy/v1",
+  "rms-ratio/v1",
   "absolute-native-fft-energy/v1",
   "rms-hz/v1",
   "rms-count/v1",
@@ -95,6 +107,7 @@ export const listeningFeatureDistanceSchema = z.enum([
 ]);
 export const listeningFeatureUnitsSchema = z.enum([
   "linear-amplitude",
+  "mean-square-amplitude",
   "native-fft-energy",
   "Hz",
   "count",
@@ -331,6 +344,86 @@ export const LISTENING_FEATURE_DEFINITIONS: readonly Definition[] =
       2,
       "spectral-shape-profile/v1",
       "Independent-channel support-weighted valid 95-percent magnitude rolloff in Hz",
+    ),
+    definition(
+      "channel-attack-activity-grid/v1",
+      "stereo-detector-endpoint-count",
+      "rms-count/v1",
+      "count",
+      2,
+      "level-window-rise/v1",
+      "Independent left and right detector endpoint counts; simultaneous hits are not summed into the aggregate detector",
+      true,
+    ),
+    definition(
+      "channel-attack-strength-grid/v1",
+      "stereo-detector-db-rise",
+      "rms-db-rise/v1",
+      "dB-rise",
+      2,
+      "level-window-rise/v1",
+      "Maximum independent detector rise for left and right; zero for covered event-free channels",
+      true,
+    ),
+    definition(
+      "balance-grid/v1",
+      "signed-energy-balance",
+      "rms-ratio/v1",
+      "ratio",
+      1,
+      "sample-grid-peak-rms/v1",
+      "(Right minus left) / total mean-square energy; −1 left, +1 right, undefined for silence",
+      true,
+    ),
+    definition(
+      "mid-side-grid/v1",
+      "mid-side-energy",
+      "rms-mean-square/v1",
+      "mean-square-amplitude",
+      2,
+      "sample-grid-peak-rms/v1",
+      "Mean-square amplitudes of mid (L+R)/2 and side (L−R)/2 from synchronized sample products",
+      true,
+    ),
+    definition(
+      "correlation-grid/v1",
+      "normalized-cross-power",
+      "rms-ratio/v1",
+      "ratio",
+      1,
+      "sample-grid-peak-rms/v1",
+      "Zero-lag mean L×R divided by the product of channel RMS amplitudes; undefined when either channel is silent",
+      true,
+    ),
+    definition(
+      "side-share-grid/v1",
+      "side-energy-share",
+      "rms-ratio/v1",
+      "ratio",
+      1,
+      "sample-grid-peak-rms/v1",
+      "Side / (mid + side) energy; undefined for silence. One-sided audio also gives 0.5; interpret with balance and correlation",
+      true,
+    ),
+    definition(
+      "mono-loss-grid/v1",
+      "mono-fold-down-loss",
+      "rms-ratio/v1",
+      "ratio",
+      1,
+      "sample-grid-peak-rms/v1",
+      "Fraction of mean channel power lost folding to (L+R)/2, equal to side share; 1 means full cancellation, undefined for silence",
+      true,
+    ),
+    definition(
+      "stereo-bands-grid/v1",
+      "stereo-band-energies",
+      "rms-native-fft-energy/v1",
+      "native-fft-energy",
+      12,
+      "fft-energy-centroid/v1",
+      "Low (<250 Hz), mid (250 to <2000 Hz), high (≥2000 Hz), each with pooled native FFT energies for L, R, (L+R)/2 and (L−R)/2; mid minus side energy recovers real cross-power",
+      true,
     ),
   ]);
 export function listeningFeatureDefinition(

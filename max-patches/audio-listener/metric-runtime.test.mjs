@@ -355,7 +355,9 @@ test("runtime decodes exact spectral JSON and rejects malformed or raw spectral 
     },
   });
   const generation = "11111111-1111-4111-8111-111111111111";
-  const values = [2048, 8000, 1e-35, 0, 2048, 0];
+  const values = [
+    2048, 8000, 1e-35, 0, 2048, 0, 0, 0, 0, 0, 0, 0, 5e-36, 5e-36, -5e-36,
+  ];
   h.handlers.native_spectrum(
     "native",
     generation,

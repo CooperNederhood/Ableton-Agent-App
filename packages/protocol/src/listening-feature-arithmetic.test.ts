@@ -12,9 +12,11 @@ import {
   LISTENING_FEATURE_DEFINITIONS,
   LISTENING_FEATURE_LIMITS,
   compareListeningFeatures,
+  deriveStereoMetrics,
   extractListeningFeature,
   extractListeningFeatures,
   listeningFeatureSchema,
+  listeningFeatureTypeSchema,
   type ListeningFeatureRange,
 } from "./listening-features.js";
 
@@ -24,6 +26,15 @@ function healthy() {
     endBeat: 1,
     startSample: 0,
   });
+  for (const r of observation.metrics.level.records) r.crossMean = 0;
+  for (const r of observation.metrics.attacks.records)
+    r.channels = [{ events: [] }, { events: [] }];
+  for (const r of observation.metrics["spectral-centroid"].records)
+    r.stereoBands = [
+      { leftEnergy: 1, rightEnergy: 1, crossEnergy: 0 },
+      { leftEnergy: 0, rightEnergy: 0, crossEnergy: 0 },
+      { leftEnergy: 0, rightEnergy: 0, crossEnergy: 0 },
+    ];
   observation.metrics["mel-bands"] = melBandTimelineSchema.parse({
     schema: "mel-band-timeline/v1",
     status: "complete",
@@ -286,12 +297,13 @@ describe("stored listening feature arithmetic", () => {
     });
   });
 
-  it("extracts all fifteen healthy features with one canonical distance each and no source mutation", () => {
+  it("extracts every healthy feature with one canonical distance each and no source mutation", () => {
     const { observation, range } = healthy();
     const before = JSON.stringify(observation);
     const features = extractListeningFeatures(observation, range);
-    expect(features).toHaveLength(15);
-    expect(new Set(features.map((f) => f.type)).size).toBe(15);
+    expect(features.map((f) => f.type)).toEqual(
+      listeningFeatureTypeSchema.options,
+    );
     for (const feature of features) {
       expect(feature.status, feature.type).toBe("ready");
       const definition = LISTENING_FEATURE_DEFINITIONS.find(
@@ -322,6 +334,7 @@ describe("stored listening feature arithmetic", () => {
         range,
       );
       const normalized = definition.normalization === "joint-l2";
+      const step = definition.distanceDefinition === "rms-ratio/v1" ? 1 : 2;
       const left = listeningFeatureSchema.parse({
         ...source,
         values: source.values!.map((_, index) =>
@@ -331,10 +344,10 @@ describe("stored listening feature arithmetic", () => {
       const right = listeningFeatureSchema.parse({
         ...source,
         values: source.values!.map((_, index) =>
-          normalized ? (index === 1 ? 1 : 0) : 2,
+          normalized ? (index === 1 ? 1 : 0) : step,
         ),
       });
-      const sum = normalized ? 2 : source.values!.length * 4;
+      const sum = normalized ? 2 : source.values!.length * step ** 2;
       const distance = Math.sqrt(
         definition.distanceDefinition.startsWith("rms-")
           ? sum / source.values!.length
@@ -385,12 +398,14 @@ describe("stored listening feature arithmetic", () => {
         support: { startSample: 0, endSample: 512 },
         peak: [4, 4],
         rms: [2, 4],
+        crossMean: 8,
       },
       {
         index: 1,
         support: { startSample: 512, endSample: 2048 },
         peak: [4, 4],
         rms: [4, 2],
+        crossMean: -8,
       },
     ];
     const first = {
@@ -405,6 +420,18 @@ describe("stored listening feature arithmetic", () => {
       first,
     );
     expect(feature.values).toEqual([Math.sqrt(13), Math.sqrt(7)]);
+    expect(
+      extractListeningFeature("balance-grid/v1", observation, first).values,
+    ).toEqual([-0.3]);
+    expect(
+      extractListeningFeature("mid-side-grid/v1", observation, first).values,
+    ).toEqual([3, 7]);
+    expect(
+      extractListeningFeature("correlation-grid/v1", observation, first).values,
+    ).toEqual([-4 / Math.sqrt(91)]);
+    expect(
+      extractListeningFeature("side-share-grid/v1", observation, first).values,
+    ).toEqual([0.7]);
     const cut = {
       ...first,
       endBeat: 0.125,
@@ -426,6 +453,103 @@ describe("stored listening feature arithmetic", () => {
     expect(
       extractListeningFeature("peak-summary/v1", observation, cut),
     ).toMatchObject({ reason: "straddling-level-record" });
+  });
+
+  it("distinguishes mono, opposite polarity, decorrelation and measured silence", () => {
+    const { observation, range } = healthy();
+    const records = observation.metrics.level.records;
+    records[0]!.crossMean = 0.25 ** 2;
+    records[1]!.crossMean = -(0.25 ** 2);
+    records[3]!.rms = [0, 0];
+    const correlation = extractListeningFeature(
+      "correlation-grid/v1",
+      observation,
+      range,
+    );
+    expect(correlation.values).toEqual([1, -1, 0, null]);
+    expect(correlation.grid!.cells[3]!.reason).toBe("silence");
+    expect(
+      extractListeningFeature("mid-side-grid/v1", observation, range).values,
+    ).toEqual([0.0625, 0, 0, 0.0625, 0.03125, 0.03125, 0, 0]);
+    expect(
+      extractListeningFeature("mono-loss-grid/v1", observation, range).values,
+    ).toEqual([0, 1, 0.5, null]);
+    expect(deriveStereoMetrics(4, 1, 2)).toMatchObject({
+      balance: -0.6,
+      correlation: 1,
+      sideShare: 0.1,
+    });
+  });
+
+  it.each([44100, 48000] as const)(
+    "retains signed swaps and distinguishes one-sided power from missing products at %i Hz",
+    (sampleRate) => {
+      const observation = createSyntheticMetricListeningObservation({
+        sampleRate,
+      });
+      const range = {
+        ...observation.geometry,
+        grid: {
+          meter: { numerator: 4, denominator: 4 },
+          phaseBeats: 0,
+          cells: observation.geometry.rows,
+        },
+      };
+      const records = observation.metrics.level.records;
+      records[0]!.rms = [0.25, 0];
+      records[1]!.rms = [0, 0.25];
+      records[0]!.crossMean = records[1]!.crossMean = records[2]!.crossMean = 0;
+      delete records[3]!.crossMean;
+      expect(
+        extractListeningFeature("balance-grid/v1", observation, range).values,
+      ).toEqual([-1, 1, 0, 0]);
+      expect(
+        extractListeningFeature("side-share-grid/v1", observation, range)
+          .values,
+      ).toEqual([0.5, 0.5, 0.5, null]);
+      const correlation = extractListeningFeature(
+        "correlation-grid/v1",
+        observation,
+        range,
+      );
+      expect(correlation.values).toEqual([null, null, 0, null]);
+      expect(correlation.grid!.cells.map((cell) => cell.reason)).toEqual([
+        "zero-denominator",
+        "zero-denominator",
+        null,
+        "insufficient-support",
+      ]);
+      expect(correlation.support).toEqual([
+        [0, records[3]!.support.startSample - range.startSample],
+      ]);
+    },
+  );
+
+  it("pools real FFT cross-power within each band and never substitutes mel data for missing products", () => {
+    const { observation, range } = healthy();
+    const records = observation.metrics["spectral-centroid"].records;
+    records[0]!.support.endSample = records[1]!.support.startSample = 512;
+    records[0]!.stereoBands = [
+      { leftEnergy: 4, rightEnergy: 4, crossEnergy: 4 },
+      { leftEnergy: 2, rightEnergy: 0, crossEnergy: 0 },
+      { leftEnergy: 0, rightEnergy: 4, crossEnergy: 0 },
+    ];
+    records[1]!.stereoBands = [
+      { leftEnergy: 4, rightEnergy: 4, crossEnergy: -4 },
+      { leftEnergy: 2, rightEnergy: 0, crossEnergy: 0 },
+      { leftEnergy: 0, rightEnergy: 4, crossEnergy: 0 },
+    ];
+    delete records[2]!.stereoBands;
+    const bands = extractListeningFeature(
+      "stereo-bands-grid/v1",
+      observation,
+      range,
+    );
+    expect(bands.values!.slice(0, 12)).toEqual([
+      4, 4, 1, 3, 2, 0, 0.5, 0.5, 0, 4, 1, 1,
+    ]);
+    expect(bands.values!.slice(24, 36)).toEqual(Array(12).fill(null));
+    expect(bands.grid!.cells[2]!.reason).toBe("insufficient-support");
   });
 
   it("projects spectral windows by overlap and distinguishes silent centroid from measured zero energy", () => {
@@ -470,6 +594,34 @@ describe("stored listening feature arithmetic", () => {
     observation.metrics.attacks.records[1]!.events = [
       { sample: 8192, strength: 12 },
     ];
+    const [first, last] = observation.metrics.attacks.records;
+    first!.channels = [
+      { events: first!.events },
+      { events: [{ sample: 4800, strength: 7 }] },
+    ];
+    last!.channels = [{ events: [] }, { events: last!.events }];
+    expect(
+      extractListeningFeature(
+        "channel-attack-activity-grid/v1",
+        observation,
+        range,
+      ).values,
+    ).toEqual([0, 0, 0, 0, 1, 1, 0, 1]);
+    expect(
+      extractListeningFeature(
+        "channel-attack-strength-grid/v1",
+        observation,
+        range,
+      ).values,
+    ).toEqual([0, 0, 0, 0, 8, 7, 0, 12]);
+    delete first!.channels;
+    expect(
+      extractListeningFeature(
+        "channel-attack-activity-grid/v1",
+        observation,
+        range,
+      ).values,
+    ).toEqual([null, null, null, null, null, null, 0, 1]);
     expect(
       extractListeningFeature("attack-activity-grid/v1", observation, range)
         .values,
@@ -682,6 +834,18 @@ describe("stored listening feature arithmetic", () => {
       { sample: 4800, strength: 10 },
     ];
     observation.metrics.attacks.records[1]!.events = [];
+    const [first, second] = observation.metrics.attacks.records;
+    first!.channels = [{ events: first!.events }, { events: [] }];
+    second!.channels = [{ events: [] }, { events: [] }];
+    const channels = () =>
+      extractListeningFeature(
+        "channel-attack-activity-grid/v1",
+        observation,
+        range,
+      ).values;
+    expect(channels()).toEqual([0, 0, 0, 0, 1, 0, 0, 0]);
+    delete first!.channels;
+    expect(channels()).toEqual([null, null, null, null, null, null, 0, 0]);
     expect(
       extractListeningFeature("attack-activity-grid/v1", observation, range)
         .values,

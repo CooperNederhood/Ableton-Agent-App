@@ -34,6 +34,84 @@ function mel(band: number, scale = 1): number[] {
 }
 
 describe("detectListeningRelationships", () => {
+  it("distinguishes periodic widening from a single change", () => {
+    const cells = grid(
+      [0, 0.25, 0.5, 0.25, 0, 0.25, 0.5, 0.25].map((sideShare) => ({
+        sideShare,
+      })),
+    );
+    expect(
+      detectListeningRelationships(cells).featureRelationships[0],
+    ).toMatchObject({
+      kind: "stereo-modulation",
+      metric: "sideShare",
+      periodBeats: 4,
+    });
+    expect(
+      detectListeningRelationships(cells.slice(0, 4)).featureRelationships.some(
+        (r) => r.kind === "stereo-modulation",
+      ),
+    ).toBe(false);
+  });
+  it.each([1, 2, 4])(
+    "measures the first side and switching every %i hits, ignoring silent cells",
+    (group) => {
+      const cells = grid(
+        Array.from({ length: 16 }, (_, i) => {
+          const right = Math.floor(i / (2 * group)) % 2 === 0;
+          return i % 2
+            ? { rmsAmplitude: 0 }
+            : {
+                rmsAmplitude: 0.85 ** (i / 2),
+                balance: right ? 1 : -1,
+                channelAttacks: right
+                  ? ([0, 1] as [number, number])
+                  : ([1, 0] as [number, number]),
+                mel: mel(right ? 26 : 2),
+              };
+        }),
+      ).map((c) => ({
+        ...c,
+        startBeat: c.startBeat / 4,
+        endBeat: c.endBeat / 4,
+      }));
+      // A small amount of the next loop can bleed into the final cell.
+      cells[15]!.rmsAmplitude = 0.035;
+      cells[15]!.balance = 0.92;
+      const [finding] =
+        detectListeningRelationships(cells).featureRelationships;
+      expect(finding).toMatchObject({
+        kind: "stereo-switching",
+        startsOn: "right",
+        switchIntervalBeats: group / 2,
+        switches: 8 / group - 1,
+        repeatedSpectrum: true,
+        alternatingAttacks: true,
+        decaying: group < 4,
+      });
+      cells[5]!.rmsAmplitude = null;
+      expect(
+        detectListeningRelationships(cells).featureRelationships.some(
+          (r) => r.kind === "stereo-switching",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("does not turn an irregular switch sequence or static pan into a periodic claim", () => {
+    for (const balances of [
+      [-1, 1, 1, -1],
+      [-1, -1, -1, -1],
+    ]) {
+      const result = detectListeningRelationships(
+        grid(balances.map((balance) => ({ balance, rmsAmplitude: 1 }))),
+      );
+      expect(
+        result.featureRelationships.some((r) => r.kind === "stereo-switching"),
+      ).toBe(false);
+    }
+  });
+
   it("finds the longest run across the full grid and cites only its exact witness", () => {
     const attacks = [
       1,

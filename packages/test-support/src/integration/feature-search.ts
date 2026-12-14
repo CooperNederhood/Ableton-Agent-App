@@ -982,32 +982,42 @@ export function deliveredAnalysisFeatures(analysis: CompleteAnalysis) {
         (item) => item.type === base.type,
       )!;
       const names =
-        definition.dimensions === 2
-          ? ["left", "right"]
-          : definition.dimensions === 48
-            ? ["left", "right"].flatMap((channel) =>
-                Array.from(
-                  { length: 24 },
-                  (_, index) => `${channel}.mel-band-${index + 1}`,
+        definition.type === "mid-side-grid/v1"
+          ? ["mid", "side"]
+          : definition.type === "stereo-bands-grid/v1"
+            ? ["low", "mid", "high"].flatMap((band) =>
+                ["left", "right", "mid", "side"].map(
+                  (channel) => `${channel}.${band}`,
                 ),
               )
-            : definition.type === "mel-region-summary/v1"
-              ? ["left", "right"].flatMap((channel) =>
-                  ["low", "mid", "high"].map(
-                    (region) => `${channel}.${region}`,
-                  ),
-                )
-              : definition.type === "mel-ratio-summary/v1"
+            : definition.dimensions === 2
+              ? ["left", "right"]
+              : definition.dimensions === 48
                 ? ["left", "right"].flatMap((channel) =>
-                    ["low/mid", "high/mid"].map(
-                      (ratio) => `${channel}.${ratio}`,
+                    Array.from(
+                      { length: 24 },
+                      (_, index) => `${channel}.mel-band-${index + 1}`,
                     ),
                   )
-                : Array.from({ length: definition.dimensions }, (_, index) =>
-                    definition.dimensions === 1
-                      ? definition.measurement
-                      : `${definition.measurement}.${index + 1}`,
-                  );
+                : definition.type === "mel-region-summary/v1"
+                  ? ["left", "right"].flatMap((channel) =>
+                      ["low", "mid", "high"].map(
+                        (region) => `${channel}.${region}`,
+                      ),
+                    )
+                  : definition.type === "mel-ratio-summary/v1"
+                    ? ["left", "right"].flatMap((channel) =>
+                        ["low/mid", "high/mid"].map(
+                          (ratio) => `${channel}.${ratio}`,
+                        ),
+                      )
+                    : Array.from(
+                        { length: definition.dimensions },
+                        (_, index) =>
+                          definition.dimensions === 1
+                            ? definition.measurement
+                            : `${definition.measurement}.${index + 1}`,
+                      );
       check(
         dimensions.length === definition.dimensions &&
           isDeepStrictEqual(dimensions, names) &&
@@ -1578,8 +1588,9 @@ function verifyCatalogs(pairs: ToolPair[]): boolean {
       listeningFeatureDefinitionSchema.parse(definition),
     );
     check(
-      definitions.length === 15 &&
-        new Set(definitions.map((definition) => definition.type)).size === 15 &&
+      definitions.length === LISTENING_FEATURE_DEFINITIONS.length &&
+        new Set(definitions.map((definition) => definition.type)).size ===
+          LISTENING_FEATURE_DEFINITIONS.length &&
         LISTENING_FEATURE_DEFINITIONS.every((definition) =>
           definitions.some((actual) => isDeepStrictEqual(actual, definition)),
         ),
@@ -2547,7 +2558,7 @@ export function verifyFeatureSearch(
       records.length === 1 &&
         records[0]!.entryId === sources.at(-1)!.contextId &&
         records[0]!.status === "ready" &&
-        records[0]!.definitionSet === "qualified-listening/v1" &&
+        records[0]!.definitionSet === "qualified-listening/v2" &&
         records[0]!.reason === null &&
         Number.isInteger(records[0]!.featureCount) &&
         Number(records[0]!.featureCount) > 0 &&
@@ -2932,12 +2943,11 @@ export function verifyFeatureSearch(
           });
         });
       check(
-        LISTENING_FEATURE_DEFINITIONS.length === 15 &&
-          LISTENING_FEATURE_DEFINITIONS.every((definition) =>
-            inventory.some(
-              (feature) => feature.metadata.type === definition.type,
-            ),
+        LISTENING_FEATURE_DEFINITIONS.every((definition) =>
+          inventory.some(
+            (feature) => feature.metadata.type === definition.type,
           ),
+        ),
         "missing consumed feature catalog or complete canonical inventory",
       );
     }

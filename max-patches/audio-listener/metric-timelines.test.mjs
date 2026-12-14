@@ -1740,6 +1740,40 @@ test("detector inputs independently complete all three metrics and retain schema
   );
 });
 
+test("channel detectors hear a masked rise and simultaneous hits without duplicating aggregate events", () => {
+  const f = adapterFixture({ requestedMetrics: ["attacks"], endBeat: 0.8 });
+  const levels = [
+    [1, 0],
+    [1, 0.25],
+    [0, 0],
+    [1, 0.5],
+  ];
+  levels.forEach((rms, index) =>
+    f.collector.ingestDetectorLevel(detectorLevel(f, index + 1, rms)),
+  );
+  const records = adaptMetricTimelineObservation(
+    f.finish(),
+    adapterContext(f),
+    adapterContract(),
+  ).metrics.attacks.records;
+  assert.deepEqual(
+    records.flatMap((r) => r.events.map((e) => e.sample)),
+    [4800, 19200],
+  );
+  assert.deepEqual(
+    records.flatMap((r) => r.channels[0].events.map((e) => e.sample)),
+    [4800, 19200],
+  );
+  assert.deepEqual(
+    records.flatMap((r) => r.channels[1].events.map((e) => e.sample)),
+    [9600, 19200],
+  );
+  assert.equal(
+    records[1].channels[1].events[0].strength,
+    120 + 20 * Math.log10(0.25),
+  );
+});
+
 test("legacy detector preserves sustained-rise suppression, zero/falling rearm and stereo-max RMS", () => {
   const levels = [
     [0, 0.125],

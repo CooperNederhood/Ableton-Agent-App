@@ -163,6 +163,16 @@ describe("independent Desktop source evidence", () => {
       track: { expectedReference: state.tracks[0]!.id, index: 0 },
     });
   });
+  it("allows a displaced remembered slot to stop but not queue", () => {
+    const state = snapshot();
+    const slot = state.sessionClips![0]!;
+    slot.status = "playing";
+    const before = unrelatedPlaybackFingerprint(state, [], slot.id);
+    slot.status = "stopped";
+    expect(unrelatedPlaybackFingerprint(state, [], slot.id)).toBe(before);
+    slot.status = "queued";
+    expect(unrelatedPlaybackFingerprint(state, [], slot.id)).not.toBe(before);
+  });
   it("selects only the explicitly declared MIDI track, clip kind and index", () => {
     const state = snapshot();
     state.tracks[0]!.kind = "midi";
@@ -196,6 +206,18 @@ describe("independent Desktop source evidence", () => {
       false,
     );
     const inactive = { ...state, targetPlaying: false, playingSlotIndex: -1 };
+    const otherTarget = { ...state, targetPlaying: false };
+    expect(
+      sourceStoppedAtPosition(
+        { before: otherTarget, after: otherTarget },
+        5.5,
+        1,
+        0,
+      ),
+    ).toBe(true);
+    expect(
+      sourceStoppedAtPosition({ before: otherTarget, after: state }, 5.5, 1, 0),
+    ).toBe(false);
     expect(
       sourceStoppedAtPosition({ before: inactive, after: inactive }, 5.5, 1),
     ).toBe(false);

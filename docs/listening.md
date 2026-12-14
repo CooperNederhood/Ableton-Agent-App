@@ -385,10 +385,42 @@ grid (`packages/protocol/src/listening-feature-contracts.ts`):
 | ------------------------------------------------------------------- | ----------------------------------------- |
 | `peak-summary/v1`, `level-grid/v1`                                  | Peak and RMS level over time.             |
 | `attack-activity-grid/v1`, `attack-strength-grid/v1`                | Where note/hit onsets happen and how hard. |
+| `channel-attack-activity-grid/v1`, `channel-attack-strength-grid/v1` | Left and right rises, each with its own detector history. |
+| `balance-grid/v1`, `mid-side-grid/v1` | Signed energy balance (left -1, right +1) and mid/side mean-square levels. |
+| `correlation-grid/v1`, `side-share-grid/v1`, `mono-loss-grid/v1` | Zero-lag channel correlation, side energy fraction and power lost in mono. |
+| `stereo-bands-grid/v1` | Left, right, mid and side FFT energy below 250 Hz, from 250 to below 2000 Hz and from 2000 Hz up. |
 | `centroid-grid/v1`, `spectral-energy-summary/v1`                    | Brightness and spectral energy.           |
 | `mel-grid/v1`, `mel-shape/v1`, `mel-region-summary/v1`, `mel-ratio-summary/v1` | Mel-band spectrum: tonal "fingerprint". |
 | `pitch-grid/v1`, `pitch-confidence-summary/v1`                      | Estimated pitch and confidence (FluCoMa). |
-| `flatness-summary/v1`, `spread-summary/v1`, `rolloff-summary/v1`    | Spectral shape: noisy vs tonal, width, rolloff (FluCoMa). |
+| `flatness-summary/v1`, `spread-summary/v1`, `rolloff-summary/v1`    | Spectral shape: noisy vs tonal, frequency spread (not stereo width), rolloff (FluCoMa). |
+
+### Reading stereo
+
+Each listener measures only its own position in the signal chain. Compare
+observations from different positions rather than predicting downstream effects.
+For channel-specific features, set `channel: "left"` or `"right"` on a read
+target or on each comparison target. Omit it for both speakers. Shared measures
+such as correlation describe the pair. Original measurements and feature shapes
+always describe the stored records.
+
+The listener accumulates sample products alongside left and right power. The
+FFT does the same with the real cross-power of corresponding bins. This preserves
+polarity, which separate magnitude spectra cannot reveal. Summaries pool energy
+before calculating ratios. Mid is half the sum and side is half the difference.
+Relative to average channel power, the fraction lost in a mono fold-down is
+exactly the side share. Equal levels with correlation near +1 indicate mono;
+near -1 with nearly complete mono loss indicates inverted polarity. A hard pan
+also has substantial side energy, but one silent channel makes correlation
+undefined. Missing or undefined measurements are not measured zeros.
+
+The `stereo-switching` relationship reports the first dominant side and time
+between switches in quarter-note beats, not the length of a round trip. It uses
+the sixteenth-note level grid, ignoring cells below 5% of peak cell RMS and
+retaining silent gaps in elapsed time. A single transition does not prove
+periodicity. `stereo-modulation` instead reports a full cycle of recurring
+balance or side-share changes across at least two cycles. Similar spectra
+and falling levels can suggest echoes, not establish which effect produced them.
+The independent 100 ms rise detectors report window endpoints, not exact onsets.
 
 Timing is descriptive, not sample-accurate, and the signal at a listener can
 include effect tails or other routed audio. Results say which clip was playing,

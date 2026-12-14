@@ -186,7 +186,7 @@ export const MUSICAL_RECORD_FIELDS = Object.freeze([
 ]);
 
 /**
- * Opt-in envelope ABI 3 / level configuration 1, not a shipping capability.
+ * Envelope ABI 3 / level configuration 1.
  * Level and physical 100ms detector records have independent accumulators.
  * Outputs 29..36 and 37..44 contain capture-local sufficient statistics;
  * outputs 17..28 are actual sealed DSP histories, never setter echoes.
@@ -238,6 +238,7 @@ export function musicalEnvelopeCode({ compactReadback = false } = {}) {
     musicalLevels: true,
     armedWaitSeconds: METRIC_ARMED_WAIT_SECONDS,
     extraState: `History musicalEnvelopeEpoch(0); History levelNextBoundary(0);
+History levelCross(0); History levelPublishedCross(0);
 ${families
   .flatMap((family) => histories.map((name) => `History ${family}${name}(0);`))
   .join("\n")}
@@ -251,7 +252,7 @@ delayedL = preL.read(retention); delayedR = preR.read(retention);
 preL.write(in2); preR.write(in3);`,
     beforeOutputs: `if (musicalEnvelopeEpoch != seenEpoch) {
  musicalEnvelopeEpoch = seenEpoch; ${reset}
- levelNextBoundary = 0;
+ levelNextBoundary = 0; levelCross = 0; levelPublishedCross = 0;
  if (sealedEpoch == seenEpoch && seenEpoch > 0) {
   levelNextBoundary = ${nextLevelBoundary};
  }
@@ -267,10 +268,12 @@ ${["L", "R"].map((side) => descriptiveFiniteWords(`delayed${side}`, side)).join(
     abs(delayedL) <= 64 && abs(delayedR) <= 64)) {
   active = 0; rejected = 15;
  } else {
+  levelCross = levelCross + delayedL * delayedR;
 ${accumulate(
   "level",
   "renderIndex + 1 == levelNextBoundary",
-  `if (levelPublishedSequence < passReportRows) { levelNextBoundary = ${nextLevelBoundary}; }`,
+  `levelPublishedCross = levelCross; levelCross = 0;
+  if (levelPublishedSequence < passReportRows) { levelNextBoundary = ${nextLevelBoundary}; }`,
 )}
 ${accumulate("attack", "attackCount == passHop || renderIndex + 1 == passTotal")}
   if (levelCompleted == passTotal) { active = 0; }

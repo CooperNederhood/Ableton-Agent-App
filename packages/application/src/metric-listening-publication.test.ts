@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createMetricObservationReportRows,
+  LISTENING_FEATURE_DEFINITIONS,
   MEL_BAND_PROFILE,
   melBandTimelineSchema,
   classifyPitchEstimate,
@@ -184,8 +185,14 @@ describe("explicit independent metric publication", () => {
       );
       expect(derived).toMatchObject({
         derivations: [
-          { status: "ready", featureCount: 15 },
-          { status: "ready", featureCount: 15 },
+          {
+            status: "ready",
+            featureCount: LISTENING_FEATURE_DEFINITIONS.length,
+          },
+          {
+            status: "ready",
+            featureCount: LISTENING_FEATURE_DEFINITIONS.length,
+          },
         ],
       });
       for (const [featureType, distance, units] of [

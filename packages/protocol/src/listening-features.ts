@@ -3,6 +3,7 @@ import { z } from "zod";
 import { extractListeningFeature } from "./listening-feature-arithmetic.js";
 import {
   listeningFeatureComparisonSchema,
+  listeningFeatureDefinition,
   listeningFeatureSchema,
   type ListeningFeature,
 } from "./listening-feature-contracts.js";
@@ -38,12 +39,40 @@ function comparisonProfileKey(feature: ListeningFeature): string {
   return JSON.stringify(profile);
 }
 
+export function listeningChannelIndices(
+  type: ListeningFeature["type"],
+  channel?: "left" | "right",
+) {
+  const { dimensions } = listeningFeatureDefinition(type);
+  const all = Array.from({ length: dimensions }, (_, i) => i);
+  if (!channel || dimensions === 1 || type === "mid-side-grid/v1") return all;
+  const index = channel === "left" ? 0 : 1;
+  if (type === "stereo-bands-grid/v1") return [index, index + 4, index + 8];
+  return all.slice((index * dimensions) / 2, ((index + 1) * dimensions) / 2);
+}
+
+export function selectListeningChannel(
+  feature: ListeningFeature,
+  channel?: "left" | "right",
+) {
+  if (!channel || !feature.values) return feature.values;
+  const indices = listeningChannelIndices(feature.type, channel);
+  const { dimensions } = listeningFeatureDefinition(feature.type);
+  return feature.values.filter((_, i) => indices.includes(i % dimensions));
+}
+
 export function compareListeningFeatures(
   left: ListeningFeature,
   right: ListeningFeature,
+  channels?: {
+    left?: "left" | "right" | undefined;
+    right?: "left" | "right" | undefined;
+  },
 ) {
   const a = listeningFeatureSchema.parse(left);
   const b = listeningFeatureSchema.parse(right);
+  a.values = selectListeningChannel(a, channels?.left);
+  b.values = selectListeningChannel(b, channels?.right);
   const unavailable = (
     reason:
       | "unavailable"
@@ -89,16 +118,20 @@ export function compareListeningFeatures(
     a.channelSupport !== undefined &&
     b.channelSupport !== undefined
   ) {
-    const channelKey = (feature: ListeningFeature) =>
-      feature.channelSupport?.map((intervals) =>
-        intervals.map(([start, end]) => [
+    const channelKey = (
+      feature: ListeningFeature,
+      channel?: "left" | "right",
+    ) =>
+      listeningChannelIndices(feature.type, channel).map((index) => ({
+        reason: feature.channelReasons?.[index],
+        support: feature.channelSupport![index]!.map(([start, end]) => [
           start / feature.expectedSamples,
           end / feature.expectedSamples,
         ]),
-      );
+      }));
     if (
-      JSON.stringify(channelKey(a)) !== JSON.stringify(channelKey(b)) ||
-      JSON.stringify(a.channelReasons) !== JSON.stringify(b.channelReasons)
+      JSON.stringify(channelKey(a, channels?.left)) !==
+      JSON.stringify(channelKey(b, channels?.right))
     )
       return unavailable("incompatible-support");
   }

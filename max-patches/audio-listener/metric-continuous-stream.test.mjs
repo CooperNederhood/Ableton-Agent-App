@@ -508,7 +508,10 @@ for (const seconds of [180, 600]) {
         now: () => 1,
         onRecord(metric, record) {
           assert.equal(record.index, counts[metric]++);
+          if (metric === "level") assert.equal(record.crossMean, -0.25);
           if (metric === "attacks") {
+            for (const channel of record.channels)
+              assert.deepEqual(channel.events, record.events);
             const db = Math.max(
               -120,
               20 * Math.log10(record.inputLevel.rms[0]),
@@ -542,6 +545,7 @@ for (const seconds of [180, 600]) {
           count: n,
           peak: [0.5, 0.5],
           sumSquares: [n / 4, n / 4],
+          crossMean: -0.25,
         }).accepted,
         true,
       );

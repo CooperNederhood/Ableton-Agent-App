@@ -17,6 +17,7 @@ import {
   sceneTargetSchema,
   analysisRangeSchema,
   listeningFeatureTypeSchema,
+  listeningChannelIndices,
   listeningSummaryContentSchema,
   listeningFeatureComparisonSchema,
   LISTENING_FEATURE_DEFINITIONS,
@@ -34,7 +35,17 @@ import { z } from "zod";
 export const MAX_FEATURE_PAGE_CELLS = 32;
 
 const analysisId = z.string().min(1).max(256);
-const featureSelection = z.array(listeningFeatureTypeSchema).min(1).max(15);
+const featureCount = listeningFeatureTypeSchema.options.length;
+const featureSelection = z
+  .array(listeningFeatureTypeSchema)
+  .min(1)
+  .max(featureCount);
+const channelSelection = z
+  .enum(["left", "right"])
+  .optional()
+  .describe(
+    "Select one speaker for channel-specific values; shared stereo measurements remain paired.",
+  );
 export const captureAnalysisTargetSchema = z.strictObject({
   kind: z.literal("capture"),
   sessionId: analysisId,
@@ -46,6 +57,7 @@ export const captureAnalysisTargetSchema = z.strictObject({
     "transport-beats",
   ]),
   range: analysisRangeSchema,
+  channel: channelSelection,
   featureTypes: featureSelection.optional(),
 });
 export const sourceAnalysisTargetSchema = z.strictObject({
@@ -63,6 +75,7 @@ export const sourceAnalysisTargetSchema = z.strictObject({
     }),
   ]),
   range: analysisRangeSchema.optional(),
+  channel: channelSelection,
   featureTypes: featureSelection.optional(),
 });
 export const passageAnalysisTargetSchema = z.union([
@@ -254,12 +267,12 @@ export const analysisTimelineItemSchema = z
     fragment: z.number().int().nonnegative(),
     fragmentCount: z.number().int().positive().optional(),
     complete: z.boolean(),
-    features: z.array(analysisFeatureBlockSchema).max(15),
+    features: z.array(analysisFeatureBlockSchema).max(featureCount),
     shapeScope: z.literal("whole-stored-segment").optional(),
     featureShapes: z
       .array(analysisFeatureShapeSchema)
       .min(1)
-      .max(15)
+      .max(featureCount)
       .optional(),
     featureType: listeningFeatureTypeSchema.optional(),
     featureRecord: z.lazy(() => contextFeatureMetadataSchema).optional(),
@@ -302,7 +315,7 @@ export const analysisOverviewSchema = z
       reason: z.string().max(512).nullable(),
     }),
   )
-  .max(15);
+  .max(featureCount);
 export const analysisPageSchema = z.strictObject({
   detail: z.strictObject({
     offset: z.number().int().nonnegative(),
@@ -549,6 +562,11 @@ export interface ListeningAnalysisFeature {
 
 function dimensionLabels(feature: ListeningFeature): string[] {
   const definition = listeningFeatureDefinition(feature.type);
+  if (feature.type === "mid-side-grid/v1") return ["mid", "side"];
+  if (feature.type === "stereo-bands-grid/v1")
+    return ["low", "mid", "high"].flatMap((band) =>
+      ["left", "right", "mid", "side"].map((channel) => `${channel}.${band}`),
+    );
   if (definition.dimensions === 48)
     return ["left", "right"].flatMap((channel) =>
       Array.from(
@@ -738,21 +756,22 @@ export function projectListeningTimeline(
           }
         return Number.isFinite(start) ? [start, end] : null;
       };
+      const dimensions = dimensionLabels(feature);
+      const indexes = listeningChannelIndices(feature.type, target?.channel);
       row.features.push({
         type: feature.type,
         units: feature.units,
         normalization: feature.normalization,
-        dimensions: dimensionLabels(feature),
+        dimensions: indexes.map((i) => dimensions[i]!),
         status: partialSummary ? "unavailable" : feature.status,
         reason: partialSummary
           ? "partial-segment-summary-not-aggregated"
           : (cell?.reason ?? feature.reason),
         values: unavailable
           ? null
-          : (feature.values?.slice(
-              index * definition.dimensions,
-              (index + 1) * definition.dimensions,
-            ) ?? null),
+          : indexes.map(
+              (i) => feature.values![index * definition.dimensions + i]!,
+            ),
         coveredSamples: cell?.coveredSamples ?? feature.coveredSamples,
         expectedSamples: cell?.expectedSamples ?? feature.expectedSamples,
         supportExtent: extent(feature.support),
@@ -841,6 +860,7 @@ export function projectListeningTimeline(
     const groupBlocks = <T>(
       blocks: readonly T[],
       build: (items: T[]) => AnalysisTimelineItem,
+      maxBytes = 4032,
     ): AnalysisTimelineItem[] => {
       const groups: T[][] = [];
       for (const block of blocks) {
@@ -848,7 +868,7 @@ export function projectListeningTimeline(
         if (
           last &&
           new TextEncoder().encode(JSON.stringify(build([...last, block])))
-            .byteLength <= 1984
+            .byteLength <= maxBytes
         )
           last.push(block);
         else groups.push([block]);
@@ -909,7 +929,11 @@ export function projectListeningTimeline(
       }
       return fragments;
     });
-    return groupBlocks(blocks, (features) => ({ ...row, features }));
+    return groupBlocks(
+      blocks,
+      (features) => ({ ...row, features }),
+      row.features.length === 1 ? 1984 : 4032,
+    );
   });
 }
 
@@ -922,6 +946,7 @@ export function projectListeningOverview(
       target.featureTypes === undefined ||
       target.featureTypes.includes(definition.type),
   ).map((definition) => {
+    const indexes = listeningChannelIndices(definition.type, target.channel);
     const selected = views.filter(
       ({ record }) => record.feature.type === definition.type,
     );
@@ -938,20 +963,18 @@ export function projectListeningOverview(
             segment.startBeat + cell.startBeat >= target.range.endBeat
           )
             continue;
-          expectedValues += definition.dimensions;
-          values.push(
-            ...(feature.values?.slice(
-              index * definition.dimensions,
-              (index + 1) * definition.dimensions,
-            ) ?? []),
-          );
+          expectedValues += indexes.length;
+          for (const i of indexes)
+            values.push(
+              feature.values?.[index * definition.dimensions + i] ?? null,
+            );
         }
       } else if (
         segment.startBeat >= target.range.startBeat &&
         segment.endBeat <= target.range.endBeat
       ) {
-        expectedValues += definition.dimensions;
-        values.push(...(feature.values ?? []));
+        expectedValues += indexes.length;
+        for (const i of indexes) values.push(feature.values?.[i] ?? null);
       }
     }
     const valid = values.filter((value): value is number => value !== null);

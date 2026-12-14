@@ -77,6 +77,7 @@ export interface StorageShapeEvidence {
     readonly retainedRecords: number;
     readonly missingRecords: number;
     readonly acquiredSupport?: readonly (readonly [number, number])[];
+    readonly stereoSupport?: readonly (readonly [number, number])[];
   }[];
 }
 function acquiredSupport(
@@ -201,6 +202,17 @@ export function projectObservationStorageShape(
     observation.metrics.level.records[0]?.support.startSample ?? 0;
   const endSample =
     observation.metrics.level.records.at(-1)?.support.endSample ?? 0;
+  const support = (
+    records: readonly { support: { startSample: number; endSample: number } }[],
+  ) =>
+    acquiredSupport(
+      records
+        .map((record) => ({
+          startSample: Math.max(startSample, record.support.startSample),
+          endSample: Math.min(endSample, record.support.endSample),
+        }))
+        .filter((interval) => interval.endSample > interval.startSample),
+    );
   return {
     contextId,
     passId: observation.ownership.passId,
@@ -231,20 +243,30 @@ export function projectObservationStorageShape(
     afterOwnedRestart,
     metrics: observation.requestedMetrics.map((name) => {
       const metric = observation.metrics[name]!;
+      const stereoRecords =
+        name === "level"
+          ? observation.metrics.level.records.filter(
+              (r) => r.crossMean !== undefined,
+            )
+          : name === "attacks"
+            ? observation.metrics.attacks.records.filter(
+                (r) => r.channels !== undefined,
+              )
+            : name === "spectral-centroid"
+              ? observation.metrics["spectral-centroid"].records.filter(
+                  (r) => r.stereoBands !== undefined,
+                )
+              : undefined;
       return {
         metric: name,
         expectedRecords: metric.expectedRecords,
         retainedRecords:
           "records" in metric ? metric.records.length : metric.frames.length,
         missingRecords: metric.gaps.reduce((sum, gap) => sum + gap.count, 0),
-        acquiredSupport: acquiredSupport(
-          ("records" in metric ? metric.records : metric.frames)
-            .map((record) => ({
-              startSample: Math.max(startSample, record.support.startSample),
-              endSample: Math.min(endSample, record.support.endSample),
-            }))
-            .filter((support) => support.endSample > support.startSample),
+        acquiredSupport: support(
+          "records" in metric ? metric.records : metric.frames,
         ),
+        ...(stereoRecords ? { stereoSupport: support(stereoRecords) } : {}),
       };
     }),
   };
@@ -372,11 +394,13 @@ export function validateStorageShapeEvidence(
       "retainedRecords",
       "missingRecords",
       "acquiredSupport",
+      "stereoSupport",
     ]);
-    if (metric.acquiredSupport !== undefined) {
-      list(metric.acquiredSupport, 4096);
+    for (const intervals of [metric.acquiredSupport, metric.stereoSupport]) {
+      if (intervals === undefined) continue;
+      list(intervals, 4096);
       let end = -1;
-      for (const support of metric.acquiredSupport) {
+      for (const support of intervals) {
         list(support, 2);
         requireCondition(
           support.length === 2 &&
@@ -622,9 +646,19 @@ function deliveredMeasureShapes(
         "pitch-profile/v1": "pitch",
         "spectral-shape-profile/v1": "spectral-shape",
       }[definition.profile];
-      const acquisition = source.metrics.find(
-        (item) => item.metric === metric,
-      )?.acquiredSupport;
+      const native = source.metrics.find((item) => item.metric === metric);
+      const stereo = [
+        "channel-attack-activity-grid/v1",
+        "channel-attack-strength-grid/v1",
+        "mid-side-grid/v1",
+        "correlation-grid/v1",
+        "side-share-grid/v1",
+        "mono-loss-grid/v1",
+        "stereo-bands-grid/v1",
+      ].includes(definition.type);
+      const acquisition = stereo
+        ? (native?.stereoSupport ?? native?.acquiredSupport)
+        : native?.acquiredSupport;
       requireCondition(
         acquisition,
         "Missing independent native acquisition coverage",
@@ -646,6 +680,11 @@ function deliveredMeasureShapes(
           shape.dimensions === definition.dimensions &&
           shape.expectedSamples === segment.endSample - segment.startSample &&
           shape.coveredSamples === covered &&
+          (!stereo ||
+            covered > 0 ||
+            (shape.status === "unavailable" &&
+              shape.reason ===
+                (metric === "level" ? "no-level-records" : "no-records"))) &&
           (shape.status === "unavailable"
             ? shape.valueCount === 0 &&
               shape.reason !== null &&

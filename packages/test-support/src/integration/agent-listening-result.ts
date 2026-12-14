@@ -510,10 +510,10 @@ function verifyAnalysisValues(
     );
 }
 
-export function verifyAgentListeningResult(
+export function verifySessionDeliveries(
   input: AssertionInput,
-  sourceId: string,
-): void {
+  sourceIds: readonly string[],
+) {
   const turn =
     input.turn ?? (input.turns.length === 1 ? input.turns[0] : undefined);
   requireEvidence(turn?.status === "completed", "missing completed turn");
@@ -526,27 +526,6 @@ export function verifyAgentListeningResult(
       evidence.agentId === turn.agentId &&
       evidence.sdkTurnId === turn.facts.sdkTurnId,
     "submission ownership mismatch",
-  );
-  const capture = turn.captures[0];
-  const source = input.baseline.sources?.[sourceId];
-  requireEvidence(
-    turn.captures.length === 1 &&
-      capture &&
-      source &&
-      capture.complete &&
-      !capture.failure &&
-      capture.operationId === turn.operationId &&
-      capture.listenerId === source.listenerId &&
-      isDeepStrictEqual(capture.source, source.source),
-    "independent capture mismatch",
-  );
-  const contexts = turn.contexts.filter(
-    (entry) => entry.passId === capture.passId,
-  );
-  const context = contexts[0];
-  requireEvidence(
-    contexts.length === 1 && context?.readable,
-    "missing independently published context",
   );
   const records = evidence.records;
   const final = records
@@ -601,50 +580,99 @@ export function verifyAgentListeningResult(
         String(call.arguments.action),
       ),
   );
-  requireEvidence(starts.length === 1, "requires exactly one original start");
-  const start = starts[0]!;
   requireEvidence(
-    Date.parse(start.result.occurredAt) - start.result.durationMs! >=
-      Date.parse(terminal[0].occurredAt),
-    "start predates submitted turn",
+    turn.captures.length === sourceIds.length &&
+      starts.length === sourceIds.length &&
+      new Set(turn.captures.map(({ passId }) => passId)).size ===
+        sourceIds.length,
+    "requires one original start and independent capture per source",
   );
-  const job = object(start.data.job);
-  const target = object(start.call.arguments.target);
-  const track = object(target.track);
-  requireEvidence(
-    start.call.arguments.action === "play-session-and-listen" &&
-      start.data.action === start.call.arguments.action &&
-      target.view === "session" &&
-      track.expectedReference === source.source.trackId &&
-      target.expectedClipReference === source.source.clipId &&
-      target.sceneIndex === source.source.slotIndex &&
-      (start.call.arguments.listenerIds === undefined ||
-        JSON.stringify(start.call.arguments.listenerIds) ===
-          JSON.stringify([source.listenerId])) &&
-      job.stage === "completed" &&
-      (job.error === undefined || job.error === null) &&
-      job.passId === capture.passId &&
-      JSON.stringify(job.contextIds) === JSON.stringify([context.contextId]),
-    "original start did not deliver the completed matching pass/context",
-  );
-  const summary = requireListeningSummary(start.data, {
-    contextId: context.contextId,
-    sessionId: turn.appSessionId,
-    coordinate: "clip-local-beats",
-    liveSetId: start.call.liveSetId,
+  const deliveries = sourceIds.map((sourceId) => {
+    const source = input.baseline.sources?.[sourceId];
+    const capture = turn.captures.find((entry) =>
+      isDeepStrictEqual(entry.source, source?.source),
+    );
+    requireEvidence(
+      capture &&
+        source &&
+        capture.complete &&
+        !capture.failure &&
+        capture.operationId === turn.operationId &&
+        capture.listenerId === source.listenerId,
+      "independent capture mismatch",
+    );
+    const contexts = turn.contexts.filter(
+      (entry) => entry.passId === capture.passId,
+    );
+    const context = contexts[0];
+    requireEvidence(
+      contexts.length === 1 && context?.readable,
+      "missing independently published context",
+    );
+    const start = starts.find(
+      ({ data }) => object(data.job).passId === capture.passId,
+    );
+    requireEvidence(start, "missing completed matching pass/context");
+    requireEvidence(
+      Date.parse(start.result.occurredAt) - start.result.durationMs! >=
+        Date.parse(terminal[0]!.occurredAt),
+      "start predates submitted turn",
+    );
+    const job = object(start.data.job);
+    const target = object(start.call.arguments.target);
+    const track = object(target.track);
+    requireEvidence(
+      start.call.arguments.action === "play-session-and-listen" &&
+        start.data.action === start.call.arguments.action &&
+        target.view === "session" &&
+        track.expectedReference === source.source.trackId &&
+        target.expectedClipReference === source.source.clipId &&
+        target.sceneIndex === source.source.slotIndex &&
+        (start.call.arguments.listenerIds === undefined ||
+          JSON.stringify(start.call.arguments.listenerIds) ===
+            JSON.stringify([source.listenerId])) &&
+        job.stage === "completed" &&
+        (job.error === undefined || job.error === null) &&
+        job.passId === capture.passId &&
+        JSON.stringify(job.contextIds) === JSON.stringify([context.contextId]),
+      "original start did not deliver the completed matching pass/context",
+    );
+    const summary = requireListeningSummary(start.data, {
+      contextId: context.contextId,
+      sessionId: turn.appSessionId,
+      coordinate: "clip-local-beats",
+      liveSetId: start.call.liveSetId,
+    });
+    const geometry = summary.source.geometry;
+    requireEvidence(
+      summary.readTarget.range.startBeat === 0 &&
+        geometry?.sampleRate === capture.sampleRate &&
+        geometry.captureStartSample === capture.startSample &&
+        Math.abs(
+          (summary.readTarget.range.endBeat * 60) / geometry.tempoBpm -
+            (capture.endSample - capture.startSample) / capture.sampleRate,
+        ) <
+          1 / capture.sampleRate,
+      "listening summary geometry differs from capture",
+    );
+    return { sourceId, source, capture, context, start, summary };
   });
-  const geometry = summary.source.geometry;
   requireEvidence(
-    summary.readTarget.range.startBeat === 0 &&
-      geometry?.sampleRate === capture.sampleRate &&
-      geometry.captureStartSample === capture.startSample &&
-      Math.abs(
-        (summary.readTarget.range.endBeat * 60) / geometry.tempoBpm -
-          (capture.endSample - capture.startSample) / capture.sampleRate,
-      ) <
-        1 / capture.sampleRate,
-    "listening summary geometry differs from capture",
+    new Set(deliveries.map(({ capture }) => capture.passId)).size ===
+      sourceIds.length,
+    "reused capture across expected sources",
   );
+  return { turn, evidence, pairs, answer: final[0].content, deliveries };
+}
+
+export function verifyAgentListeningResult(
+  input: AssertionInput,
+  sourceId: string,
+): void {
+  const { turn, evidence, pairs, deliveries } = verifySessionDeliveries(input, [
+    sourceId,
+  ]);
+  const { source, capture, context, start, summary } = deliveries[0]!;
   const analyses: AnalysisPage[] = [];
   let nextCursor: string | null = null;
   let offset = 0;

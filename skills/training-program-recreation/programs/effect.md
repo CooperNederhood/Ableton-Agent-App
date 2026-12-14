@@ -34,7 +34,9 @@ graded deterministically by **perceptual audio similarity**.
 1. Listen to the Reference track with `ableton_listen` and save its
    `referenceContextId`. Note how the effect reshapes spectrum, dynamics,
    transients, tail decay, and stereo/modulation movement.
-2. Inspect the Workspace effect's parameters (`ableton_devices`) and make an
+2. Listen to the untouched Workspace over the same passage and save its
+   `baselineContextId` **before any edits**. Inspect the Workspace effect's
+   parameters (`ableton_devices`) and make an
    initial pass targeting the primary sonic transformation (e.g. filter mode &
    cutoff/LFO, drive/curve/output, decay/size/wet, delay time/feedback,
    threshold/ratio/attack/release).
@@ -42,15 +44,15 @@ graded deterministically by **perceptual audio similarity**.
    `ableton_listen`, compare its audio metrics against the Reference capture,
    and refine the largest discrepancies. Capture your final Workspace
    `attemptContextId` after the last tweak.
-4. Call `grade_recreation_challenge(challengeId, referenceContextId,
-attemptContextId, reasoning)` using your Reference capture and final
-   Workspace capture.
+4. Call `grade_recreation_challenge` with `challengeId`, `referenceContextId`,
+   the original `baselineContextId`, final `attemptContextId`, and `reasoning`.
 
 ## Grading & feedback
 
 - Scored by time-aligned perceptual audio similarity (`mel-bands` 50%, `level`
   25%, `spectral-shape`/`spectral-centroid` 15%, `attacks` 10%).
-- Pass thresholds: `easy` ≥ 0.70, `medium` ≥ 0.80, `hard` / `adversarial` ≥ 0.90.
+- Pass only by improving on the stock effect's similarity. The score is the
+  fraction of the original gap closed; ties and regressions score zero.
 - On a miss, `grade_recreation_challenge` also returns the top
   `parameterDiffs` between the Reference effect and Workspace effect so you can
   learn the exact parameter-to-sound relationship and update memory.

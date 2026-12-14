@@ -805,8 +805,10 @@ export class SqliteMcQuizStore implements McQuizStore {
     const id = randomUUID();
     const createdAt = new Date().toISOString();
     const passThreshold =
-      input.targetSpec.passThreshold ??
-      DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty];
+      input.program === "listening"
+        ? input.targetSpec.passThreshold ??
+          DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty]
+        : 0;
     return this.#withDatabase("write", (database) => {
       database.run(
         `INSERT INTO recreation_quiz_instances (

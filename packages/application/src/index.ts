@@ -45,7 +45,7 @@ export type {
 import {
   type AudioMetricsSnapshot,
   computeDeviceParameterDiffs,
-  gradeAudioObservationSimilarity,
+  gradeAudioRecreation,
   gradeMidiNoteIoU,
 } from "./recreation-grader.js";
 import type {
@@ -4957,14 +4957,14 @@ export class CopilotAgentService implements AgentService {
                 .max(1)
                 .optional()
                 .describe(
-                  "Optional override for the pass threshold in [0, 1] (defaults: easy 0.70, medium 0.80, hard/adversarial 0.90).",
+                  "Listening only: override the Note IoU threshold (easy 0.70, medium 0.80, hard/adversarial 0.90). Patch and effect require improvement over the original Workspace.",
                 ),
               ifWrongInstructions: z
                 .string()
                 .min(1)
                 .max(2_000)
                 .describe(
-                  "Remediation instructions shown to the main agent only if it fails to meet passThreshold.",
+                  "Remediation instructions shown to the main agent only on a failed grade.",
                 ),
               retryOfQuestionId: z
                 .string()
@@ -5024,6 +5024,10 @@ export class CopilotAgentService implements AgentService {
               ...(params.targetSpec.velocityTolerance === undefined
                 ? {}
                 : { velocityTolerance: params.targetSpec.velocityTolerance }),
+              ...(params.program === "listening" &&
+              params.passThreshold !== undefined
+                ? { passThreshold: params.passThreshold }
+                : {}),
             };
             const created = await store.createRecreationChallenge({
               program: params.program,
@@ -5033,9 +5037,6 @@ export class CopilotAgentService implements AgentService {
               envSetup: params.envSetup,
               setupInstructions: params.setupInstructions,
               targetSpec,
-              ...(params.passThreshold === undefined
-                ? {}
-                : { passThreshold: params.passThreshold }),
               ifWrongInstructions: params.ifWrongInstructions,
               ...(params.retryOfQuestionId === undefined
                 ? {}
@@ -5075,7 +5076,7 @@ export class CopilotAgentService implements AgentService {
     tools.push(
       defineTool(GRADE_RECREATION_CHALLENGE_TOOL_NAME, {
         description:
-          "Main agent only: deterministically grade an active recreation challenge. For 'listening', compares Reference and Workspace MIDI clips by Note IoU. For 'patch' and 'effect', compares Reference and Workspace audio captures (pass referenceContextId and attemptContextId) by perceptual audio similarity.",
+          "Main agent only: grade listening by MIDI Note IoU. For patch and effect, score the fraction of the original audio similarity gap closed. Only strict improvement passes.",
         parameters: z
           .object({
             challengeId: z
@@ -5088,6 +5089,13 @@ export class CopilotAgentService implements AgentService {
               .optional()
               .describe(
                 "Required for 'patch' and 'effect': contextId of your ableton_listen capture of the Reference track.",
+              ),
+            baselineContextId: z
+              .string()
+              .min(1)
+              .optional()
+              .describe(
+                "Required for patch and effect: Workspace ableton_listen contextId from before any edits this round.",
               ),
             attemptContextId: z
               .string()
@@ -5127,6 +5135,7 @@ export class CopilotAgentService implements AgentService {
             }
 
             let score = 0;
+            let isPassed: boolean;
             let gradeDetails: Record<string, unknown>;
             let parameterDiffs:
               ReturnType<typeof computeDeviceParameterDiffs> | undefined;
@@ -5233,43 +5242,57 @@ export class CopilotAgentService implements AgentService {
                   : { velocityTolerance: record.targetSpec.velocityTolerance }),
               });
               score = midiGrade.score;
+              isPassed = score >= record.passThreshold;
               gradeDetails = { kind: "midi-note-iou", ...midiGrade };
             } else {
-              if (!params.referenceContextId || !params.attemptContextId) {
+              if (
+                !params.referenceContextId ||
+                !params.baselineContextId ||
+                !params.attemptContextId
+              ) {
                 throw new Error(
-                  `${GRADE_RECREATION_CHALLENGE_TOOL_NAME} requires referenceContextId and attemptContextId for '${record.program}' challenges.`,
+                  `${GRADE_RECREATION_CHALLENGE_TOOL_NAME} requires referenceContextId, baselineContextId and attemptContextId for '${record.program}' challenges.`,
                 );
               }
               const listeningContext = this.#listeningExecutionContext(
                 state,
                 invocation,
               );
-              const [refSnapshot, attSnapshot] = await Promise.all([
-                this.#loadAudioMetricsForGrading(
-                  params.referenceContextId,
-                  listeningContext,
-                  "Reference",
-                ),
-                this.#loadAudioMetricsForGrading(
-                  params.attemptContextId,
-                  listeningContext,
-                  "Attempt",
-                ),
-              ]);
-              const audioGrade = gradeAudioObservationSimilarity(
+              const [refSnapshot, baselineSnapshot, attSnapshot] =
+                await Promise.all([
+                  this.#loadAudioMetricsForGrading(
+                    params.referenceContextId,
+                    listeningContext,
+                    "Reference",
+                  ),
+                  this.#loadAudioMetricsForGrading(
+                    params.baselineContextId,
+                    listeningContext,
+                    "Baseline",
+                  ),
+                  this.#loadAudioMetricsForGrading(
+                    params.attemptContextId,
+                    listeningContext,
+                    "Attempt",
+                  ),
+                ]);
+              const audioGrade = gradeAudioRecreation(
                 refSnapshot,
+                baselineSnapshot,
                 attSnapshot,
               );
               score = audioGrade.score;
+              isPassed = audioGrade.isPassed;
               gradeDetails = {
                 kind: "audio-similarity",
                 referenceContextId: params.referenceContextId,
+                baselineContextId: params.baselineContextId,
                 attemptContextId: params.attemptContextId,
                 ...audioGrade,
               };
 
               if (
-                score < record.passThreshold &&
+                !isPassed &&
                 record.targetSpec.referenceDeviceIndex !== undefined &&
                 record.targetSpec.workspaceDeviceIndex !== undefined
               ) {
@@ -5347,7 +5370,6 @@ export class CopilotAgentService implements AgentService {
               }
             }
 
-            const isPassed = score >= record.passThreshold;
             const answererModel = await this.#currentSessionModel(state);
             const graded = await store.recordRecreationGrade({
               challengeId: record.challengeId,
@@ -5618,7 +5640,7 @@ export class CopilotAgentService implements AgentService {
       const gradeHint =
         challenge.program === "listening"
           ? `Listen to the Reference clip, recreate it in the Workspace clip, verify by ear if helpful, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId.`
-          : `Listen to the Reference track (save its contextId), tweak the Workspace track and re-listen in a closed loop until it matches, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId, referenceContextId, and attemptContextId.`;
+          : `Listen to Reference and the untouched Workspace before edits. Save referenceContextId and baselineContextId. Tweak and re-listen to Workspace, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId, both saved IDs and final attemptContextId. Only a positive fraction of the original gap closed passes.`;
       return [
         `The ${agentName} sub-agent created a '${challenge.program}' recreation challenge (passThreshold: ${challenge.passThreshold}). Follow setupInstructions first. ${gradeHint}`,
         JSON.stringify(challenge, null, 2),

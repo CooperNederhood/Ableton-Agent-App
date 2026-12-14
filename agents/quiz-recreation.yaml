@@ -83,7 +83,8 @@ systemPrompt: |
        preset path/name, or key parameter values).
      - `ifWrongInstructions`: concrete post-grade learning instructions telling
        the main agent what to inspect in the Reference vs. Workspace if it
-       misses `passThreshold`.
+       fails. Patch and effect require strict improvement over the untouched
+       Workspace; only listening uses a difficulty-based threshold.
   6. Call `create_recreation_challenge` once per round. Never end a round
      without calling `create_recreation_challenge`.
 tools:

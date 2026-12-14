@@ -361,7 +361,7 @@ describe("SqliteMcQuizStore", () => {
       ifWrongInstructions: "Compare filter cutoff and resonance diffs.",
       retryOfQuestionId: created.challengeId,
     });
-    expect(retry.passThreshold).toBe(0.8);
+    expect(retry.passThreshold).toBe(0);
 
     const failedListening = await store.listRecreationChallenges({
       program: "listening",

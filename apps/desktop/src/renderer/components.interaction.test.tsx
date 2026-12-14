@@ -1851,14 +1851,10 @@ describe("desktop component interactions", () => {
         get: vi.fn().mockResolvedValue(initialState.preferences),
       },
       agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-      agents: {
+      agents: desktopApi({
         getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
         hydrateHistory,
-        readPlan: vi.fn().mockResolvedValue({
-          exists: false,
-          productionSessionId: sessionId,
-        }),
-      },
+      }).agents,
       outputs: { list: vi.fn().mockResolvedValue(initialState.outputs) },
       events: {
         list: vi.fn().mockResolvedValue(initialState.events),
@@ -2119,11 +2115,11 @@ describe("desktop component interactions", () => {
           get: vi.fn().mockResolvedValue(initialState.preferences),
         },
         agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-        agents: {
+        agents: desktopApi({
           getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
           hydrateHistory: vi.fn().mockResolvedValue([]),
           readPlan,
-        },
+        }).agents,
         outputs: { list: vi.fn().mockResolvedValue(initialState.outputs) },
         events: {
           list: vi.fn().mockResolvedValue(initialState.events),
@@ -2186,11 +2182,11 @@ describe("desktop component interactions", () => {
           get: vi.fn().mockResolvedValue(initialState.preferences),
         },
         agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-        agents: {
+        agents: desktopApi({
           getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
           hydrateHistory: vi.fn().mockResolvedValue([]),
           readPlan,
-        },
+        }).agents,
         outputs: { list: vi.fn().mockResolvedValue(initialState.outputs) },
         events: {
           list: vi.fn().mockResolvedValue(initialState.events),
@@ -2239,15 +2235,11 @@ describe("desktop component interactions", () => {
         get: vi.fn().mockResolvedValue(initialState.preferences),
       },
       agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-      agents: {
+      agents: desktopApi({
         getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
         hydrateHistory: vi.fn().mockResolvedValue([]),
         resolvePlan,
-        readPlan: vi.fn().mockResolvedValue({
-          exists: false,
-          productionSessionId: sessionId,
-        }),
-      },
+      }).agents,
       outputs: {
         list: vi.fn().mockResolvedValue({
           ...initialState.outputs,
@@ -2386,15 +2378,11 @@ describe("desktop component interactions", () => {
         get: vi.fn().mockResolvedValue(initialState.preferences),
       },
       agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-      agents: {
+      agents: desktopApi({
         getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
         hydrateHistory: vi.fn().mockResolvedValue([]),
         resolveArtifactReview,
-        readPlan: vi.fn().mockResolvedValue({
-          exists: false,
-          productionSessionId: sessionId,
-        }),
-      },
+      }).agents,
       outputs: {
         list: vi.fn().mockResolvedValue({
           ...initialState.outputs,
@@ -2548,15 +2536,11 @@ describe("desktop component interactions", () => {
         get: vi.fn().mockResolvedValue(initialState.preferences),
       },
       agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-      agents: {
+      agents: desktopApi({
         getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
         hydrateHistory: vi.fn().mockResolvedValue([]),
         resolveArtifactReview,
-        readPlan: vi.fn().mockResolvedValue({
-          exists: false,
-          productionSessionId: sessionId,
-        }),
-      },
+      }).agents,
       outputs: {
         list: vi.fn().mockResolvedValue({
           ...initialState.outputs,
@@ -2686,15 +2670,11 @@ describe("desktop component interactions", () => {
         get: vi.fn().mockResolvedValue(initialState.preferences),
       },
       agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
-      agents: {
+      agents: desktopApi({
         getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
         hydrateHistory: vi.fn().mockResolvedValue([]),
         resolvePlan,
-        readPlan: vi.fn().mockResolvedValue({
-          exists: false,
-          productionSessionId: sessionId,
-        }),
-      },
+      }).agents,
       outputs: {
         list: vi.fn().mockResolvedValue({
           ...initialState.outputs,

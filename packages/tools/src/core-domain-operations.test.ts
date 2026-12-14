@@ -107,6 +107,14 @@ describe("core domain operation descriptors", () => {
       ({ operationId }) => operationId === "devices.map_modulation",
     )!.inputSchema;
     const input = { ...lfo, action: "map-modulation", target, settings };
+    for (const hz of [0, 40]) {
+      expect(
+        schema.safeParse({
+          ...input,
+          settings: { ...settings, clock: { mode: "free", hz } },
+        }).success,
+      ).toBe(true);
+    }
     expect(
       schema.safeParse({
         ...input,
@@ -125,7 +133,8 @@ describe("core domain operation descriptors", () => {
       },
       { ...input, settings: { ...settings, low: settings.high } },
       { ...input, settings: { ...settings, high: 1.01 } },
-      { ...input, settings: { ...settings, clock: { mode: "free", hz: 0 } } },
+      { ...input, settings: { ...settings, clock: { mode: "free", hz: -1 } } },
+      { ...input, settings: { ...settings, clock: { mode: "free", hz: 41 } } },
       {
         ...input,
         settings: { ...settings, clock: { mode: "sync", beats: 17 } },

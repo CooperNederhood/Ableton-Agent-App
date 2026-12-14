@@ -43,7 +43,9 @@ audio similarity**.
 1. Listen to the Reference track with `ableton_listen` and note its
    `referenceContextId`. Study its mel-band spectrum, envelope/level shape,
    spectral centroid/flatness/rolloff, and attack profile.
-2. Inspect the Workspace instrument's parameters (`ableton_devices`) and make
+2. Listen to the untouched Workspace over the same passage and save its
+   `baselineContextId` **before any edits**. Inspect the Workspace
+   instrument's parameters (`ableton_devices`) and make
    your initial broad sound-design pass (oscillator waveform/octave, filter
    cutoff/resonance/envelope, amp ADSR, unison/drive/detune).
 3. Run **1–2 listen-and-compare passes**: listen to the Workspace track with
@@ -51,15 +53,15 @@ audio similarity**.
    and refine the largest discrepancies (brightness/rolloff, low-end weight,
    attack/decay envelope, harmonics/noise). Capture your final Workspace
    `attemptContextId` after the last tweak.
-4. Call `grade_recreation_challenge(challengeId, referenceContextId,
-attemptContextId, reasoning)` using your Reference capture and final
-   Workspace capture.
+4. Call `grade_recreation_challenge` with `challengeId`, `referenceContextId`,
+   the original `baselineContextId`, final `attemptContextId`, and `reasoning`.
 
 ## Grading & feedback
 
 - Scored by time-aligned perceptual audio similarity (`mel-bands` 50%, `level`
   25%, `spectral-shape`/`spectral-centroid` 15%, `attacks` 10%).
-- Pass thresholds: `easy` ≥ 0.70, `medium` ≥ 0.80, `hard` / `adversarial` ≥ 0.90.
+- Pass only by improving on the stock instrument's similarity. The score is
+  the fraction of the original gap closed; ties and regressions score zero.
 - On a miss, `grade_recreation_challenge` also returns the top
   `parameterDiffs` between Reference and Workspace so you can see exactly which
   knobs drove the remaining sonic gap and save that mapping to memory.

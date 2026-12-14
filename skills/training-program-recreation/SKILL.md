@@ -22,8 +22,10 @@ Parse the user's request for:
   `"auto-filter-sweep"`, `"reverb-space"`). If omitted, choose a focused topic
   appropriate for the current Live Set.
 - `difficulty`: `easy`, `medium`, `hard`, or `adversarial` (default: `medium`).
-  - Default pass thresholds: `easy` = `0.70`, `medium` = `0.80`,
+  - `listening` only: default pass thresholds are `easy` = `0.70`, `medium` = `0.80`,
     `hard` / `adversarial` = `0.90`.
+  - For `patch` and `effect`, difficulty changes the target, not the pass rule:
+    the final similarity must strictly beat the original Workspace similarity.
   - `adversarial` implies `novel` mode and escalates based on prior scores.
 - `mode`: `novel`, `retry-all`, or `retry-failed` (default: `novel`).
 - `iters`: number of rounds to run back-to-back in this turn (default: `1`,
@@ -78,7 +80,9 @@ Follow `setupInstructions` and the program spec:
 - **For `listening`:** One-shot transcription — transcribe your best MIDI
   recreation into the Workspace clip directly from the Reference capture and
   proceed straight to grading (no Workspace listen-and-compare loop).
-- **For `patch` and `effect`:** Dial in your initial parameters on the
+- **For `patch` and `effect`:** Before editing, listen to the untouched
+  Workspace over the same passage and save `baselineContextId` for this round.
+  Never replace it with a later pass. Dial in your initial parameters on the
   Workspace device, then run **1–2 listen-and-compare passes** (listen to the
   Workspace track with `ableton_listen`, compare its audio metrics against the
   Reference capture, and refine the biggest discrepancies) before grading.
@@ -90,12 +94,14 @@ Call `grade_recreation_challenge` once per round:
 - For `listening`: pass `challengeId` and `reasoning`. The app queries both
   MIDI clips and computes Note IoU (`|matched| / |ref ∪ attempt|`).
 - For `patch` and `effect`: pass `challengeId`, `referenceContextId` (your
-  Reference `ableton_listen` capture), `attemptContextId` (your final Workspace
+  Reference `ableton_listen` capture), `baselineContextId`, `attemptContextId` (your final Workspace
   `ableton_listen` capture), and `reasoning`. The app computes weighted
   perceptual audio similarity across `mel-bands`, `level`, `spectral-shape` /
-  `spectral-centroid`, and `attacks`.
+  `spectral-centroid`, and `attacks`. `score` is the fraction of the original
+  gap to 1 closed. Going from 0.95 to 0.96 closes 20% and passes. Ties
+  (including a perfect baseline) and regressions score zero and fail.
 
-## 6. Learn immediately when below `passThreshold`
+## 6. Learn immediately on a failed grade
 
 - **If `isPassed` is `true`:** Record the score and move straight to the next
   round (or Step 7 if final).
@@ -119,5 +125,6 @@ Call `grade_recreation_challenge` once per round:
 ## 7. Wrap up (only after all `iters` rounds finish)
 
 - Report overall pass rate (`X / N`), average score across rounds, a compact
-  round-by-round table (round, topic, difficulty, score vs. threshold,
+  round-by-round table (round, topic, difficulty, Note IoU vs. threshold or
+  `baselineSimilarity` → `attemptSimilarity` and percentage of gap closed,
   pass/fail), and the top lessons saved to memory.

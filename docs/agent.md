@@ -186,8 +186,11 @@ Sub-agents run inside the parent's SDK session:
   sanitized public challenge recorded via `create_recreation_challenge`, is
   blocked from peeking at the Reference clip/device via `onPreToolUse` until
   graded, and grades its recreation deterministically via
-  `grade_recreation_challenge` (MIDI Note IoU for `listening`, perceptual audio
-  similarity for `patch` and `effect`). A background `task` result is left
+  `grade_recreation_challenge`. `listening` uses MIDI Note IoU. For `patch`
+  and `effect`, the parent captures the untouched Workspace before editing and
+  compares both that baseline and its final attempt to the same Reference.
+  Only improved similarity passes; the score is the fraction of the original
+  gap closed (0.95 to 0.96 closes 20%). A background `task` result is left
   alone because it only carries the agent ID. The `listen-and-learn`,
   `training-program`, and `training-program-recreation` skills (with pluggable
   specs under `programs/`) use this so the main agent cannot peek at hidden

@@ -6,6 +6,7 @@ import type {
 import {
   computeDeviceParameterDiffs,
   gradeAudioObservationSimilarity,
+  gradeAudioRecreation,
   gradeMidiNoteIoU,
   type MidiNoteInput,
 } from "./recreation-grader.js";
@@ -198,6 +199,51 @@ describe("gradeMidiNoteIoU", () => {
     const withVel = gradeMidiNoteIoU(ref, attempt, { velocityTolerance: 20 });
     expect(withVel.matchedCount).toBe(1);
     expect(withVel.score).toBeCloseTo(1 / 3, 3);
+  });
+});
+
+describe("gradeAudioRecreation", () => {
+  const capture = (similarity: number) => {
+    const rms = 10 ** ((12 * Math.log(similarity)) / 20);
+    return {
+      sampleRate: 48000,
+      startSample: 0,
+      level: [{ rms: [rms, rms] as const }],
+    };
+  };
+
+  it.each([
+    [0.95, 0.95, 0, false],
+    [0.95, 0.94, 0, false],
+    [0.95, 0.951, 0.02, true],
+    [0.5, 0.75, 0.5, true],
+    [1, 1, 0, false],
+  ] as const)(
+    "grades %s to %s against the original gap",
+    (start, end, score, isPassed) => {
+      expect(
+        gradeAudioRecreation(capture(1), capture(start), capture(end)),
+      ).toMatchObject({
+        baselineSimilarity: start,
+        attemptSimilarity: end,
+        score,
+        isPassed,
+      });
+    },
+  );
+
+  it("does not count missing baseline data as improvement", () => {
+    expect(
+      gradeAudioRecreation(
+        capture(1),
+        { sampleRate: 48000, startSample: 0 },
+        capture(1),
+      ),
+    ).toMatchObject({
+      score: 0,
+      isPassed: false,
+      notes: [expect.stringContaining("No overlapping")],
+    });
   });
 });
 

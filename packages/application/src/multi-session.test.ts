@@ -7996,7 +7996,12 @@ describe("CopilotAgentService sub-agents", () => {
                   page: {
                     metric: "attacks" as const,
                     records: [
-                      { events: [{ sample: 1_000 }, { sample: 25_000 }] },
+                      {
+                        events:
+                          params.contextId === "stock-ctx"
+                            ? [{ sample: 1_000 }]
+                            : [{ sample: 1_000 }, { sample: 25_000 }],
+                      },
                     ],
                   },
                 };
@@ -8037,6 +8042,7 @@ describe("CopilotAgentService sub-agents", () => {
         {
           challengeId: created.challengeId,
           referenceContextId: "missing-ctx",
+          baselineContextId: "stock-ctx",
           attemptContextId: "att-ctx",
         },
         {
@@ -8055,6 +8061,7 @@ describe("CopilotAgentService sub-agents", () => {
         {
           challengeId: created.challengeId,
           referenceContextId: "ref-ctx",
+          baselineContextId: "stock-ctx",
           attemptContextId: "att-ctx",
           reasoning: "Matched compression and spectral balance.",
         },
@@ -8080,6 +8087,10 @@ describe("CopilotAgentService sub-agents", () => {
       expect(graded.isPassed).toBe(true);
       expect(graded.score).toBe(1);
       expect(graded.grade.kind).toBe("audio-similarity");
+      expect(graded.grade).toMatchObject({
+        baselineSimilarity: 0.95,
+        attemptSimilarity: 1,
+      });
       expect(graded.grade.breakdown.melBands).toBe(1);
       expect(graded.grade.breakdown.level).toBe(1);
       expect(graded.grade.breakdown.spectral).toBe(1);

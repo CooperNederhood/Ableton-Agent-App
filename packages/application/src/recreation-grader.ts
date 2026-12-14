@@ -446,13 +446,32 @@ export function gradeAudioObservationSimilarity(
   referenceObs: MetricAudioObservation | AudioMetricsSnapshot,
   attemptObs: MetricAudioObservation | AudioMetricsSnapshot,
 ): AudioSimilarityGrade {
-  const refSnap = toAudioMetricsSnapshot(referenceObs);
-  const attSnap = toAudioMetricsSnapshot(attemptObs);
-  const melBands = scoreMelBands(refSnap, attSnap);
-  const level = scoreLevelEnvelope(refSnap, attSnap);
-  const spectral = scoreSpectral(refSnap, attSnap);
-  const attacks = scoreAttacks(refSnap, attSnap);
+  return weightSimilarity(
+    compareAudio(
+      toAudioMetricsSnapshot(referenceObs),
+      toAudioMetricsSnapshot(attemptObs),
+    ),
+  );
+}
 
+function compareAudio(
+  reference: AudioMetricsSnapshot,
+  workspace: AudioMetricsSnapshot,
+): AudioSimilarityBreakdown {
+  return {
+    melBands: scoreMelBands(reference, workspace),
+    level: scoreLevelEnvelope(reference, workspace),
+    spectral: scoreSpectral(reference, workspace),
+    attacks: scoreAttacks(reference, workspace),
+  };
+}
+
+function weightSimilarity({
+  melBands,
+  level,
+  spectral,
+  attacks,
+}: AudioSimilarityBreakdown): AudioSimilarityGrade {
   const components: Array<{
     key: keyof typeof METRIC_WEIGHTS;
     score: number | null;
@@ -502,6 +521,34 @@ export function gradeAudioObservationSimilarity(
     },
     weightsUsed,
     notes,
+  };
+}
+
+export function gradeAudioRecreation(
+  reference: AudioMetricsSnapshot,
+  baseline: AudioMetricsSnapshot,
+  attempt: AudioMetricsSnapshot,
+) {
+  const before = compareAudio(reference, baseline);
+  const after = compareAudio(reference, attempt);
+  // A missing metric must not change the weights between the two scores.
+  for (const key of Object.keys(
+    METRIC_WEIGHTS,
+  ) as (keyof AudioSimilarityBreakdown)[]) {
+    if (before[key] === null || after[key] === null) {
+      before[key] = null;
+      after[key] = null;
+    }
+  }
+  const start = weightSimilarity(before);
+  const final = weightSimilarity(after);
+  const gain = final.score - start.score;
+  return {
+    ...final,
+    baselineSimilarity: start.score,
+    attemptSimilarity: final.score,
+    score: gain > 0 ? round4(gain / (1 - start.score)) : 0,
+    isPassed: gain > 0,
   };
 }
 

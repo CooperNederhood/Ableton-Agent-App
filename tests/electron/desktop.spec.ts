@@ -1637,7 +1637,7 @@ test("launches the built desktop contract securely", async () => {
       name: "Active-work timeout (minutes)",
     });
     await expect(activeWorkTimeout).toBeVisible();
-    await expect(activeWorkTimeout).toHaveAttribute("min", "1");
+    await expect(activeWorkTimeout).toHaveAttribute("min", "0");
     await expect(activeWorkTimeout).toHaveAttribute("max", "120");
     const reasoningVisibility = window.getByRole("combobox", {
       name: "Agent reasoning visibility",

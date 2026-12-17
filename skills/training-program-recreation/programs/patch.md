@@ -58,13 +58,11 @@ audio similarity**.
 
 ## Grading & feedback
 
-- Scored by time-aligned perceptual audio similarity (`mel-bands` 50%, `level`
-  25%, `spectral-shape`/`spectral-centroid` 15%, `attacks` 10%).
-- Pass only by improving on the stock instrument's similarity. The score is
-  the fraction of the original gap closed; ties and regressions score zero.
-- On a miss, `grade_recreation_challenge` also returns the top
-  `parameterDiffs` between Reference and Workspace so you can see exactly which
-  knobs drove the remaining sonic gap and save that mapping to memory.
+- The weakest scored audio dimension must meet `passThreshold`. Use
+  `grade.componentDiffs` to see what improved or regressed from stock.
+- On a miss, treat `parameterDiffs` as hypotheses. Follow Step 6 before the
+  next round. Check oscillator routing and levels before testing whether an
+  envelope changes the sound of an active operator.
 
 ## Difficulty rubric
 

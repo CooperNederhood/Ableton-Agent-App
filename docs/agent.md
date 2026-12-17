@@ -29,6 +29,12 @@ both use it.
 ## How a session is created
 
 Each **active agent** (one running conversation) has exactly one SDK session.
+The Context panel shows the main model's reported input for its last request.
+Between requests it uses changes in the SDK's context estimate, starting from
+that measured input. Switching models resets the adjustment. The breakdown
+remains an SDK estimate and may not sum to the measured total. Sub-agent
+requests and compactions belong to separate context windows.
+
 When the user activates an agent, `CopilotAgentService` builds a
 `SessionConfig` (search for `clientName: "ableton-agent-app"` in
 `packages/application/src/index.ts`):
@@ -189,8 +195,24 @@ Sub-agents run inside the parent's SDK session:
   `grade_recreation_challenge`. `listening` uses MIDI Note IoU. For `patch`
   and `effect`, the parent captures the untouched Workspace before editing and
   compares both that baseline and its final attempt to the same Reference.
-  Only improved similarity passes; the score is the fraction of the original
-  gap closed (0.95 to 0.96 closes 20%). A background `task` result is left
+  The lowest available component similarity is the score. Every scored
+  component must reach the difficulty threshold. Signed differences from
+  baseline are feedback only. On a failed patch or effect, the grader returns
+  a `learningDirective` alongside the quizzer's `ifWrongInstructions`. These
+  prompt Workspace experiments before the next round without changing the
+  recorded grade or blocking the next challenge.
+
+  `/training-program-recreation-eval patch operator hard iters=10`
+  runs the same blind grading without remediation or memory writes. The
+  quiz store separates training (`train`, including pre-existing rows) and
+  validation (`val`). Within a program, topic and difficulty, validation
+  round numbers select original questions in insertion order. Replays get
+  new scores linked by `retryOfQuestionId`, not new positions. Longer runs
+  append unseen questions. The quizzer reloads factory presets from Live
+  and reconstructs the passage from `envSetup`; no preset copies are stored.
+  Factory filenames identify reserved presets across difficulty levels.
+
+  A background `task` result is left
   alone because it only carries the agent ID. The `listen-and-learn`,
   `training-program`, and `training-program-recreation` skills (with pluggable
   specs under `programs/`) use this so the main agent cannot peek at hidden
@@ -240,7 +262,11 @@ scope holds at most 19 topics of at most 16 KiB.
 
 Every scope's `INDEX.md` goes into the system message, broadest first and
 capped at 12 KiB. Topic bodies are not preloaded; the agent reads them when
-it needs them.
+it needs them. After a successful compaction, the next main-agent tool
+success or user prompt gets a short list of topics the main agent viewed
+successfully in this session, most recent first. Each entry contains only
+the path and current index description. Resuming a session rebuilds the
+list from its tool history.
 
 Two bundled skills let the agent write memory and skills:
 
@@ -267,13 +293,15 @@ copies of `memory/{scope}/…` and `skills/{name}/SKILL.md`. The app reseeds it
 when a draft opens, when a draft closes without publishing, and whenever it
 reloads the memory index for a turn, so unsaved edits never look saved.
 
-Every SDK file call asks the permission handler first, and
+The SDK selects the native editor for each model. Signature allows both
+`apply_patch` and the `create`/`edit` pair so changing models preserves draft
+editing. Every SDK file call asks the permission handler first, and
 `evaluateArtifactWorkspacePermission` decides:
 
 | Access                          | Allowed when                                                                                                          |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Read (`view`, `glob`, `grep`)   | The path is inside the workspace or the tool-output spill folder.                                                     |
-| Write (`create`, `edit`)        | A draft of the matching kind is open, no review is pending, the path is a valid artifact path (not `INDEX.md`), and the scope is writable. |
+| Write (`apply_patch`, `create`, `edit`) | A draft of the matching kind is open, no review is pending, the path is a valid artifact path (not `INDEX.md`), and the scope is writable. |
 | `bash` `rm`                     | A single, flag-free `rm` of a writable draft memory topic. Emptying a topic file also deletes it.                     |
 | `bash` `mkdir`                  | A single `mkdir [-p]` of a new `skills/{name}` folder during a skill draft; `create` refuses a missing parent folder. |
 
@@ -291,7 +319,7 @@ starting copy.
 ### Review
 
 The agent calls `submit_artifact_draft` when it is done. It first waits (up to
-30 seconds) for any `create` or `edit` calls still running alongside it, so a
+30 seconds) for any native file writes still running alongside it, so a
 parallel write is not missed. If submit fails, the agent gets the reason
 as text. The app then collects the
 workspace changes, checks them, and blocks the tool call until the user

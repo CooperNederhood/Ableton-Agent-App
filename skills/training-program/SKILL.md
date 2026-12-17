@@ -104,10 +104,10 @@ progress can be tracked over time by program, topic, and difficulty.
   in Live and compare it against what misled you. Ask whether this reveals a
   **new, broadly transferable** musical, acoustic, or Live-device principle
   that will help on unrelated future Live Sets:
-  - **If yes:** Load `update-memory` and distill that general principle into
-    the relevant topic (tightening/merging existing bullets rather than
-    appending a one-off note). **Never** save details overfit to the current
-    test — no specific note sequences, beat positions, preset names,
+  - **If yes:** Pass `update-memory` the distinguishing cue, the evidence
+    that corrected your interpretation, and how to verify it on another
+    Set. Keep useful measurements and conditions. **Never** save details
+    overfit to the current test — no specific note sequences, beat positions, preset names,
     process-of-elimination or multiple-choice tactics, and no mention of the
     quiz, question, answer choices, or session.
   - **If no** (the existing memory already covers the principle and this was

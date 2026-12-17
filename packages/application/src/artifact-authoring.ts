@@ -216,11 +216,11 @@ export class ArtifactDraft {
   describe(workspaceRoot: string): string {
     const lines = [
       `<artifact_draft id="${this.id}" kind="${this.kind}" workspace="${workspaceRoot}">`,
-      `A reviewed draft is open for this turn. The workspace folder ${workspaceRoot} holds copies of this session's memory and skills. Inspect it with view, glob, and grep, and change it with create and edit (absolute paths). Call ${SUBMIT_ARTIFACT_DRAFT_TOOL_NAME} to send your edits to the user for review. Nothing is saved until the user approves.`,
+      `A draft is open for this turn. The workspace folder ${workspaceRoot} holds copies of this session's memory and skills. Inspect it with view, glob, or search. With absolute paths, call the native apply_patch tool or the native create/edit tools, whichever is available. Never run editor names in Bash. Call ${SUBMIT_ARTIFACT_DRAFT_TOOL_NAME} for review and wait for Published before reporting a save.`,
     ];
     if (this.kind === "memory") {
       lines.push(
-        `Topics live at memory/{scope}/{topic}.md with at most ${MAX_MEMORY_TOPICS_PER_SCOPE} topics per scope. INDEX.md files are generated from topic descriptions and are read-only. To delete a topic, remove it with rm or empty the file.`,
+        `Topics live at memory/{scope}/{topic}.md with at most ${MAX_MEMORY_TOPICS_PER_SCOPE} topics per scope. INDEX.md files are generated from topic descriptions and are read-only. Read the topic with view before updating it. Empty a file to delete it.`,
         this.requestedScope === undefined
           ? `Writable scopes: ${this.writableMemoryScopes.join(", ")}. Choose a scope for each topic.`
           : `The user asked for ${scopeLabel(this.requestedScope)} scope. Write every topic to memory/${this.requestedScope}/.`,

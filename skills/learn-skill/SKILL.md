@@ -11,9 +11,10 @@ saved until the user approves your draft in the review pane. Skills default to
 Profile scope; the user can move the draft to System, Project, or Session.
 
 Loading this skill opens a draft and names a workspace folder holding copies
-of the skills as `skills/{name}/SKILL.md`. Use `view`, `glob`, and `grep` to
-read it and `create` and `edit` to change it, always with absolute paths
-inside the workspace.
+of the skills as `skills/{name}/SKILL.md`. Use `view`, `glob`, and the available
+search tool to read it. Use native `apply_patch` or `create` and `edit`,
+whichever is available, with absolute paths inside the workspace. Never
+invoke these editors through Bash.
 
 ## Procedure
 
@@ -23,7 +24,7 @@ inside the workspace.
 2. **Avoid duplicates.** `glob` the workspace's `skills/` folder and `view`
    related skills. Prefer improving an existing skill's body over adding a
    near-duplicate.
-3. **Write one skill** with `create` or `edit` at
+3. **Write one skill** with the available native editor at
    `{workspace}/skills/{name}/SKILL.md`. For a new skill, first run
    `mkdir -p {workspace}/skills/{name}`; `create` needs the folder to exist:
 

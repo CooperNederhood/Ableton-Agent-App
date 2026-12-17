@@ -130,6 +130,7 @@ export interface AgentPolicyServices {
   memoryContext?: {
     readonly initial: string | undefined;
     current(): Promise<string | undefined>;
+    takeConsultedIndex?(): string | undefined;
     delivered?(context: string | undefined): void;
   };
 }
@@ -399,6 +400,9 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
         const parts = [
           changedIdentityContext(),
           await changedMemoryContext(),
+          input.agentId === undefined
+            ? services.memoryContext?.takeConsultedIndex?.()
+            : undefined,
           await context(),
           services.sessionContext === undefined ||
           !(services.promptContextEnabled?.() ?? true)
@@ -529,14 +533,19 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
       };
     },
     onPostToolUse: (input) => {
+      const consulted =
+        input.agentId === undefined
+          ? services.memoryContext?.takeConsultedIndex?.()
+          : undefined;
       const hidden = hiddenToolResult(input.toolName, input.toolArgs);
       if (hidden !== undefined) {
         return {
+          ...(consulted ? { additionalContext: consulted } : {}),
           modifiedResult: { textResultForLlm: hidden, resultType: "success" },
         };
       }
       if (!abletonToolMetadata.some(({ name }) => name === input.toolName)) {
-        return;
+        return consulted ? { additionalContext: consulted } : undefined;
       }
       blockedAttempts.delete(attemptKey(input.toolName, input.toolArgs));
       const operationId = resolveInvocationOperation(
@@ -544,7 +553,12 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
         input.toolArgs,
       )?.metadata.operationId;
       return {
-        additionalContext: postToolUseGuidance(input.toolName, operationId),
+        additionalContext: [
+          postToolUseGuidance(input.toolName, operationId),
+          consulted,
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
       };
     },
     onPostToolUseFailure: (input) => {

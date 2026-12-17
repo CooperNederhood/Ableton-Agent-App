@@ -97,6 +97,11 @@ describe("agent catalog loading", () => {
       (skill) => skill.metadata.name === "training-program-recreation",
     );
     expect(recreationSkill).toBeDefined();
+    expect(
+      catalog.skills.some(
+        (skill) => skill.metadata.name === "training-program-recreation-eval",
+      ),
+    ).toBe(true);
     expect(await listSkillPrograms(recreationSkill!.sourcePath)).toEqual([
       "effect",
       "listening",

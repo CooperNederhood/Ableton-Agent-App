@@ -2972,7 +2972,7 @@ export class HeadlessDesktopService implements DesktopService {
     }
     await this.#queueSessionAction(async () => {
       if (this.#transitionCommitting) return;
-      if (previous?.saved === false && !identity.saved) {
+      if (!identity.saved && previous?.saved !== true) {
         this.#liveSetIdentity = identity;
         const current = this.#activeSession();
         if (current !== undefined) {
@@ -2996,8 +2996,8 @@ export class HeadlessDesktopService implements DesktopService {
         return;
       }
       if (!identity.saved) {
-        this.#liveSetIdentity = identity;
         await this.#createManagedAppSession("Unsaved App session", identity);
+        this.#liveSetIdentity = identity;
         return;
       }
       const associated = this.#associatedSession(identity.liveSetId);

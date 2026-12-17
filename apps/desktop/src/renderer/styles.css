@@ -3123,6 +3123,7 @@ small,
 }
 .context-budget-meter {
   display: flex;
+  margin-bottom: 11px;
   gap: 2px;
   height: 10px;
   overflow: hidden;
@@ -3146,7 +3147,7 @@ small,
   background: var(--status-warn);
 }
 .context-budget dl {
-  margin: 11px 0 0;
+  margin: 0;
 }
 .context-budget dl > div {
   display: flex;
@@ -3171,7 +3172,8 @@ small,
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.context-budget-compactions {
+.context-budget .context-budget-compactions {
+  margin-top: 11px;
   border-top: 1px solid var(--border);
   padding-top: 6px;
 }

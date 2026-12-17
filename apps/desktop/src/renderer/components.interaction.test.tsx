@@ -3303,6 +3303,7 @@ describe("desktop component interactions", () => {
       sdkSessionId: string,
       currentTokens: number,
       agentInstanceId = agentId,
+      reportedInput = false,
     ) => {
       state = desktopReducer(state, {
         type: "event",
@@ -3312,6 +3313,7 @@ describe("desktop component interactions", () => {
           sdkSessionId,
           usage: {
             currentTokens,
+            reportedInput,
             tokenLimit: 4000,
             systemTokens: 0,
             compactions: 2,
@@ -3347,6 +3349,14 @@ describe("desktop component interactions", () => {
       container.querySelector(".context-budget-compactions")?.textContent,
     ).toContain("Compactions2Failed compactions1");
     expect(container.textContent).not.toContain("Latest reported tokens");
+    expect(container.textContent).toContain("Estimated usage");
+    report("sdk-current", 750, agentId, true);
+    await render();
+    expect(
+      container.querySelector('[role="meter"]')?.getAttribute("aria-valuenow"),
+    ).toBe("750");
+    expect(container.textContent).toContain("Last request input");
+    expect(container.textContent).toContain("Estimated breakdown");
     state = desktopReducer(state, {
       type: "event",
       event: {

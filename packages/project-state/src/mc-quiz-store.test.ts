@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -289,6 +289,114 @@ describe("SqliteMcQuizStore", () => {
     ]);
   });
 
+  it("preserves training history and replays only original held-out questions in order", async () => {
+    const path = await tempDbPath();
+    const store = new SqliteMcQuizStore(path);
+    const patch = (presetName: string) =>
+      ({
+        program: "patch",
+        topic: "Operator",
+        difficulty: "hard",
+        whatItTests: "Filter modulation",
+        envSetup: `Operator > ${presetName} (FileId_123)`,
+        setupInstructions: "Listen to track 0.",
+        ifWrongInstructions: "None",
+        targetSpec: {
+          presetName,
+          referenceTrackIndex: 0,
+          referenceClipSlotIndex: 0,
+          workspaceTrackIndex: 1,
+          workspaceClipSlotIndex: 0,
+        },
+      }) as const;
+    const training = await store.createRecreationChallenge(patch("Brass.adv"));
+    const SQL = await loadSqlJs();
+    const db = new SQL.Database(await readFile(path));
+    db.run("ALTER TABLE recreation_quiz_instances DROP COLUMN phase");
+    db.run(
+      "UPDATE recreation_quiz_instances SET target_spec_json = json_remove(target_spec_json, '$.presetName')",
+    );
+    await writeFile(path, db.export());
+    db.close();
+    expect(
+      await store.getRecreationChallenge(training.challengeId),
+    ).toMatchObject({ phase: "train" });
+    const val = { phase: "val", validationRound: 1 } as const;
+    await expect(
+      store.createRecreationChallenge({
+        ...patch("Bell.adv"),
+        ...val,
+        validationRound: 2,
+      }),
+    ).rejects.toThrow(/original/);
+    await expect(
+      store.createRecreationChallenge({ ...patch("BRASS.adv"), ...val }),
+    ).rejects.toThrow(/reserved/);
+    const first = await store.createRecreationChallenge({
+      ...patch("Bass.adv"),
+      ...val,
+    });
+    await expect(
+      store.createRecreationChallenge({
+        ...patch("bass.adv"),
+        difficulty: "easy",
+      }),
+    ).rejects.toThrow(/reserved/);
+    await expect(
+      store.createRecreationChallenge({ ...patch("Bell.adv"), ...val }),
+    ).rejects.toThrow(/original/);
+    await expect(
+      store.createRecreationChallenge({
+        ...patch("Bell.adv"),
+        retryOfQuestionId: first.challengeId,
+      }),
+    ).rejects.toThrow(/same phase/);
+    const replay = await store.createRecreationChallenge({
+      ...patch("Bass.adv"),
+      ...val,
+      retryOfQuestionId: first.challengeId,
+    });
+    await store.recordRecreationGrade({
+      challengeId: replay.challengeId,
+      score: 0.8,
+      isPassed: false,
+      gradeDetailsJson: "{}",
+    });
+    const second = await store.createRecreationChallenge({
+      ...patch("Bell.adv"),
+      ...val,
+      validationRound: 2,
+    });
+    const reopened = new SqliteMcQuizStore(path);
+    const lookup = {
+      ...val,
+      program: "patch",
+      topic: "operator",
+      difficulty: "hard",
+    } as const;
+    expect(await reopened.listRecreationChallenges(lookup)).toMatchObject([
+      { challengeId: first.challengeId },
+    ]);
+    expect(
+      await reopened.listRecreationChallenges({
+        ...lookup,
+        validationRound: 2,
+      }),
+    ).toMatchObject([{ challengeId: second.challengeId }]);
+    expect(
+      await reopened.listRecreationChallenges({ ...lookup, topic: "opera" }),
+    ).toEqual([]);
+    expect(
+      await reopened.listRecreationChallenges({
+        phase: "val",
+        outcome: "failed",
+      }),
+    ).toMatchObject([{ challengeId: replay.challengeId, score: 0.8 }]);
+    expect(await reopened.listRecreationChallenges({})).toMatchObject([
+      { challengeId: training.challengeId },
+    ]);
+  });
+
   it("creates, retrieves sanitized payloads, grades once, and filters recreation challenges", async () => {
     const store = new SqliteMcQuizStore(await tempDbPath());
 
@@ -351,6 +459,7 @@ describe("SqliteMcQuizStore", () => {
       envSetup: "Loaded Analog preset Warm Sub.",
       setupInstructions: "Listen to track 0 and match on track 1.",
       targetSpec: {
+        presetName: "Warm Sub.adv",
         referenceTrackIndex: 0,
         referenceClipSlotIndex: 0,
         workspaceTrackIndex: 1,
@@ -361,7 +470,7 @@ describe("SqliteMcQuizStore", () => {
       ifWrongInstructions: "Compare filter cutoff and resonance diffs.",
       retryOfQuestionId: created.challengeId,
     });
-    expect(retry.passThreshold).toBe(0);
+    expect(retry.passThreshold).toBe(0.8);
 
     const failedListening = await store.listRecreationChallenges({
       program: "listening",

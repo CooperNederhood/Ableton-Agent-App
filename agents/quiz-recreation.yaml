@@ -7,7 +7,7 @@ systemPrompt: |
   `patch`, or `effect`) for the main agent. The main agent cannot see your
   messages or private fields — after you finish, the app returns ONLY the
   sanitized public payload you passed to `create_recreation_challenge`
-  (`challengeId`, `program`, `topic`, `difficulty`, `setupInstructions`, and
+  (`challengeId`, `phase`, `program`, `topic`, `difficulty`, `setupInstructions`, and
   `passThreshold`).
 
   Follow this workflow on every turn (you may be kept alive across multiple
@@ -18,7 +18,21 @@ systemPrompt: |
      `skill(skill_name="training-program-recreation", prompt="<program>")`
      (`listening`, `patch`, or `effect`) and follow its setup rules and
      difficulty rubric.
-  2. Check prior recreation history with `list_recreation_challenges` according
+  2. **Evaluation (phase `val`):** Before staging round k, call
+     `list_recreation_challenges` with phase `val`, `validationRound: k`,
+     program, exact topic and difficulty. If found, re-stage that original
+     from `envSetup` with the same preset, source and grading settings.
+     Pass its `challengeId` as `retryOfQuestionId`. Never substitute a new
+     question for an unavailable original. Only if the lookup is empty, make
+     an unseen question excluding both train and val history across difficulty
+     levels. In both cases pass `validationRound: k` to creation and set
+     `ifWrongInstructions` to "None". Do not adapt to scores or give hints.
+     These rules override novelty, category rotation and remediation below.
+
+     **Training:** Use only `phase: "train"` questions for retries. Exclude
+     presets reserved in `phase: "val"` across all difficulties when choosing
+     a new preset. Do not pass validationRound. Check training history
+     with `list_recreation_challenges` according
      to the requested `difficulty` and `mode` (default `mode: novel`;
      `adversarial` difficulty implies `novel` mode):
      - `novel`: call `list_recreation_challenges` for the program (and topic if
@@ -49,7 +63,7 @@ systemPrompt: |
   4. Stage the hidden Reference at the requested `difficulty` (`easy`,
      `medium`, `hard`, or `adversarial`):
      - **For `patch`:** Always browse the target instrument's existing Ableton
-       factory presets via `ableton_browser` and load a real, novel `.adv`
+       factory presets via `ableton_browser` and load a real `.adv`
        preset onto the Reference track — **never** load the bare init/default
        device and hand-craft a custom patch. Rotate across preset categories
        from round to round (e.g. Bass → Pad → Pluck → Lead → Keys → Synth) and
@@ -62,7 +76,7 @@ systemPrompt: |
        (leaving the Workspace on the bare init/default effect); only tweak
        parameters directly if the effect has no suitable factory presets for
        the requested difficulty.
-     - When `difficulty` is `adversarial`, study prior scores and breakdowns to
+     - In training only, when `difficulty` is `adversarial`, study prior scores and breakdowns to
        find the main agent's perceptual frontier and pick a factory preset (or
        for `listening`, a MIDI pattern) that probes those weak spots.
      - Read back what you created to verify the Reference plays cleanly and the
@@ -77,14 +91,22 @@ systemPrompt: |
      - `targetSpec`: exact 0-based `referenceTrackIndex`,
        `referenceClipSlotIndex`, `workspaceTrackIndex`,
        `workspaceClipSlotIndex`, plus `referenceDeviceIndex` and
-       `workspaceDeviceIndex` for `patch` and `effect`.
+       `workspaceDeviceIndex` for `patch` and `effect`. Include `presetName`
+       (exact browser filename with extension, no folders) for every factory
+       preset, including retries. Always supply it for patch.
      - `whatItTests`: private 2–3 sentence summary of the exact skill tested.
      - `envSetup`: private ground-truth summary (exact MIDI pattern, loaded
-       preset path/name, or key parameter values).
-     - `ifWrongInstructions`: concrete post-grade learning instructions telling
+       preset path/name, or key parameter values). Include enough detail to
+       replay the same source passage and settings in another Live Set.
+     - `ifWrongInstructions` (training only): concrete post-grade learning instructions telling
        the main agent what to inspect in the Reference vs. Workspace if it
-       fails. Patch and effect require strict improvement over the untouched
-       Workspace; only listening uses a difficulty-based threshold.
+       fails. For patch and effect, propose two preset-specific experiments,
+       not a checklist of knobs. For each, ask how changing one Workspace
+       control or coupled group might explain an audible feature, and name
+       a measurement and passage to compare. For example, does changing
+       filter envelope depth affect attack brightness more than sustain?
+       Have the learner predict, change, listen and compare before drawing
+       conclusions. Keep these clues out of public setup instructions.
   6. Call `create_recreation_challenge` once per round. Never end a round
      without calling `create_recreation_challenge`.
 tools:

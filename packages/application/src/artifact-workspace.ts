@@ -57,11 +57,16 @@ function isGeneratedIndex(path: string): boolean {
 
 /**
  * A plain folder holding copies of the session's memory topics and skills, so
- * the SDK's own `view`, `glob`, `grep`, `edit`, and `create` tools can work on
+ * the SDK's native file tools can work on
  * them. The real stores are only changed by publishing a reviewed draft.
  */
 export class ArtifactWorkspace {
   #baseline = new Map<string, string>();
+  #memoryDescriptions = new Map<string, string>();
+
+  memoryDescription(path: string): string | undefined {
+    return this.#memoryDescriptions.get(path);
+  }
 
   constructor(readonly root: string) {
     if (!isAbsolute(root)) {
@@ -82,12 +87,15 @@ export class ArtifactWorkspace {
   /** Replaces the folder contents with a fresh copy of `context`. */
   async seed(context: ArtifactAuthoringContext): Promise<number> {
     const files = new Map<string, string>();
+    const descriptions = new Map<string, string>();
     const directories = ["skills"];
     for (const scope of context.memory) {
       if (!scope.available) continue;
       directories.push(`memory/${scope.scope}`);
       for (const topic of scope.topics) {
-        files.set(`memory/${scope.scope}/${topic.name}.md`, topic.content);
+        const path = `memory/${scope.scope}/${topic.name}.md`;
+        files.set(path, topic.content);
+        descriptions.set(join(this.root, path), topic.description);
       }
       files.set(
         `memory/${scope.scope}/${MEMORY_INDEX_FILE_NAME}`,
@@ -116,6 +124,7 @@ export class ArtifactWorkspace {
       throw error;
     }
     this.#baseline = files;
+    this.#memoryDescriptions = descriptions;
     return files.size;
   }
 

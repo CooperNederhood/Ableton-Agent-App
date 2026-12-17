@@ -1893,6 +1893,7 @@ export const appEventSchema = z.discriminatedUnion("type", [
     type: z.literal("agent.context_usage_changed"),
     usage: z.strictObject({
       currentTokens: z.number().int().nonnegative().optional(),
+      reportedInput: z.boolean().optional(),
       tokenLimit: z.number().int().positive().optional(),
       conversationTokens: z.number().int().nonnegative().optional(),
       systemTokens: z.number().int().nonnegative().optional(),

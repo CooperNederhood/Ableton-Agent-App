@@ -31,6 +31,7 @@ export const RECREATION_QUIZ_PROGRAMS = [
   "effect",
 ] as const;
 export type RecreationQuizProgram = (typeof RECREATION_QUIZ_PROGRAMS)[number];
+export type RecreationPhase = "train" | "val";
 
 export const RECREATION_QUIZ_HISTORY_OUTCOMES = [
   "all",
@@ -52,6 +53,7 @@ export const DEFAULT_RECREATION_PASS_THRESHOLDS: Record<
 };
 
 export interface RecreationTargetSpec {
+  readonly presetName?: string;
   readonly referenceTrackIndex: number;
   readonly referenceClipSlotIndex: number;
   readonly workspaceTrackIndex: number;
@@ -64,6 +66,8 @@ export interface RecreationTargetSpec {
 }
 
 export interface CreateRecreationChallengeInput {
+  readonly phase?: RecreationPhase;
+  readonly validationRound?: number;
   readonly program: RecreationQuizProgram;
   readonly topic: string;
   readonly difficulty: McQuizDifficulty;
@@ -80,6 +84,7 @@ export interface CreateRecreationChallengeInput {
 }
 
 export interface RecreationPublicChallenge {
+  readonly phase: RecreationPhase;
   readonly challengeId: string;
   readonly program: RecreationQuizProgram;
   readonly topic: string;
@@ -117,6 +122,8 @@ export interface RecordRecreationGradeInput {
 }
 
 export interface RecreationHistoryFilter {
+  readonly phase?: RecreationPhase;
+  readonly validationRound?: number;
   readonly program?: RecreationQuizProgram;
   readonly topic?: string;
   readonly difficulty?: McQuizDifficulty;
@@ -290,6 +297,7 @@ const MC_QUIZ_TABLE_COLUMNS = `
 
 const RECREATION_QUIZ_TABLE_COLUMNS = `
   id TEXT PRIMARY KEY,
+  phase TEXT NOT NULL DEFAULT 'train' CHECK (phase IN ('train', 'val')),
   program TEXT NOT NULL CHECK (program IN ('listening', 'patch', 'effect')),
   topic TEXT NOT NULL,
   difficulty TEXT NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard', 'adversarial')),
@@ -378,6 +386,7 @@ function toPublicRecreationChallenge(
   row: ParamsObject,
 ): RecreationPublicChallenge {
   return {
+    phase: row.phase === "val" ? "val" : "train",
     challengeId: String(row.id),
     program: String(row.program) as RecreationQuizProgram,
     topic: String(row.topic),
@@ -423,6 +432,33 @@ function toRecreationChallengeRecord(
   };
 }
 
+function validationQuestion(
+  database: Database,
+  filter: RecreationHistoryFilter,
+) {
+  const { program, topic, difficulty, validationRound } = filter;
+  if (
+    !program ||
+    !topic ||
+    !difficulty ||
+    filter.phase !== "val" ||
+    !validationRound ||
+    !Number.isSafeInteger(validationRound) ||
+    validationRound < 1
+  )
+    throw new Error(
+      "Validation round lookup requires phase val, program, topic, difficulty and a positive round.",
+    );
+  const row = selectRow(
+    database,
+    `SELECT * FROM recreation_quiz_instances WHERE phase = 'val'
+     AND program = ? AND lower(topic) = lower(?) AND difficulty = ?
+     AND retry_of_question_id IS NULL ORDER BY rowid LIMIT 1 OFFSET ?`,
+    [program, topic, difficulty, validationRound - 1],
+  );
+  return row ? toRecreationChallengeRecord(row) : undefined;
+}
+
 export class SqliteMcQuizStore implements McQuizStore {
   readonly #filePath: string;
   #queue: Promise<void> = Promise.resolve();
@@ -456,6 +492,16 @@ export class SqliteMcQuizStore implements McQuizStore {
     }
     const database = bytes ? new SQL.Database(bytes) : new SQL.Database();
     database.exec(SCHEMA_SQL);
+    if (
+      !selectRow(
+        database,
+        "SELECT name FROM pragma_table_info('recreation_quiz_instances') WHERE name = 'phase'",
+      )
+    ) {
+      database.exec(
+        "ALTER TABLE recreation_quiz_instances ADD COLUMN phase TEXT NOT NULL DEFAULT 'train' CHECK (phase IN ('train', 'val'))",
+      );
+    }
     const existingColumns = new Set(
       selectRows(database, "PRAGMA table_info(mc_quiz_instances)").map((row) =>
         String(row.name),
@@ -803,22 +849,88 @@ export class SqliteMcQuizStore implements McQuizStore {
     input: CreateRecreationChallengeInput,
   ): Promise<RecreationPublicChallenge> {
     const id = randomUUID();
+    const phase = input.phase ?? "train";
     const createdAt = new Date().toISOString();
     const passThreshold =
-      input.program === "listening"
-        ? (input.targetSpec.passThreshold ??
-          DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty])
-        : 0;
+      (input.program === "listening"
+        ? input.targetSpec.passThreshold
+        : undefined) ?? DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty];
     return this.#withDatabase("write", (database) => {
+      const preset = input.targetSpec.presetName;
+      if (input.program === "patch" && !preset?.toLowerCase().endsWith(".adv"))
+        throw new Error(
+          "Set targetSpec.presetName to the exact factory preset filename including extension.",
+        );
+      if (phase === "val" || input.validationRound !== undefined) {
+        const expected = validationQuestion(database, input);
+        if (
+          expected?.challengeId !== input.retryOfQuestionId ||
+          (!expected &&
+            input.validationRound !== undefined &&
+            input.validationRound > 1 &&
+            !validationQuestion(database, {
+              ...input,
+              validationRound: input.validationRound - 1,
+            }))
+        )
+          throw new Error(
+            "Look up this validation round and replay its original question before adding new questions.",
+          );
+        if (
+          expected &&
+          (expected.targetSpec.presetName?.toLowerCase() !==
+            preset?.toLowerCase() ||
+            expected.passThreshold !== passThreshold ||
+            expected.targetSpec.timingToleranceBeats !==
+              input.targetSpec.timingToleranceBeats ||
+            expected.targetSpec.velocityTolerance !==
+              input.targetSpec.velocityTolerance)
+        )
+          throw new Error(
+            "Replay the original validation preset and grading settings.",
+          );
+      } else if (
+        input.retryOfQuestionId &&
+        !selectRow(
+          database,
+          "SELECT id FROM recreation_quiz_instances WHERE id = ? AND phase = 'train'",
+          [input.retryOfQuestionId],
+        )
+      ) {
+        throw new Error("Retry must reference a question from the same phase.");
+      }
+      if (
+        preset &&
+        selectRow(
+          database,
+          `SELECT id FROM recreation_quiz_instances
+         WHERE program = ? AND (phase <> ? OR (? = 'val' AND ? IS NULL))
+         AND (lower(json_extract(target_spec_json, '$.presetName')) = lower(?)
+              OR (json_extract(target_spec_json, '$.presetName') IS NULL
+                  AND instr(lower(env_setup), lower(?)) > 0)) LIMIT 1`,
+          [
+            input.program,
+            phase,
+            phase,
+            input.retryOfQuestionId ?? null,
+            preset,
+            preset,
+          ],
+        )
+      )
+        throw new Error(
+          "Preset already reserved. Choose an unseen preset or replay the original validation question.",
+        );
       database.run(
         `INSERT INTO recreation_quiz_instances (
-          id, program, topic, difficulty, what_it_tests, env_setup, setup_instructions,
+          id, phase, program, topic, difficulty, what_it_tests, env_setup, setup_instructions,
           target_spec_json, pass_threshold, if_wrong_instructions,
           retry_of_question_id, quizzer_model,
           app_session_id, live_set_id, subagent_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
+          phase,
           input.program,
           input.topic,
           input.difficulty,
@@ -838,6 +950,7 @@ export class SqliteMcQuizStore implements McQuizStore {
       );
       return {
         challengeId: id,
+        phase,
         program: input.program,
         topic: input.topic,
         difficulty: input.difficulty,
@@ -867,7 +980,7 @@ export class SqliteMcQuizStore implements McQuizStore {
     return this.#withDatabase("read", (database) => {
       const row = selectRow(
         database,
-        `SELECT id, program, topic, difficulty, pass_threshold, setup_instructions, created_at
+        `SELECT id, phase, program, topic, difficulty, pass_threshold, setup_instructions, created_at
          FROM recreation_quiz_instances
          WHERE subagent_id = ?
          ORDER BY created_at DESC, rowid DESC
@@ -924,8 +1037,12 @@ export class SqliteMcQuizStore implements McQuizStore {
     filter: RecreationHistoryFilter = {},
   ): Promise<RecreationChallengeRecord[]> {
     return this.#withDatabase("read", (database) => {
-      const conditions: string[] = [];
-      const parameters: (string | number)[] = [];
+      if (filter.validationRound !== undefined) {
+        const question = validationQuestion(database, filter);
+        return question ? [question] : [];
+      }
+      const conditions: string[] = ["phase = ?"];
+      const parameters: (string | number)[] = [filter.phase ?? "train"];
       if (filter.program !== undefined) {
         conditions.push("program = ?");
         parameters.push(filter.program);

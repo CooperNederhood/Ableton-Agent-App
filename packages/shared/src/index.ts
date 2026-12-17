@@ -27,6 +27,8 @@ export type ConnectionStatus =
 
 export interface AgentContextUsage {
   currentTokens?: number;
+  /** True only when currentTokens is the last main request's measured input. */
+  reportedInput?: boolean;
   tokenLimit?: number;
   conversationTokens?: number;
   systemTokens?: number;

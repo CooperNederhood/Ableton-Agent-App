@@ -7,20 +7,20 @@ argument-hint: "[what to remember] [--scope system|profile|project|live-set|sess
 # Update memory
 
 Memory is a small wiki of Markdown topic files in each scope. The app shows
-every scope's `INDEX.md` in your system message, generates `INDEX.md` from each
-topic's frontmatter `description`, and saves nothing until the user approves
-your draft in the review pane.
+every scope's `INDEX.md` in your system message and generates it from each
+topic's frontmatter `description`. Keep the index concise; put the evidence
+and practical guidance in the topic itself.
 
-Loading this skill opens a draft and names a workspace folder. It holds
+Wait for this skill to return the open draft and its workspace folder before
+reading files. Do not open the draft and search it in parallel. It holds
 copies of the memory as `memory/{scope}/{topic}.md`. Use `view`, `glob`, and
-`grep` to read it and `create` and `edit` to change it, always with absolute
-paths inside the workspace. Only the scopes the draft lists are writable.
-Their `memory/{scope}/` folders already exist, so never run `mkdir`.
+the available search tool to read it. Use absolute paths in the returned
+workspace. Only the listed writable scopes may be changed; their folders exist.
 
 ## Scopes
 
-- **System:** always true for all of Ableton Live. For example, Live
-  behaviours, device quirks, and the app or hardware setup.
+- **System:** knowledge that transfers across Live Sets, including device
+  behavior under specific conditions, Live quirks and hardware setup.
 - **Profile:** a unified artistic aesthetic across many tracks. For example,
   genres, taste, workflow habits, and signature sounds.
 - **Project:** one Ableton project, often a single musical track. For example,
@@ -31,6 +31,40 @@ Their `memory/{scope}/` folders already exist, so never run `mkdir`.
   in-progress decisions.
 
 If the request contains a scope, every topic must use that scope.
+
+## What makes a useful lesson
+
+**Generalize the decision, not the evidence.** Write for someone working on
+a different sound who needs to recognize the same problem. For each distinct
+finding from listening or an experiment, keep what changes their next move:
+
+- **When to use it:** the audible cue, the measured signature and any device,
+  routing or playing conditions that matter.
+- **What changed:** the controls moved and the before/after response. Keep
+  useful values, units and timing (attack versus sustain, for example) as
+  observations under those conditions, not universal settings.
+- **What to try and verify:** which control or diagnostic to try first, what
+  to listen for or measure, and what result would point elsewhere.
+
+Separate observation from explanation. If several controls changed together,
+attribute the result to the combination. Keep a failed prediction when it
+rules out a tempting approach. Don't invent measurements or claim a cause
+you didn't isolate.
+
+For example, instead of "Use the filter envelope to shape brightness":
+
+> **Bright opening, dark sustain in Operator.** With Morph at its low-pass
+> endpoint, 12 dB slope and 146 Hz cutoff, raising envelope amount from 15%
+> to 81%, initial level from 0% to 100% and decay slope from 16% to 100%
+> while lengthening decay from 1.66 to 5.33 s raised attack centroid from
+> 59 to 1,599 Hz but late centroid only from 69 to 205 Hz. Don't infer how
+> long the sound stays bright from decay time alone. If the body is right
+> but the attack is dull, test envelope amount before opening the cutoff.
+> Compare attack and late centroid separately. The combined change did not
+> isolate the effect of amount alone.
+
+Use this level of detail only where supported, not these example settings
+as defaults. Ordinary preferences and decisions need no experiment.
 
 ## Procedure
 
@@ -49,10 +83,18 @@ If the request contains a scope, every topic must use that scope.
      theme, not the single fact.
 4. **Consolidate.** Merge related topics into a more general one, for example
    `kick-tuning` and `bass-sidechain` into `low-end-mixing`, then delete the
-   old files with `rm` (or empty them). Keep each scope under 20 topics;
+   old files by emptying them. Keep each scope under 20 topics;
    merge before adding when it nears the limit.
-5. **Write** each topic with `create` or `edit` at
+5. **Write** each topic with the available native editor at
    `{workspace}/memory/{scope}/{topic}.md`:
+
+   - With `apply_patch`, use `Update File` for an existing topic or `Add File`
+     for a new one.
+   - With `edit` and `create`, call `edit({ path, old_str, new_str })` with
+     unique, exact lines from `view` or use `create` for a new topic.
+
+   Call the tool directly, never through Bash. If neither editor is available,
+   report the missing tool separately from a denied write.
 
    ```markdown
    ---
@@ -69,22 +111,20 @@ If the request contains a scope, every topic must use that scope.
    `description` to one line, widen it when the topic's coverage grows, and
    never write `INDEX.md` yourself. Never write secrets or raw audio.
 
-   Write timeless, standalone, **generally useful** knowledge: what is true,
-   what to do, and what not to do on any future Live Set.
-   - **Generalize, don't overfit.** Capture transferable musical, acoustic, or
-     device principles (e.g., how a voice reads in mel bands or how a synth
-     parameter shapes timbre). Never encode a single test case's note sequence,
-     beat positions, preset name, elimination/multiple-choice tactics, or
-     grading/scoring heuristics.
-   - **Distill, don't pile on.** If the underlying principle is already in
-     memory, refine or tighten the existing bullet instead of appending another
-     example — or skip the update if nothing genuinely new and general was
-     learned.
+   - **Merge duplicates, not distinct findings.** Use separate headings or a
+     small table when helpful. A new boundary condition, counterexample or
+     measured response can improve an existing topic even if the general
+     principle is familiar. Skip repetitions, not useful evidence.
+   - **Remove test identifiers, not technical detail.** Omit the preset name,
+     exact note sequence, beat positions, answer choices and scoring tactics.
    - **No meta-references.** Never refer to the quiz, test, question, session,
      or mistake that surfaced it — write "Do bar when y", not "On this test I
      mistook x for y, so do bar instead." Cite provenance IDs such as Live Set
      or turn IDs only when needed for Project, Live Set, or Session scope.
 
-6. **Submit** with `submit_artifact_draft({ summary })`. List what you added,
-   replaced, merged, and deleted. If the user requests changes, edit the
-   workspace files and submit again.
+6. **Review and submit.** For experimental lessons, ask: could I have written
+   this before listening? If so, restore the observation that changed my
+   recommendation. Call `submit_artifact_draft({ summary })` and wait for
+   the result, even with memory auto-approval. Only `Published` confirms a
+   save. If changes are requested, revise and resubmit. If blocked, report
+   the actual failed step and preserve the proposed lesson in your reply.

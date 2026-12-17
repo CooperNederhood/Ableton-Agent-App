@@ -31,6 +31,10 @@ The **LOM** (Live Object Model) is Live's object API. See
   setup. `apps/desktop/src/main/live-set-session-store.ts` maps each saved
   `liveSetId` to its App session, so reopening a Set restores it.
 
+If Desktop starts before Live, the chat initially has a placeholder Set ID.
+When the first connection is to an unsaved Set, Desktop replaces that ID in
+the same chat, preserving the active agent and any turn already in progress.
+
 When an unsaved Set is saved for the first time, its `liveSetId` changes from
 the temporary ID to the path-based one. The Remote Script reports this as
 `live_set.save_observed` with `firstSave: true`. The app then moves the App

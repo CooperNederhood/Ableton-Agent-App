@@ -7532,6 +7532,7 @@ function ContextBudget({
     count?.toLocaleString() ?? "Not reported";
   const used = usage?.currentTokens;
   const limit = usage?.tokenLimit;
+  const source = usage?.reportedInput ? "Last request input" : "Estimated usage";
   const rows = [
     { key: "system", label: "System messages", count: usage?.systemTokens },
     {
@@ -7558,6 +7559,8 @@ function ContextBudget({
           "Waiting for token usage from Copilot."
         ) : (
           <>
+            {source}
+            <br />
             <strong>{format(used)}</strong>
             {" / "}
             {format(limit)} tokens used
@@ -7572,7 +7575,7 @@ function ContextBudget({
           aria-valuemin={0}
           aria-valuemax={limit}
           aria-valuenow={Math.min(used, limit)}
-          aria-valuetext={`${format(used)} of ${format(limit)} tokens used`}
+          aria-valuetext={`${source}: ${format(used)} of ${format(limit)} tokens used`}
           data-over-budget={used > limit || undefined}
         >
           {segments.map(
@@ -7589,6 +7592,7 @@ function ContextBudget({
           )}
         </div>
       )}
+      {used !== undefined && <h3>Estimated breakdown</h3>}
       <dl>
         {rows.map(({ key, label, count }) => (
           <div key={label}>

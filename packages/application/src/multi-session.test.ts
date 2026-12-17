@@ -463,6 +463,114 @@ function modelInfo(id: string, overrides: Partial<ModelInfo> = {}): ModelInfo {
 }
 
 describe("CopilotAgentService managed sessions", () => {
+  it("anchors context estimates to main request input without carrying corrections across models", async () => {
+    const events = new InMemoryEventPublisher();
+    const updates: Extract<
+      AppEvent,
+      { type: "agent.context_usage_changed" }
+    >["usage"][] = [];
+    events.subscribe((event) => {
+      if (event.type === "agent.context_usage_changed")
+        updates.push(event.usage);
+    });
+    const session = createFakeSession("budget");
+    const service = new CopilotAgentService(
+      baseOptions({
+        events,
+        clientFactory: () => ({
+          createSession: async () => session,
+          resumeSession: async () => session,
+          stop: async () => undefined,
+        }),
+      }),
+    );
+    const base = {
+      parentId: null,
+      timestamp: new Date().toISOString(),
+      ephemeral: true as const,
+    };
+    const estimate = (currentTokens: number, tokenLimit = 200000) =>
+      session.emit({
+        ...base,
+        id: `estimate-${currentTokens}`,
+        type: "session.usage_info",
+        data: {
+          currentTokens,
+          tokenLimit,
+          messagesLength: 4,
+          systemTokens: 9819,
+          toolDefinitionsTokens: 78872,
+        },
+      });
+    try {
+      await service.start();
+      await service.createManagedAgent(configuration("budget"));
+      estimate(100734);
+      session.emit({
+        ...base,
+        id: "sonnet",
+        type: "assistant.usage",
+        data: { model: "sonnet", inputTokens: 156479, cacheReadTokens: 142380 },
+      });
+      expect(updates.at(-1)).toMatchObject({
+        currentTokens: 156479,
+        reportedInput: true,
+        tokenLimit: 200000,
+      });
+      estimate(103321);
+      expect(updates.at(-1)?.currentTokens).toBe(159066);
+      expect(updates.at(-1)?.reportedInput).not.toBe(true);
+      session.emit({
+        ...base,
+        id: "child",
+        agentId: "child",
+        type: "assistant.usage",
+        data: { model: "sonnet", inputTokens: 900 },
+      });
+      session.emit({
+        ...base,
+        id: "summary",
+        type: "assistant.usage",
+        data: {
+          model: "sonnet",
+          interactionType: "conversation-compaction",
+          inputTokens: 120,
+        },
+      });
+      expect(updates.at(-1)?.currentTokens).toBe(159066);
+      session.emit({
+        ...base,
+        id: "second",
+        type: "assistant.usage",
+        data: { model: "sonnet", inputTokens: 159556 },
+      });
+      estimate(104321);
+      expect(updates.at(-1)?.currentTokens).toBe(160556);
+      session.emit({
+        ...base,
+        id: "switch",
+        type: "session.model_change",
+        data: { newModel: "astra" },
+      });
+      estimate(76234, 272000);
+      expect(updates.at(-1)?.currentTokens).toBe(76234);
+      session.emit({
+        ...base,
+        id: "astra",
+        type: "assistant.usage",
+        data: {
+          model: "astra",
+          inputTokens: 63418,
+          interactionType: "conversation-agent",
+        },
+      });
+      estimate(76992, 272000);
+      expect(updates.at(-1)?.currentTokens).toBe(64176);
+    } finally {
+      await service.stop();
+    }
+  });
+
   it("reports only root context snapshots and counts each completed attempt once", async () => {
     const events = new InMemoryEventPublisher();
     const received: AppEvent[] = [];
@@ -4609,6 +4717,119 @@ describe("CopilotAgentService managed sessions", () => {
     await service.stop();
   });
 
+  it("resurfaces only consulted memory after compaction across turns and resume", async () => {
+    const root = await mkdtemp(join(tmpdir(), "consulted-memory-"));
+    const workspace = ArtifactWorkspace.forSession(root, "production-reader");
+    const path = (name: string) =>
+      join(workspace.root, "memory/profile", `${name}.md`);
+    const view = (id: string, name: string) =>
+      toolStart(id, "view", { path: path(name) });
+    const session = createFakeSession("resumed", {
+      history: [
+        view("first", "bass"),
+        toolComplete("first"),
+        view("second", "mix"),
+        toolComplete("second"),
+      ],
+    });
+    let config: SessionConfig | undefined;
+    const service = new CopilotAgentService(
+      baseOptions({
+        artifactWorkspaceDirectory: root,
+        artifactAuthoring: {
+          loadContext: async () => ({
+            memory: [
+              {
+                scope: "profile",
+                available: true,
+                topics: ["bass", "mix", "drums"].map((name) => ({
+                  name,
+                  description: `About ${name}`,
+                  content: "Private body",
+                  fingerprint: memoryFingerprint("Private body"),
+                })),
+              },
+            ],
+            skills: [],
+            skillScopes: [],
+          }),
+          publish: vi.fn(),
+        },
+        clientFactory: () => ({
+          createSession: async () => createFakeSession("default"),
+          resumeSession: async (_id, next) => {
+            config = next;
+            return session;
+          },
+          stop: async () => undefined,
+        }),
+      }),
+    );
+    const invocation = { sessionId: session.sessionId };
+    const input = {
+      ...invocation,
+      timestamp: new Date(),
+      workingDirectory: root,
+    };
+    const post = async (agentId?: string) =>
+      (
+        await config?.hooks?.onPostToolUse?.(
+          {
+            ...input,
+            ...(agentId ? { agentId } : {}),
+            toolName: "view",
+            toolArgs: { path: path("INDEX") },
+            toolResult: { resultType: "success", textResultForLlm: "index" },
+          },
+          invocation,
+        )
+      )?.additionalContext;
+    const compact = (id: string, success = true) =>
+      session.emit({
+        type: "session.compaction_complete",
+        id,
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        data: { success, compactionAttemptId: id },
+      });
+    try {
+      await service.start();
+      await service.resumeManagedAgent(
+        configuration("reader"),
+        session.sessionId,
+      );
+      session.emit(view("third", "bass"));
+      session.emit(toolComplete("third"));
+      session.emit(view("failed", "drums"));
+      session.emit({
+        type: "tool.execution_complete",
+        id: "failed",
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        data: { toolCallId: "failed", success: false },
+      });
+      await service.sendToManagedAgent("reader", "Next turn");
+      compact("failed-compaction", false);
+      expect(await post()).toBeUndefined();
+      compact("one");
+      expect(await post("child")).toBeUndefined();
+      const expected = `You previously consulted:\n- \`${path("bass")}\` - About bass\n- \`${path("mix")}\` - About mix`;
+      expect(await post()).toBe(expected);
+      compact("one");
+      expect(await post()).toBeUndefined();
+      compact("two");
+      const prompt = await config?.hooks?.onUserPromptSubmitted?.(
+        { ...input, prompt: "Continue" },
+        invocation,
+      );
+      expect(prompt?.additionalContext).toContain(expected);
+      expect(await post()).toBeUndefined();
+    } finally {
+      await service.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("drafts memory through the authoring skill and publishes only after review", async () => {
     const events = new InMemoryEventPublisher();
     const received: AppEvent[] = [];
@@ -4646,7 +4867,21 @@ describe("CopilotAgentService managed sessions", () => {
         { scope: "profile", path: "/memory/genres.md", change: "added" },
       ],
     }));
-    const session = createFakeSession("authoring-session");
+    const evaluation = await createSkillDescriptor(
+      root,
+      "training-program-recreation-eval",
+      "# Evaluate",
+    );
+    const session = createFakeSession("authoring-session", {
+      onSend: async (prompt) => {
+        if (prompt.includes("# Evaluate")) {
+          await expect(
+            tool("skill")({ skill_name: "update-memory" }),
+          ).rejects.toThrow(/read-only/);
+        }
+        return { data: { content: prompt } };
+      },
+    });
     let config: SessionConfig | undefined;
     const workspaceDirectory = join(root, "workspaces");
     const workspace = ArtifactWorkspace.forSession(
@@ -4673,7 +4908,10 @@ describe("CopilotAgentService managed sessions", () => {
     );
     await service.start();
     await service.createManagedAgent(
-      configuration("writer", { skills: [], availableSkills: [updateMemory] }),
+      configuration("writer", {
+        skills: [],
+        availableSkills: [updateMemory, evaluation],
+      }),
     );
     expect(config?.systemMessage?.content).toContain("name: update-memory");
     expect(config?.systemMessage?.content).toContain(
@@ -4692,7 +4930,9 @@ describe("CopilotAgentService managed sessions", () => {
     };
     expect(config?.availableTools).toEqual(
       expect.arrayContaining(
-        ["view", "create", "edit", "glob", "grep"].map((n) => `builtin:${n}`),
+        ["view", "create", "edit", "apply_patch", "glob", "grep"].map(
+          (n) => `builtin:${n}`,
+        ),
       ),
     );
     expect(config?.systemMessage?.content).toContain(workspace.root);
@@ -4701,6 +4941,11 @@ describe("CopilotAgentService managed sessions", () => {
         sessionId: "authoring-session",
       });
     const genres = join(workspace.root, "memory/session/genres.md");
+    await service.sendToManagedAgent(
+      "writer",
+      "/training-program-recreation-eval patch operator hard iters=1",
+    );
+    expect(session.prompts.at(-1)).toContain("# Evaluate");
     await expect(
       readFile(join(workspace.root, "memory/profile/mixing.md"), "utf8"),
     ).resolves.toBe(existing);
@@ -4767,8 +5012,10 @@ describe("CopilotAgentService managed sessions", () => {
         diff: "",
       }),
     ).resolves.toMatchObject({ kind: "reject" });
-    // The model may issue create and submit in parallel; submit must wait.
+    // A patch may still be running when another write finishes and submit starts.
+    session.emit(toolStart("patch-1", "apply_patch"));
     session.emit(toolStart("create-2", "create"));
+    session.emit(toolComplete("create-2"));
     const submitted = tool("submit_artifact_draft")({
       summary: "Remember the user's genre",
     });
@@ -4782,7 +5029,7 @@ describe("CopilotAgentService managed sessions", () => {
       genres,
       "---\nname: genres\ndescription: Genres the user makes\n---\n\nDrum and bass only.\n",
     );
-    session.emit(toolComplete("create-2"));
+    session.emit(toolComplete("patch-1"));
     await vi.waitFor(() =>
       expect(
         received.some(
@@ -5139,7 +5386,14 @@ describe("CopilotAgentService managed sessions", () => {
     );
     await service.start();
     await service.createManagedAgent(configuration("plain"));
-    for (const name of ["view", "create", "edit", "glob", "grep"]) {
+    for (const name of [
+      "view",
+      "create",
+      "edit",
+      "apply_patch",
+      "glob",
+      "grep",
+    ]) {
       expect(config?.availableTools).not.toContain(`builtin:${name}`);
     }
     await expect(
@@ -6355,7 +6609,7 @@ it.each([
   },
 );
 
-it("lets sandboxed bash write to the session's artifact workspace", async () => {
+it("directs memory edits to the native editor even with a writable shell workspace", async () => {
   const root = await mkdtemp(join(tmpdir(), "ableton-agent-sandbox-"));
   const workspaceDirectory = join(root, "workspaces");
   let config: SessionConfig | undefined;
@@ -6392,9 +6646,7 @@ it("lets sandboxed bash write to the session's artifact workspace", async () => 
     expect(
       config?.sandboxConfig?.userPolicy?.filesystem?.readwritePaths,
     ).toEqual([workspaceRoot]);
-    expect(config?.customAgents?.[0]?.prompt ?? "").toContain(
-      "The sandboxed bash tool can also write there.",
-    );
+    expect(config?.customAgents?.[0]?.prompt ?? "").toContain("apply_patch");
   } finally {
     await service.stop();
     await rm(root, { recursive: true, force: true });
@@ -7543,6 +7795,14 @@ describe("CopilotAgentService sub-agents", () => {
 
       const { service, config } = await startWith(
         {
+          skills: [],
+          availableSkills: [
+            await createSkillDescriptor(
+              dir,
+              "training-program-recreation-eval",
+              "Evaluate.",
+            ),
+          ],
           delegates: [
             {
               ...compose,
@@ -7820,6 +8080,7 @@ describe("CopilotAgentService sub-agents", () => {
       expect(graded.isPassed).toBe(false);
       expect(graded.score).toBeCloseTo(1 / 3, 3);
       expect(graded.ifWrongInstructions).toContain("snare");
+      expect(graded).not.toHaveProperty("learningDirective");
       expect(graded.envSetup).toContain("Kick on 1");
 
       // After grading, the no-peeking guard is lifted so the main agent can inspect the Reference clip to learn.
@@ -7840,6 +8101,55 @@ describe("CopilotAgentService sub-agents", () => {
         { sessionId: "managed-session" },
       );
       expect(postGradeAllowed?.permissionDecision).toBeUndefined();
+      await service.sendToManagedAgent(
+        "parent",
+        "/training-program-recreation-eval listening 808-drums hard iters=1",
+      );
+      const val = (await createTool!.handler!(
+        {
+          validationRound: 1,
+          program: "listening",
+          topic: "808-drums",
+          difficulty: "hard",
+          whatItTests: "Transcription",
+          envSetup: "Secret rhythm",
+          ifWrongInstructions: "None",
+          setupInstructions: "Recreate the groove.",
+          targetSpec: {
+            referenceTrackIndex: 0,
+            referenceClipSlotIndex: 0,
+            workspaceTrackIndex: 0,
+            workspaceClipSlotIndex: 1,
+          },
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-val-create",
+          toolName: "create_recreation_challenge",
+          arguments: {},
+          agentId: "sub-rec-1",
+        },
+      )) as { challengeId: string };
+      const result = await gradeTool!.handler!(
+        { challengeId: val.challengeId },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-rec-val",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      );
+      expect(result).toMatchObject({
+        phase: "val",
+        isPassed: false,
+        score: expect.closeTo(1 / 3, 3),
+      });
+      expect(result).not.toHaveProperty("envSetup");
+      expect(result).not.toHaveProperty("ifWrongInstructions");
+      expect(result).toHaveProperty("grade", {
+        kind: "midi-note-iou",
+        score: expect.closeTo(1 / 3, 3),
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -8019,7 +8329,7 @@ describe("CopilotAgentService sub-agents", () => {
       );
       expect(gradeTool).toBeDefined();
 
-      const created = await store.createRecreationChallenge({
+      const challenge = {
         program: "effect",
         topic: "multiband-dynamics",
         difficulty: "hard",
@@ -8035,7 +8345,8 @@ describe("CopilotAgentService sub-agents", () => {
         },
         envSetup: "OTT preset on Reference",
         ifWrongInstructions: "Check upward/downward thresholds.",
-      });
+      } as const;
+      const created = await store.createRecreationChallenge(challenge);
 
       // First verify errors return structured failure objects instead of throwing.
       const failed = (await gradeTool!.handler!(
@@ -8079,22 +8390,75 @@ describe("CopilotAgentService sub-agents", () => {
           breakdown: {
             melBands: number;
             level: number;
-            spectral: number;
+            centroid: number;
             attacks: number;
           };
         };
       };
       expect(graded.isPassed).toBe(true);
+      expect(graded).not.toHaveProperty("learningDirective");
       expect(graded.score).toBe(1);
       expect(graded.grade.kind).toBe("audio-similarity");
       expect(graded.grade).toMatchObject({
-        baselineSimilarity: 0.95,
+        baselineSimilarity: 0.5,
         attemptSimilarity: 1,
+        componentDiffs: { attacks: 0.5 },
       });
       expect(graded.grade.breakdown.melBands).toBe(1);
       expect(graded.grade.breakdown.level).toBe(1);
-      expect(graded.grade.breakdown.spectral).toBe(1);
+      expect(graded.grade.breakdown.centroid).toBe(1);
       expect(graded.grade.breakdown.attacks).toBe(1);
+      const retry = await store.createRecreationChallenge(challenge);
+      const miss = await gradeTool!.handler!(
+        {
+          challengeId: retry.challengeId,
+          referenceContextId: "ref-ctx",
+          baselineContextId: "stock-ctx",
+          attemptContextId: "stock-ctx",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-eff-grade-miss",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      );
+      expect(miss).toMatchObject({
+        isPassed: false,
+        ifWrongInstructions: challenge.ifWrongInstructions,
+        learningDirective: expect.stringContaining("Workspace"),
+      });
+      const val = await store.createRecreationChallenge({
+        ...challenge,
+        phase: "val",
+        validationRound: 1,
+      });
+      const heldOut = await gradeTool!.handler!(
+        {
+          challengeId: val.challengeId,
+          referenceContextId: "ref-ctx",
+          baselineContextId: "stock-ctx",
+          attemptContextId: "stock-ctx",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-eff-val",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      );
+      expect(heldOut).toMatchObject({
+        phase: "val",
+        isPassed: false,
+        score: 0.5,
+      });
+      for (const field of [
+        "envSetup",
+        "ifWrongInstructions",
+        "parameterDiffs",
+        "learningDirective",
+      ])
+        expect(heldOut).not.toHaveProperty(field);
       expect(contextCalls.some((c) => c.action === "get")).toBe(false);
       expect(
         contextCalls.some(

@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 
 import type { AbletonService } from "@ableton-agent/ableton-contracts";
 import {
@@ -1156,18 +1156,19 @@ export const APPROVED_BUILTIN_TOOL_NAMES = [
   ...BuiltInTools.Isolated.filter((name) => name !== SKILL_TOOL_NAME),
   BASH_TOOL_NAME,
 ] as const;
-/** SDK file tools, confined to the memory and skills workspace when enabled. */
-export const ARTIFACT_FILE_TOOL_NAMES = [
-  "view",
-  "create",
-  "edit",
-  "glob",
-  "grep",
-] as const;
+// The SDK exposes different native editors depending on the selected model.
 const ARTIFACT_FILE_WRITE_TOOL_NAMES: ReadonlySet<string> = new Set([
   "create",
   "edit",
+  "apply_patch",
 ]);
+/** SDK file tools, confined to the memory and skills workspace when enabled. */
+export const ARTIFACT_FILE_TOOL_NAMES = [
+  "view",
+  ...ARTIFACT_FILE_WRITE_TOOL_NAMES,
+  "glob",
+  "grep",
+] as const;
 /** How long submit waits for parallel file edits before giving up. */
 const ARTIFACT_FILE_WRITE_SETTLE_MS = 30_000;
 export const APPLICATION_TOOL_NAMES = [
@@ -1188,6 +1189,7 @@ const CORE_AGENT_TOOL_NAMES = [
   WRITE_PLAN_TOOL_NAME,
 ] as const;
 const directSkillHistoryPrefix = "<!-- ableton-agent:direct-skill ";
+const recreationEvalSkill = "training-program-recreation-eval";
 const TASK_TOOL_NAME = "task";
 const SUBAGENT_GUIDANCE =
   "You are running as a delegated sub-agent of the main Ableton agent. You cannot ask the user questions. Your final message is returned to the main agent as the task result, so make it a complete, self-contained report of what you observed and changed.";
@@ -1230,7 +1232,7 @@ function toolGuidance(
   const fileGuidance =
     artifactWorkspaceRoot === undefined
       ? ""
-      : `\n\nThe view, glob, grep, create, and edit tools only reach the memory and skills workspace at ${artifactWorkspaceRoot} (and Copilot spill files for reading). It holds copies of this session's memory topics and skills. Edits are allowed only while the update-memory or learn-skill skill has a draft open, and are saved only after the user approves the review.${shellSandboxed ? " The sandboxed bash tool can also write there." : ""}`;
+      : `\n\nFile tools are limited to the memory and skills workspace at ${artifactWorkspaceRoot} (and Copilot spill files for reading). Wait for update-memory or learn-skill to open a draft. Use the native editor in your tool list: apply_patch for additions and updates, or create for new files and edit({ path, old_str, new_str }) for existing files. Never invoke these through Bash. Submit the draft even with memory auto-approval; only Published confirms a save.`;
   const listeningGuidance = toolNames.includes("ableton_listening")
     ? `\n\n${LISTENING_AGENT_GUIDANCE}`
     : "";
@@ -1615,6 +1617,7 @@ interface PendingListeningApproval {
 }
 
 interface InstrumentedTurn {
+  recreationEvaluation?: boolean;
   onPromptSent?: (turn?: InstrumentedTurn) => void;
   modelSwitchCancelled?: boolean;
   compacting?: boolean;
@@ -1634,12 +1637,43 @@ interface InstrumentedTurn {
 }
 
 interface SubagentActivity {
+  readonly recreationEvaluation?: boolean;
   readonly agentId: string;
   readonly name: string;
   readonly label: string;
   readonly toolCallId: string;
   readonly executionMode?: string;
   readonly startedAt: number;
+}
+
+function observeMemoryView(
+  workspace: ArtifactWorkspace,
+  event: SessionEvent,
+  pending: Map<string, string>,
+  consulted: Set<string>,
+): void {
+  if (event.agentId !== undefined) return;
+  if (event.type === "tool.execution_start" && event.data.toolName === "view") {
+    const args = event.data.arguments;
+    if (
+      args &&
+      typeof args === "object" &&
+      "path" in args &&
+      typeof args.path === "string"
+    ) {
+      const path = normalize(args.path);
+      if (workspace.memoryDescription(path) !== undefined)
+        pending.set(event.data.toolCallId, path);
+    }
+  } else if (event.type === "tool.execution_complete") {
+    const path = pending.get(event.data.toolCallId);
+    if (!path) return;
+    pending.delete(event.data.toolCallId);
+    if (event.data.success) {
+      consulted.delete(path);
+      consulted.add(path);
+    }
+  }
 }
 
 interface ManagedSessionState {
@@ -1654,7 +1688,11 @@ interface ManagedSessionState {
   contextUsage?: {
     sessionId: string;
     usage: AgentContextUsage;
+    sdkEstimate?: number;
+    inputAdjustment?: number;
     compactionIds: Set<string>;
+    consulted: Set<string>;
+    pendingMemoryIndex?: string[];
   };
   inFlightTurns: number;
   queuedTurns: number;
@@ -1730,7 +1768,7 @@ interface ManagedSessionState {
   artifactWorkspace: ArtifactWorkspace | undefined;
   /** Serializes workspace seeding so a refresh never overwrites a draft. */
   artifactWorkspaceQueue: Promise<void>;
-  /** SDK create/edit calls still running, by tool call id; submit waits for them. */
+  /** SDK file writes still running, by tool call id; submit waits for them. */
   readonly artifactFileWrites: Map<string, () => void>;
   readonly artifactReviewRequests: Map<string, PendingArtifactReview>;
 }
@@ -3785,6 +3823,10 @@ export class CopilotAgentService implements AgentService {
     scope: ArtifactDraft["requestedScope"],
   ): Promise<string> {
     const kind = authoringKindForSkill(skillName)!;
+    if (state.activeTurn?.recreationEvaluation)
+      throw new Error(
+        "Recreation evaluation is read-only for memory and skills.",
+      );
     const port = this.options.artifactAuthoring!;
     const workspace = this.#artifactWorkspace(state);
     const existing = state.artifactDraft;
@@ -3950,7 +3992,9 @@ export class CopilotAgentService implements AgentService {
     state: ManagedSessionState,
   ): ArtifactWorkspaceAccess | undefined {
     if (this.options.artifactAuthoring === undefined) return undefined;
-    const draft = state.artifactDraft;
+    const draft = state.activeTurn?.recreationEvaluation
+      ? undefined
+      : state.artifactDraft;
     return {
       root: this.#artifactWorkspace(state).root,
       extraReadRoots: [this.#largeOutputDirectory],
@@ -4033,6 +4077,8 @@ export class CopilotAgentService implements AgentService {
     state: ManagedSessionState,
     summary: string,
   ): Promise<string> {
+    if (state.activeTurn?.recreationEvaluation)
+      throw new Error("Cannot publish drafts during recreation evaluation.");
     this.#requireArtifactDraft(state);
     await this.#settleArtifactFileWrites(state);
     const draft = this.#requireArtifactDraft(state);
@@ -4299,6 +4345,8 @@ export class CopilotAgentService implements AgentService {
           true,
           parsed.request,
         );
+        if (skill_name === recreationEvalSkill && state.activeTurn)
+          state.activeTurn.recreationEvaluation = true;
         const draftNote =
           authoring === undefined
             ? undefined
@@ -4811,6 +4859,20 @@ export class CopilotAgentService implements AgentService {
             "Recreation quiz sub-agent only: list prior recreation challenges from the quiz database so you can design novel rounds or retry previously failed rounds.",
           parameters: z
             .object({
+              phase: z
+                .enum(["train", "val"])
+                .optional()
+                .describe(
+                  "History phase, default train. Use val for held-out evaluation questions.",
+                ),
+              validationRound: z
+                .number()
+                .int()
+                .positive()
+                .optional()
+                .describe(
+                  "For phase val with program, exact topic and difficulty: fetch the original question at this 1-based position, excluding retries. Empty means generate a new question.",
+                ),
               program: z
                 .enum(RECREATION_QUIZ_PROGRAMS)
                 .optional()
@@ -4864,6 +4926,10 @@ export class CopilotAgentService implements AgentService {
               );
             }
             const challenges = await store.listRecreationChallenges({
+              phase: params.phase ?? "train",
+              ...(params.validationRound === undefined
+                ? {}
+                : { validationRound: params.validationRound }),
               ...(params.program === undefined
                 ? {}
                 : { program: params.program }),
@@ -4889,6 +4955,14 @@ export class CopilotAgentService implements AgentService {
             "Recreation quiz sub-agent only: records a recreation challenge (listening, patch, or effect) after setting up Reference and Workspace in Ableton Live. Only the sanitized setup instructions and threshold are returned to the main agent.",
           parameters: z
             .object({
+              validationRound: z
+                .number()
+                .int()
+                .positive()
+                .optional()
+                .describe(
+                  "Required for evaluation only: 1-based test round, matching the validation history lookup.",
+                ),
               program: z
                 .enum(RECREATION_QUIZ_PROGRAMS)
                 .describe("Recreation program: listening, patch, or effect."),
@@ -4925,6 +4999,15 @@ export class CopilotAgentService implements AgentService {
                 ),
               targetSpec: z
                 .object({
+                  presetName: z
+                    .string()
+                    .trim()
+                    .min(1)
+                    .max(255)
+                    .optional()
+                    .describe(
+                      "Exact factory preset filename including extension, without folders. Required for patch and all factory effects.",
+                    ),
                   referenceTrackIndex: z.number().int().nonnegative(),
                   referenceClipSlotIndex: z.number().int().nonnegative(),
                   workspaceTrackIndex: z.number().int().nonnegative(),
@@ -4957,14 +5040,14 @@ export class CopilotAgentService implements AgentService {
                 .max(1)
                 .optional()
                 .describe(
-                  "Listening only: override the Note IoU threshold (easy 0.70, medium 0.80, hard/adversarial 0.90). Patch and effect require improvement over the original Workspace.",
+                  "Listening only: override the Note IoU threshold. Patch and effect require every scored dimension to meet the difficulty threshold (easy 0.70, medium 0.80, hard/adversarial 0.90).",
                 ),
               ifWrongInstructions: z
                 .string()
                 .min(1)
                 .max(2_000)
                 .describe(
-                  "Remediation instructions shown to the main agent only on a failed grade.",
+                  "Remediation instructions for failed training grades. Use 'None' for evaluation.",
                 ),
               retryOfQuestionId: z
                 .string()
@@ -4998,7 +5081,15 @@ export class CopilotAgentService implements AgentService {
             const identity = this.options.currentIdentityContext?.();
             const quizzerModel =
               delegate.model ?? (await this.#currentSessionModel(state));
+            const phase =
+              state.knownSubagents.get(invocation.agentId)
+                ?.recreationEvaluation || state.activeTurn?.recreationEvaluation
+                ? "val"
+                : "train";
             const targetSpec: RecreationTargetSpec = {
+              ...(params.targetSpec.presetName
+                ? { presetName: params.targetSpec.presetName }
+                : {}),
               referenceTrackIndex: params.targetSpec.referenceTrackIndex,
               referenceClipSlotIndex: params.targetSpec.referenceClipSlotIndex,
               workspaceTrackIndex: params.targetSpec.workspaceTrackIndex,
@@ -5030,6 +5121,10 @@ export class CopilotAgentService implements AgentService {
                 : {}),
             };
             const created = await store.createRecreationChallenge({
+              phase,
+              ...(params.validationRound === undefined
+                ? {}
+                : { validationRound: params.validationRound }),
               program: params.program,
               topic: params.topic,
               difficulty: params.difficulty,
@@ -5056,6 +5151,7 @@ export class CopilotAgentService implements AgentService {
               subagentId: invocation.agentId,
             });
             this.#recordRuntime(state, "quiz.recreation_challenge.created", {
+              phase,
               challengeId: created.challengeId,
               program: created.program,
               topic: created.topic,
@@ -5076,7 +5172,7 @@ export class CopilotAgentService implements AgentService {
     tools.push(
       defineTool(GRADE_RECREATION_CHALLENGE_TOOL_NAME, {
         description:
-          "Main agent only: grade listening by MIDI Note IoU. For patch and effect, score the fraction of the original audio similarity gap closed. Only strict improvement passes.",
+          "Main agent only: grade listening by MIDI Note IoU. Patch and effect score the weakest audio dimension. Returns each similarity, its change from stock, and dimensions below threshold.",
         parameters: z
           .object({
             challengeId: z
@@ -5243,7 +5339,10 @@ export class CopilotAgentService implements AgentService {
               });
               score = midiGrade.score;
               isPassed = score >= record.passThreshold;
-              gradeDetails = { kind: "midi-note-iou", ...midiGrade };
+              gradeDetails =
+                record.phase === "val"
+                  ? { kind: "midi-note-iou", score }
+                  : { kind: "midi-note-iou", ...midiGrade };
             } else {
               if (
                 !params.referenceContextId ||
@@ -5280,6 +5379,7 @@ export class CopilotAgentService implements AgentService {
                 refSnapshot,
                 baselineSnapshot,
                 attSnapshot,
+                record.passThreshold,
               );
               score = audioGrade.score;
               isPassed = audioGrade.isPassed;
@@ -5292,6 +5392,7 @@ export class CopilotAgentService implements AgentService {
               };
 
               if (
+                record.phase === "train" &&
                 !isPassed &&
                 record.targetSpec.referenceDeviceIndex !== undefined &&
                 record.targetSpec.workspaceDeviceIndex !== undefined
@@ -5383,6 +5484,7 @@ export class CopilotAgentService implements AgentService {
             });
             state.activeRecreationChallenges.delete(record.challengeId);
             this.#recordRuntime(state, "quiz.recreation_challenge.graded", {
+              phase: graded.phase,
               challengeId: graded.challengeId,
               program: graded.program,
               topic: graded.topic,
@@ -5395,6 +5497,7 @@ export class CopilotAgentService implements AgentService {
 
             return {
               challengeId: graded.challengeId,
+              phase: graded.phase,
               program: graded.program,
               topic: graded.topic,
               difficulty: graded.difficulty,
@@ -5402,11 +5505,17 @@ export class CopilotAgentService implements AgentService {
               passThreshold: graded.passThreshold,
               isPassed: graded.isPassed,
               grade: gradeDetails,
-              ...(isPassed
+              ...(isPassed || graded.phase === "val"
                 ? {}
                 : {
                     ifWrongInstructions: graded.ifWrongInstructions,
                     envSetup: graded.envSetup,
+                    ...(graded.program === "listening"
+                      ? {}
+                      : {
+                          learningDirective:
+                            "Before the next round or wrap-up, follow Step 6 now. Inspect both devices and test at least two hypotheses starting from the graded Workspace. Predict a measurement change, edit one Workspace control or coupled group, then re-listen to the same passage and compare against both the previous Workspace capture and the unchanged Reference. Report predicted vs measured changes. For each transferable finding, preserve the cue, settings, before/after measurements, limitations and next action. Finish any memory submission before advancing. Do not regrade.",
+                        }),
                     ...(parameterDiffs === undefined ? {} : { parameterDiffs }),
                   }),
             };
@@ -5640,7 +5749,7 @@ export class CopilotAgentService implements AgentService {
       const gradeHint =
         challenge.program === "listening"
           ? `Listen to the Reference clip, recreate it in the Workspace clip, verify by ear if helpful, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId.`
-          : `Listen to Reference and the untouched Workspace before edits. Save referenceContextId and baselineContextId. Tweak and re-listen to Workspace, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId, both saved IDs and final attemptContextId. Only a positive fraction of the original gap closed passes.`;
+          : `Listen to Reference and the untouched Workspace before edits. Save referenceContextId and baselineContextId. Tweak and re-listen to Workspace, then call ${GRADE_RECREATION_CHALLENGE_TOOL_NAME} with challengeId, both saved IDs and final attemptContextId. Every scored audio dimension must meet the threshold.`;
       return [
         `The ${agentName} sub-agent created a '${challenge.program}' recreation challenge (passThreshold: ${challenge.passThreshold}). Follow setupInstructions first. ${gradeHint}`,
         JSON.stringify(challenge, null, 2),
@@ -5939,6 +6048,21 @@ export class CopilotAgentService implements AgentService {
             memoryContext: {
               initial: initialMemoryIndex,
               current: () => this.#memoryIndexText(state),
+              takeConsultedIndex: () => {
+                const context = state.contextUsage;
+                if (!context?.pendingMemoryIndex) return undefined;
+                const rows = context.pendingMemoryIndex.flatMap((path) => {
+                  const description =
+                    state.artifactWorkspace?.memoryDescription(path);
+                  return description === undefined
+                    ? []
+                    : [`- \`${path}\` - ${description}`];
+                });
+                delete context.pendingMemoryIndex;
+                return rows.length
+                  ? ["You previously consulted:", ...rows].join("\n")
+                  : undefined;
+              },
               delivered: (context) =>
                 this.#recordRuntime(state, "agent.memory_index.delivered", {
                   characters: context?.length ?? 0,
@@ -6584,7 +6708,11 @@ export class CopilotAgentService implements AgentService {
     );
   }
 
-  #observe(state: ManagedSessionState, session: CopilotSessionAdapter): void {
+  #observe(
+    state: ManagedSessionState,
+    session: CopilotSessionAdapter,
+    history?: readonly SessionEvent[],
+  ): void {
     state.unsubscribe?.();
     const context: NonNullable<ManagedSessionState["contextUsage"]> =
       state.contextUsage?.sessionId === session.sessionId
@@ -6593,12 +6721,34 @@ export class CopilotAgentService implements AgentService {
             sessionId: session.sessionId,
             usage: { compactions: 0, failedCompactions: 0 },
             compactionIds: new Set<string>(),
+            consulted: new Set<string>(),
           };
+    const pendingViews = new Map<string, string>();
+    if (history && state.artifactWorkspace && context !== state.contextUsage) {
+      for (const event of history)
+        observeMemoryView(
+          state.artifactWorkspace,
+          event,
+          pendingViews,
+          context.consulted,
+        );
+      pendingViews.clear();
+    }
     state.contextUsage = context;
     state.unsubscribe = session.on((event) => {
       if (this.#states.get(state.key) !== state) return;
+      if (state.artifactWorkspace)
+        observeMemoryView(
+          state.artifactWorkspace,
+          event,
+          pendingViews,
+          context.consulted,
+        );
       if (event.type === "subagent.started" && event.agentId !== undefined) {
         const startedSubagent: SubagentActivity = {
+          ...(state.activeTurn?.recreationEvaluation
+            ? { recreationEvaluation: true }
+            : {}),
           agentId: event.agentId,
           name: event.data.agentName,
           label: event.data.agentDisplayName || event.data.agentName,
@@ -6818,17 +6968,23 @@ export class CopilotAgentService implements AgentService {
           sessionId: session.sessionId,
         });
       } else if (
+        (event.type === "session.model_change" ||
+          event.type === "session.context_cleared") &&
+        event.agentId === undefined &&
+        state.session === session
+      ) {
+        delete context.sdkEstimate;
+        delete context.inputAdjustment;
+      } else if (
         event.type === "assistant.usage" ||
         event.type === "session.usage_info" ||
         event.type === "session.compaction_start" ||
         event.type === "session.compaction_complete"
       ) {
-        if (
-          state.exposeInstanceId &&
-          state.session === session &&
-          event.agentId === undefined
-        ) {
+        if (state.session === session && event.agentId === undefined) {
           let usage = context.usage;
+          const validCount = (value: number | undefined): value is number =>
+            value !== undefined && Number.isSafeInteger(value) && value >= 0;
           if (event.type === "session.usage_info") {
             const counts = {
               currentTokens: event.data.currentTokens,
@@ -6837,13 +6993,24 @@ export class CopilotAgentService implements AgentService {
               systemTokens: event.data.systemTokens,
               toolDefinitionsTokens: event.data.toolDefinitionsTokens,
             };
-            const validCount = (value: number | undefined): value is number =>
-              value !== undefined && Number.isSafeInteger(value) && value >= 0;
+            if (
+              usage.tokenLimit !== undefined &&
+              counts.tokenLimit !== usage.tokenLimit
+            )
+              delete context.inputAdjustment;
+            if (validCount(counts.currentTokens))
+              context.sdkEstimate = counts.currentTokens;
+            else delete context.sdkEstimate;
             usage = {
               compactions: usage.compactions,
               failedCompactions: usage.failedCompactions,
               ...(validCount(counts.currentTokens)
-                ? { currentTokens: counts.currentTokens }
+                ? {
+                    currentTokens: Math.max(
+                      0,
+                      counts.currentTokens + (context.inputAdjustment ?? 0),
+                    ),
+                  }
                 : {}),
               ...(validCount(counts.tokenLimit) && counts.tokenLimit > 0
                 ? { tokenLimit: counts.tokenLimit }
@@ -6859,12 +7026,38 @@ export class CopilotAgentService implements AgentService {
                 : {}),
             };
           } else if (
+            event.type === "assistant.usage" &&
+            event.data.parentToolCallId === undefined &&
+            event.data.initiator !== "sub-agent" &&
+            (event.data.interactionType === undefined ||
+              event.data.interactionType === "conversation-agent" ||
+              event.data.interactionType === "conversation-user") &&
+            validCount(event.data.inputTokens)
+          ) {
+            const { inputTokens, maxPromptTokens } = event.data;
+            // Rebase on the raw SDK snapshot, never the already adjusted total.
+            if (context.sdkEstimate !== undefined) {
+              context.inputAdjustment = inputTokens - context.sdkEstimate;
+              delete context.sdkEstimate;
+            }
+            usage = {
+              ...usage,
+              currentTokens: inputTokens,
+              reportedInput: true,
+              ...(validCount(maxPromptTokens) && maxPromptTokens > 0
+                ? { tokenLimit: maxPromptTokens }
+                : {}),
+            };
+          } else if (
             event.type === "session.compaction_complete" &&
             typeof event.data.success === "boolean"
           ) {
             const id = event.data.compactionAttemptId ?? event.id;
             if (!context.compactionIds.has(id)) {
               context.compactionIds.add(id);
+              if (event.data.success) delete context.sdkEstimate;
+              if (event.data.success && context.consulted.size)
+                context.pendingMemoryIndex = [...context.consulted].reverse();
               usage = {
                 ...usage,
                 compactions:
@@ -6875,7 +7068,7 @@ export class CopilotAgentService implements AgentService {
               };
             }
           }
-          if (usage !== context.usage) {
+          if (state.exposeInstanceId && usage !== context.usage) {
             context.usage = usage;
             this.options.events.publish({
               type: "agent.context_usage_changed",
@@ -7590,8 +7783,9 @@ export class CopilotAgentService implements AgentService {
       }
       throw error;
     }
+    let history: readonly SessionEvent[] | undefined;
     try {
-      await session.getEvents?.();
+      history = await session.getEvents?.();
     } catch (error) {
       let cleanupError: unknown;
       try {
@@ -7618,7 +7812,7 @@ export class CopilotAgentService implements AgentService {
     this.#recordSessionConfiguration(state, config, session.sessionId);
     if (!state.exposeInstanceId) state.signalTargetId = session.sessionId;
     try {
-      this.#observe(state, session);
+      this.#observe(state, session, history);
     } catch (error) {
       state.session = undefined;
       try {
@@ -8491,6 +8685,11 @@ export class CopilotAgentService implements AgentService {
       );
     }
     const requestedAgentMode = agentMode ?? "interactive";
+    if (
+      turn.origin === "skill" &&
+      parseSkillInvocation(turn.prompt)?.skillName === recreationEvalSkill
+    )
+      turn.recreationEvaluation = true;
     const finalPrompt = composeAgentTurnPrompt(prompt, agentMode);
     const planReminderApplied = agentMode === "plan";
     const startedAt = Date.now();

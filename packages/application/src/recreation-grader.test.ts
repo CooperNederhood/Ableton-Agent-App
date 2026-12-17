@@ -212,37 +212,53 @@ describe("gradeAudioRecreation", () => {
     };
   };
 
-  it.each([
-    [0.95, 0.95, 0, false],
-    [0.95, 0.94, 0, false],
-    [0.95, 0.951, 0.02, true],
-    [0.5, 0.75, 0.5, true],
-    [1, 1, 0, false],
-  ] as const)(
-    "grades %s to %s against the original gap",
-    (start, end, score, isPassed) => {
-      expect(
-        gradeAudioRecreation(capture(1), capture(start), capture(end)),
-      ).toMatchObject({
-        baselineSimilarity: start,
-        attemptSimilarity: end,
-        score,
-        isPassed,
-      });
-    },
-  );
+  it("does not let matching volume hide a worse spectral match", () => {
+    const patch = (level: number, flatnessDb: number) => ({
+      ...capture(level),
+      spectralShape: [
+        {
+          channels: [
+            {
+              state: "valid" as const,
+              flatnessDb,
+              rolloffHz: 4000,
+              spreadHz: 1200,
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      gradeAudioRecreation(patch(1, -20), patch(0.2, -20), patch(1, -44), 0.9),
+    ).toMatchObject({
+      baselineSimilarity: 0.2,
+      score: 0.1353,
+      isPassed: false,
+      limitingDimension: "flatness",
+      failedDimensions: ["flatness"],
+      breakdown: { level: 1, flatness: 0.1353, rolloff: 1, spread: 1 },
+      componentDiffs: { level: 0.8, flatness: -0.8647 },
+    });
+  });
 
-  it("does not count missing baseline data as improvement", () => {
+  it("passes at the absolute threshold even without a baseline improvement", () => {
+    expect(
+      gradeAudioRecreation(capture(1), capture(1), capture(0.9), 0.9),
+    ).toMatchObject({ score: 0.9, isPassed: true, failedDimensions: [] });
+  });
+
+  it("does not let missing baseline data remove a final dimension", () => {
     expect(
       gradeAudioRecreation(
         capture(1),
         { sampleRate: 48000, startSample: 0 },
-        capture(1),
+        capture(0.5),
+        0.9,
       ),
     ).toMatchObject({
-      score: 0,
+      score: 0.5,
       isPassed: false,
-      notes: [expect.stringContaining("No overlapping")],
+      componentDiffs: { level: null },
     });
   });
 });
@@ -272,7 +288,7 @@ describe("gradeAudioObservationSimilarity", () => {
     expect(sameGrade.score).toBe(1);
     expect(sameGrade.breakdown.melBands).toBe(1);
     expect(sameGrade.breakdown.level).toBe(1);
-    expect(sameGrade.breakdown.spectral).toBe(1);
+    expect(sameGrade.breakdown.centroid).toBe(1);
     expect(sameGrade.breakdown.attacks).toBe(1);
 
     const diffGrade = gradeAudioObservationSimilarity(ref, distant);

@@ -38,14 +38,17 @@ export interface MidiNoteIoUGrade {
 export interface AudioSimilarityBreakdown {
   melBands: number | null;
   level: number | null;
-  spectral: number | null;
+  flatness: number | null;
+  rolloff: number | null;
+  spread: number | null;
+  centroid: number | null;
   attacks: number | null;
 }
 
 export interface AudioSimilarityGrade {
   score: number;
   breakdown: AudioSimilarityBreakdown;
-  weightsUsed: Record<string, number>;
+  limitingDimension: keyof AudioSimilarityBreakdown | null;
   notes: string[];
 }
 
@@ -61,13 +64,6 @@ export interface DeviceParameterDiffItem {
 
 const DEFAULT_TIMING_TOLERANCE_BEATS = 0.0625;
 const ATTACK_TOLERANCE_SECONDS = 0.06;
-
-const METRIC_WEIGHTS = {
-  melBands: 0.5,
-  level: 0.25,
-  spectral: 0.15,
-  attacks: 0.1,
-} as const;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -259,11 +255,7 @@ function scoreMelBands(
     } else if (normR < 1e-9 || normA < 1e-9) {
       sumSim += 0;
     } else {
-      const cosine = clamp01(dot / (normR * normA));
-      const energySim = Math.exp(
-        -Math.abs(Math.log1p(normR) - Math.log1p(normA)),
-      );
-      sumSim += 0.8 * cosine + 0.2 * energySim;
+      sumSim += clamp01(dot / (normR * normA));
     }
   }
 
@@ -292,16 +284,17 @@ function scoreLevelEnvelope(
   return clamp01(Math.exp(-meanDbDiff / 12));
 }
 
-function scoreSpectral(
+function scoreSpectralShape(
   refObs: AudioMetricsSnapshot,
   attObs: AudioMetricsSnapshot,
-): number | null {
+): Pick<AudioSimilarityBreakdown, "flatness" | "rolloff" | "spread"> {
   const refShape = refObs.spectralShape;
   const attShape = attObs.spectralShape;
   if (refShape?.length && attShape?.length) {
     const count = Math.min(refShape.length, attShape.length);
-    let sumSim = 0;
-    let compared = 0;
+    let flatness = 0;
+    let rolloff = 0;
+    let spread = 0;
 
     for (let i = 0; i < count; i++) {
       const rc = refShape[i]!.channels;
@@ -327,12 +320,12 @@ function scoreSpectral(
         } => c.state === "valid" && "flatnessDb" in c,
       );
       if (rValid.length === 0 && aValid.length === 0) {
-        sumSim += 1;
-        compared += 1;
+        flatness += 1;
+        rolloff += 1;
+        spread += 1;
         continue;
       }
       if (rValid.length === 0 || aValid.length === 0) {
-        compared += 1;
         continue;
       }
       const rFlat =
@@ -348,24 +341,32 @@ function scoreSpectral(
       const aSpread =
         aValid.reduce((acc, c) => acc + c.spreadHz, 0) / aValid.length;
 
-      const flatSim = Math.exp(-Math.abs(rFlat - aFlat) / 12);
-      const rollSim = Math.exp(
+      flatness += Math.exp(-Math.abs(rFlat - aFlat) / 12);
+      rolloff += Math.exp(
         -Math.abs(
           Math.log2(Math.max(rRoll, 20)) - Math.log2(Math.max(aRoll, 20)),
         ) / 1.5,
       );
-      const spreadSim = Math.exp(
+      spread += Math.exp(
         -Math.abs(
           Math.log2(Math.max(rSpread, 20)) - Math.log2(Math.max(aSpread, 20)),
         ) / 1.5,
       );
-      sumSim += (flatSim + rollSim + spreadSim) / 3;
-      compared += 1;
     }
 
-    if (compared > 0) return clamp01(sumSim / compared);
+    return {
+      flatness: flatness / count,
+      rolloff: rolloff / count,
+      spread: spread / count,
+    };
   }
+  return { flatness: null, rolloff: null, spread: null };
+}
 
+function scoreCentroid(
+  refObs: AudioMetricsSnapshot,
+  attObs: AudioMetricsSnapshot,
+): number | null {
   const refCentroid = refObs.spectralCentroid;
   const attCentroid = attObs.spectralCentroid;
   if (!refCentroid?.length || !attCentroid?.length) return null;
@@ -436,91 +437,41 @@ function scoreAttacks(
   return union === 0 ? 1 : clamp01(matched / union);
 }
 
-/**
- * Computes a deterministic perceptual audio similarity score in [0, 1] between
- * two audio captures (`metric-record-stream-context/v1` snapshot or legacy
- * `metric-audio-observation/v1`) using weighted mel-band, level, spectral, and
- * attack alignment.
- */
 export function gradeAudioObservationSimilarity(
   referenceObs: MetricAudioObservation | AudioMetricsSnapshot,
   attemptObs: MetricAudioObservation | AudioMetricsSnapshot,
 ): AudioSimilarityGrade {
-  return weightSimilarity(
-    compareAudio(
-      toAudioMetricsSnapshot(referenceObs),
-      toAudioMetricsSnapshot(attemptObs),
-    ),
-  );
-}
-
-function compareAudio(
-  reference: AudioMetricsSnapshot,
-  workspace: AudioMetricsSnapshot,
-): AudioSimilarityBreakdown {
-  return {
+  const reference = toAudioMetricsSnapshot(referenceObs);
+  const workspace = toAudioMetricsSnapshot(attemptObs);
+  const breakdown: AudioSimilarityBreakdown = {
     melBands: scoreMelBands(reference, workspace),
     level: scoreLevelEnvelope(reference, workspace),
-    spectral: scoreSpectral(reference, workspace),
+    ...scoreSpectralShape(reference, workspace),
+    centroid: scoreCentroid(reference, workspace),
     attacks: scoreAttacks(reference, workspace),
   };
-}
-
-function weightSimilarity({
-  melBands,
-  level,
-  spectral,
-  attacks,
-}: AudioSimilarityBreakdown): AudioSimilarityGrade {
-  const components: Array<{
-    key: keyof typeof METRIC_WEIGHTS;
-    score: number | null;
-    weight: number;
-  }> = [
-    { key: "melBands", score: melBands, weight: METRIC_WEIGHTS.melBands },
-    { key: "level", score: level, weight: METRIC_WEIGHTS.level },
-    { key: "spectral", score: spectral, weight: METRIC_WEIGHTS.spectral },
-    { key: "attacks", score: attacks, weight: METRIC_WEIGHTS.attacks },
-  ];
-
-  const active = components.filter((c) => c.score !== null);
-  const notes: string[] = [];
-  if (active.length === 0) {
-    notes.push("No overlapping audio metric frames were available to score.");
-    return {
-      score: 0,
-      breakdown: { melBands: null, level: null, spectral: null, attacks: null },
-      weightsUsed: {},
-      notes,
-    };
+  let limitingDimension: keyof AudioSimilarityBreakdown | null = null;
+  let score = 0;
+  for (const key of Object.keys(
+    breakdown,
+  ) as (keyof AudioSimilarityBreakdown)[]) {
+    const value = breakdown[key];
+    if (value === null) continue;
+    const similarity = round4(clamp01(value));
+    breakdown[key] = similarity;
+    if (limitingDimension === null || similarity < score) {
+      limitingDimension = key;
+      score = similarity;
+    }
   }
-
-  const totalWeight = active.reduce((acc, c) => acc + c.weight, 0);
-  const weightsUsed: Record<string, number> = {};
-  let weightedSum = 0;
-
-  for (const c of active) {
-    const normalizedWeight = c.weight / totalWeight;
-    weightsUsed[c.key] = round4(normalizedWeight);
-    weightedSum += normalizedWeight * c.score!;
-  }
-
-  if (melBands === null) {
-    notes.push(
-      "mel-bands unavailable; weights re-normalized across remaining metrics.",
-    );
-  }
-
   return {
-    score: round4(clamp01(weightedSum)),
-    breakdown: {
-      melBands: melBands !== null ? round4(melBands) : null,
-      level: level !== null ? round4(level) : null,
-      spectral: spectral !== null ? round4(spectral) : null,
-      attacks: attacks !== null ? round4(attacks) : null,
-    },
-    weightsUsed,
-    notes,
+    score,
+    breakdown,
+    limitingDimension,
+    notes:
+      limitingDimension === null
+        ? ["No overlapping audio metric frames were available to score."]
+        : [],
   };
 }
 
@@ -528,27 +479,28 @@ export function gradeAudioRecreation(
   reference: AudioMetricsSnapshot,
   baseline: AudioMetricsSnapshot,
   attempt: AudioMetricsSnapshot,
+  passThreshold: number,
 ) {
-  const before = compareAudio(reference, baseline);
-  const after = compareAudio(reference, attempt);
-  // A missing metric must not change the weights between the two scores.
+  const start = gradeAudioObservationSimilarity(reference, baseline);
+  const final = gradeAudioObservationSimilarity(reference, attempt);
+  const componentDiffs = { ...final.breakdown };
+  const failedDimensions: (keyof AudioSimilarityBreakdown)[] = [];
   for (const key of Object.keys(
-    METRIC_WEIGHTS,
+    componentDiffs,
   ) as (keyof AudioSimilarityBreakdown)[]) {
-    if (before[key] === null || after[key] === null) {
-      before[key] = null;
-      after[key] = null;
-    }
+    const before = start.breakdown[key];
+    const after = final.breakdown[key];
+    componentDiffs[key] =
+      before === null || after === null ? null : round4(after - before);
+    if (after !== null && after < passThreshold) failedDimensions.push(key);
   }
-  const start = weightSimilarity(before);
-  const final = weightSimilarity(after);
-  const gain = final.score - start.score;
   return {
     ...final,
-    baselineSimilarity: start.score,
+    baselineSimilarity: start.limitingDimension === null ? null : start.score,
     attemptSimilarity: final.score,
-    score: gain > 0 ? round4(gain / (1 - start.score)) : 0,
-    isPassed: gain > 0,
+    componentDiffs,
+    failedDimensions,
+    isPassed: final.limitingDimension !== null && final.score >= passThreshold,
   };
 }
 

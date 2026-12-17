@@ -5633,6 +5633,69 @@ describe("desktop adapter over the shared application", () => {
     }
   });
 
+  it("binds the first unsaved Set to the listening owner during a model-switched turn", async () => {
+    const state = defaultFakeState();
+    if (state.status.state !== "connected") throw new Error("Expected Live");
+    const connected = {
+      ...state.status,
+      saved: false,
+      liveSetName: "Untitled",
+    };
+    state.status = { state: "disconnected" };
+    const { service, application, ableton, sessionStore } = await harness({
+      ableton: state,
+    });
+    const release = deferred<void>();
+    try {
+      await service.start();
+      const [session] = await service.getSessions();
+      const [agent] = await service.listActiveAgents();
+      vi.spyOn(application, "sendToManagedAgent").mockImplementation(
+        async (_id, _message, _mode, handoff) => {
+          await handoff!.applied(
+            { model: handoff!.model },
+            agent!.sdkSessionId!,
+          );
+          await release.promise;
+          return "reply";
+        },
+      );
+      await service.sendToActiveAgent(
+        agent!.id,
+        "Listen",
+        [],
+        "interactive",
+        "model-b",
+      );
+      await vi.waitFor(async () =>
+        expect((await service.listActiveAgents())[0]?.chatModel?.model).toBe(
+          "model-b",
+        ),
+      );
+      ableton.state.liveIdentity = {
+        ...ableton.state.liveIdentity,
+        saved: false,
+        liveSetName: "Untitled",
+      };
+      ableton.state.status = connected;
+      await service.getSnapshot();
+      expect(await service.getSessionForContext(session!.id)).toMatchObject({
+        liveSetId: ableton.state.liveIdentity.liveSetId,
+        activeAgents: [
+          expect.objectContaining({
+            id: agent!.id,
+            lifecycle: "busy",
+            chatModel: { model: "model-b" },
+          }),
+        ],
+      });
+      expect(await sessionStore.load()).toEqual([]);
+    } finally {
+      release.resolve();
+      await service.stop();
+    }
+  });
+
   it("binds an untouched disconnected-startup session when its first saved Live Set connects", async () => {
     const state = defaultFakeState();
     const connectedStatus = state.status;

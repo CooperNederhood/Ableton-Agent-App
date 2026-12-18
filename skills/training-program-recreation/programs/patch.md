@@ -49,7 +49,9 @@ audio similarity**.
    your initial broad sound-design pass (oscillator waveform/octave, filter
    cutoff/resonance/envelope, amp ADSR, unison/drive/detune).
 3. Run **1–2 listen-and-compare passes**: listen to the Workspace track with
-   `ableton_listen`, compare its audio metrics against the Reference capture,
+   `ableton_listen`. Use `ableton_context` with `action: "compare"`,
+   `alignment: "strict"`, Reference as `left`, this take as `right` and
+   the prior Workspace capture as `previous`. Check the weakest similarities
    and refine the largest discrepancies (brightness/rolloff, low-end weight,
    attack/decay envelope, harmonics/noise). Capture your final Workspace
    `attemptContextId` after the last tweak.

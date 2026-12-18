@@ -393,6 +393,13 @@ grid (`packages/protocol/src/listening-feature-contracts.ts`):
 | `mel-grid/v1`, `mel-shape/v1`, `mel-region-summary/v1`, `mel-ratio-summary/v1` | Mel-band spectrum: tonal "fingerprint". |
 | `pitch-grid/v1`, `pitch-confidence-summary/v1`                      | Estimated pitch and confidence (FluCoMa). |
 | `flatness-summary/v1`, `spread-summary/v1`, `rolloff-summary/v1`    | Spectral shape: noisy vs tonal, frequency spread (not stereo width), rolloff (FluCoMa). |
+| `flatness-grid/v1`, `spread-grid/v1`, `rolloff-grid/v1` | The same measurements over time, independently for left and right. |
+
+Spectral grids weight native analyzer frames by their overlap with each
+sixteenth note. A channel needs valid support for the entire cell; a gap,
+silence or an unmeasured tail leaves its value null. Segment summaries still
+average the valid support available per channel. Read `original-measurements`
+for native frames rather than treating a cell mean as a transient measurement.
 
 ### Reading stereo
 
@@ -450,6 +457,40 @@ At the start of a turn the agent also gets a short inventory of stored captures
 (`getSessionContextInventory`, served by
 `packages/application/src/session-context-host.ts`), so it knows what it has
 already heard without loading all the data into the prompt.
+
+### How comparisons and searches line up
+
+`compare` aligns relative beats, not seconds. A sixteenth is 0.25 beats.
+The seven audio dimensions use the original detector events or overlapping
+frame supports, not just the average of each cell. For example, opposite
+10 dB changes in the same cell give a signed change of zero but an absolute
+error of 10 dB. `summary` is the passage result; paged `comparisons` describe
+stored segment features in their own units. `completeExtent` describes
+geometry, not valid evidence. Check each dimension's coverage and reason.
+Other features have native distances but no calibrated similarity.
+
+Complete bars with matching meter and phase can repeat an integral number
+of times: AB against ABAC compares A/A, B/B, A/A, **B/C**. `worstBeat` is
+relative to the longer passage; repeat indices start at one. The first 32
+repeat summaries are shown; every repeat contributes. No shorter motif is
+inferred. AB against ABA has no whole match. Equal extents can also use
+matching unaligned segments. Ordinary comparisons report duration separately;
+`alignment: "strict"` requires equal tempo and length.
+
+Search defaults to query-length windows, starting on bars. Use
+`startStep: "sixteenth"` for pickups, or `matchMode: "whole"` to compare
+entire scope ranges. A matching window says nothing about the rest of a clip.
+Single-feature distance sorts low to high. `profile: "timbre"` combines mel,
+centroid, flatness, spread and rolloff equally; `"rhythm"` combines attack
+events and level. Alternatively use `weights: [{feature: "flatness-grid/v1",
+weight: 2}, {feature: "level-grid/v1", weight: 1}]`. Weighted distance is
+one minus normalized weighted similarity. A missing positive-weight dimension
+excludes a candidate. Check `skippedReasons` and `exhaustive`.
+
+For controlled edits, pass Reference as `left`, the new take as `right` and
+the earlier take as `previous`. Positive improvement means the new take is
+closer to Reference. An edit similarity measures how different the takes
+are, not whether a particular control caused the change.
 
 ## Where to look in the code
 

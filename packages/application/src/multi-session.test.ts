@@ -8170,13 +8170,19 @@ describe("CopilotAgentService sub-agents", () => {
         action: "stream-overview" as const,
         entry: { contextId, kind: "metric-record-stream-context/v1" },
         overview: {
-          geometry: { sampleRate: 48_000, startSample: 1_000, tempoBpm: 120 },
+          geometry: {
+            sampleRate: 48_000,
+            startSample: 1_000,
+            tempoBpm: 120,
+            startBeat: 0,
+            endBeat: 2,
+          },
           source: {
             view: "session",
             kind: "midi",
             target: {
               view: "session",
-              track: { index: 0 },
+              track: { index: contextId === "ref-ctx" ? 0 : 1 },
               sceneIndex: 0,
               expectedClipReference: "reference-midi",
             },
@@ -8269,6 +8275,7 @@ describe("CopilotAgentService sub-agents", () => {
                       metric: "mel-bands" as const,
                       records: [
                         {
+                          support: { startSample: 1000, endSample: 25000 },
                           magnitudes: [
                             [0.8, 0.4, 0.2],
                             [0.8, 0.4, 0.2],
@@ -8285,6 +8292,7 @@ describe("CopilotAgentService sub-agents", () => {
                     metric: "mel-bands" as const,
                     records: [
                       {
+                        support: { startSample: 25000, endSample: 49000 },
                         magnitudes: isRef
                           ? [
                               [0.6, 0.5, 0.3],
@@ -8304,7 +8312,16 @@ describe("CopilotAgentService sub-agents", () => {
                   action: "stream-records" as const,
                   page: {
                     metric: "level" as const,
-                    records: [{ rms: [-12, -12] }, { rms: [-14, -14] }],
+                    records: [
+                      {
+                        support: { startSample: 1000, endSample: 25000 },
+                        rms: [0.2, 0.2],
+                      },
+                      {
+                        support: { startSample: 25000, endSample: 49000 },
+                        rms: [0.1, 0.1],
+                      },
+                    ],
                   },
                 };
               }
@@ -8315,7 +8332,7 @@ describe("CopilotAgentService sub-agents", () => {
                     metric: "spectral-shape" as const,
                     records: [
                       {
-                        support: { startSample: 1000, endSample: 3048 },
+                        support: { startSample: 1000, endSample: 49000 },
                         channels: [
                           {
                             state: "valid",
@@ -8334,7 +8351,12 @@ describe("CopilotAgentService sub-agents", () => {
                   action: "stream-records" as const,
                   page: {
                     metric: "spectral-centroid" as const,
-                    records: [{ centroidHz: 2200 }],
+                    records: [
+                      {
+                        support: { startSample: 1000, endSample: 49000 },
+                        centroidHz: 2200,
+                      },
+                    ],
                   },
                 };
               }
@@ -8345,6 +8367,7 @@ describe("CopilotAgentService sub-agents", () => {
                     metric: "attacks" as const,
                     records: [
                       {
+                        support: { startSample: 1000, endSample: 49000 },
                         events:
                           params.contextId === "stock-ctx"
                             ? [{ sample: 1_000 }]
@@ -8438,9 +8461,9 @@ describe("CopilotAgentService sub-agents", () => {
       expect(graded.score).toBe(1);
       expect(graded.grade.kind).toBe("audio-similarity");
       expect(graded.grade).toMatchObject({
-        baselineSimilarity: 0.5,
+        baselineSimilarity: 0.0545,
         attemptSimilarity: 1,
-        componentDiffs: { attacks: 0.5 },
+        componentDiffs: { attacks: 0.9455 },
       });
       expect(graded.grade.breakdown.melBands).toBe(1);
       expect(graded.grade.breakdown.level).toBe(1);
@@ -8473,9 +8496,9 @@ describe("CopilotAgentService sub-agents", () => {
           flatnessFeedback: {
             overall: { differenceDb: 0 },
             phases: {
-              attack: { pairedFrames: 1 },
+              attack: null,
               sustain: null,
-              release: null,
+              release: { pairedFrames: 1 },
             },
           },
         },
@@ -8522,7 +8545,7 @@ describe("CopilotAgentService sub-agents", () => {
       expect(heldOut).toMatchObject({
         phase: "val",
         isPassed: false,
-        score: 0.5,
+        score: 0.0545,
       });
       for (const field of [
         "envSetup",

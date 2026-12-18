@@ -760,6 +760,33 @@ export class SqliteProjectStateStore implements ProjectStateStore {
   }
 }
 
+export const LISTENING_STORE_VERSION = { context: 6, quiz: 1 } as const;
+
+export async function publishDatabase(
+  path: string,
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  const staging = `${path}.${randomUUID()}.staging`;
+  let published = false;
+  try {
+    const handle = await open(staging, "wx", 0o600);
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    signal?.throwIfAborted();
+    await rename(staging, path);
+    published = true;
+    // The rename is the commit boundary; directory sync is a best-effort hint.
+    await syncDirectory(dirname(path)).catch(() => undefined);
+  } finally {
+    if (!published) await rm(staging, { force: true });
+  }
+}
+
 export async function acquireDatabaseLock(path: string): Promise<FileHandle> {
   try {
     return await createDatabaseLock(path);
@@ -806,7 +833,8 @@ async function reclaimDatabaseLock(path: string): Promise<FileHandle> {
 
   try {
     const owner = await readLockOwner(path);
-    if (owner !== undefined && isProcessAlive(owner)) {
+    // A creator may still be writing its PID. Only reclaim a known dead owner.
+    if (owner === undefined || isProcessAlive(owner)) {
       throw new RepositoryConflictError(
         `Project state database is already open: ${path.slice(0, -5)}`,
       );

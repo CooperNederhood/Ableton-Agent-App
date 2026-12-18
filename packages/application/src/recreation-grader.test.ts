@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import {
+  alignPassages,
+  compareAudioFeature,
+  type AudioWindow,
+} from "./audio-comparison.js";
 import type {
   DeviceParameterSummary,
   MetricAudioObservation,
@@ -55,7 +60,13 @@ function makeMetricObs(opts: {
 
   return {
     schema: "metric-audio-observation/v1",
-    geometry: { sampleRate: 44_100 },
+    geometry: {
+      sampleRate: 44_100,
+      startSample: 0,
+      tempoBpm: 120,
+      startBeat: 0,
+      endBeat: 2,
+    },
     sourceCoverage: { startSample: 0, endSample: 44_100 },
     metrics: {
       level: {
@@ -99,13 +110,13 @@ function makeMetricObs(opts: {
         records: [
           {
             index: 0,
-            support: { startSample: 0, endSample: 2048 },
+            support: { startSample: 0, endSample: 22050 },
             spectralEnergy: 10,
             centroidHz: centroid,
           },
           {
             index: 1,
-            support: { startSample: 2048, endSample: 4096 },
+            support: { startSample: 22050, endSample: 44100 },
             spectralEnergy: 10,
             centroidHz: centroid,
           },
@@ -144,12 +155,12 @@ function makeMetricObs(opts: {
         frames: [
           {
             index: 0,
-            support: { startSample: 0, endSample: 2048 },
+            support: { startSample: 0, endSample: 22050 },
             magnitudes: [vec, vec],
           },
           {
             index: 1,
-            support: { startSample: 2048, endSample: 4096 },
+            support: { startSample: 22050, endSample: 44100 },
             magnitudes: [vec, vec],
           },
         ],
@@ -284,11 +295,38 @@ describe("describeFlatness", () => {
 
 describe("gradeAudioRecreation", () => {
   const capture = (similarity: number) => {
-    const rms = 10 ** ((12 * Math.log(similarity)) / 20);
+    const rms = 10 ** ((-14 * Math.sqrt(1 / similarity - 1)) / 20);
+    const support = { startSample: 0, endSample: 48000 };
     return {
       sampleRate: 48000,
       startSample: 0,
-      level: [{ rms: [rms, rms] as const }],
+      durationBeats: 2,
+      tempoBpm: 120,
+      level: [{ support, rms: [rms, rms] as const }],
+      spectralShape: [
+        {
+          support,
+          channels: [
+            {
+              state: "valid" as const,
+              flatnessDb: -20,
+              rolloffHz: 4000,
+              spreadHz: 1200,
+            },
+          ],
+        },
+      ],
+      melBands: [
+        {
+          support,
+          magnitudes: [
+            [1, 2],
+            [1, 2],
+          ] as const,
+        },
+      ],
+      spectralCentroid: [{ support, centroidHz: 1200 }],
+      attacks: { available: true, records: [{ support, events: [] }] },
     };
   };
 
@@ -297,6 +335,7 @@ describe("gradeAudioRecreation", () => {
       ...capture(level),
       spectralShape: [
         {
+          support: { startSample: 0, endSample: 48000 },
           channels: [
             {
               state: "valid" as const,
@@ -312,12 +351,12 @@ describe("gradeAudioRecreation", () => {
       gradeAudioRecreation(patch(1, -20), patch(0.2, -20), patch(1, -44), 0.9),
     ).toMatchObject({
       baselineSimilarity: 0.2,
-      score: 0.1353,
+      score: 0.0175,
       isPassed: false,
       limitingDimension: "flatness",
       failedDimensions: ["flatness"],
-      breakdown: { level: 1, flatness: 0.1353, rolloff: 1, spread: 1 },
-      componentDiffs: { level: 0.8, flatness: -0.8647 },
+      breakdown: { level: 1, flatness: 0.0175, rolloff: 1, spread: 1 },
+      componentDiffs: { level: 0.8, flatness: -0.9825 },
     });
   });
 
@@ -327,19 +366,163 @@ describe("gradeAudioRecreation", () => {
     ).toMatchObject({ score: 0.9, isPassed: true, failedDimensions: [] });
   });
 
-  it("does not let missing baseline data remove a final dimension", () => {
-    expect(
+  it("does not finalize incomplete or mismatched challenges", () => {
+    expect(() =>
       gradeAudioRecreation(
         capture(1),
-        { sampleRate: 48000, startSample: 0 },
+        { ...capture(1), level: [] },
         capture(0.5),
         0.9,
       ),
-    ).toMatchObject({
-      score: 0.5,
-      isPassed: false,
-      componentDiffs: { level: null },
+    ).toThrow(/insufficient shared level/);
+    expect(() =>
+      gradeAudioRecreation(
+        capture(1),
+        capture(1),
+        { ...capture(1), durationBeats: 4 },
+        0.9,
+      ),
+    ).toThrow(/unequal/);
+    expect(() =>
+      gradeAudioRecreation(
+        capture(1),
+        capture(1),
+        { ...capture(1), tempoBpm: 90 },
+        0.9,
+      ),
+    ).toThrow(/tempo/);
+  });
+});
+
+describe("beat-relative comparison", () => {
+  function passage(
+    db: number[],
+    tempo = 120,
+    beats = db.length * 4,
+  ): AudioWindow {
+    const samples = (((48000 * 60) / tempo) * beats) / db.length;
+    return {
+      bar: "4/4",
+      tempo,
+      start: 0,
+      beats,
+      data: {
+        sampleRate: 48000,
+        startSample: 100,
+        spectralShape: db.map((flatnessDb, i) => ({
+          support: {
+            startSample: 100 + i * samples,
+            endSample: 100 + (i + 1) * samples,
+          },
+          channels: [
+            { state: "valid", flatnessDb, spreadHz: 300, rolloffHz: 500 },
+          ],
+        })),
+      },
+    };
+  }
+  const compare = (a: AudioWindow, b: AudioWindow) =>
+    compareAudioFeature("flatness-grid/v1", a, b, alignPassages(a, b));
+  it("compares every repetition, preserving direction, across tempos", () => {
+    const ab = passage([-20, -40]),
+      abab = passage([-20, -40, -20, -40], 90),
+      abac = passage([-20, -40, -20, -30]);
+    expect(compare(ab, abab)).toMatchObject({
+      similarity: 1,
+      distance: 0,
+      coverage: 1,
     });
+    expect(compare(ab, abac)).toMatchObject({
+      worstRepeat: 2,
+      worstBeat: 12,
+      difference: 2.5,
+      distance: 2.5,
+      repeats: [{ similarity: 1 }, { coverage: 1 }],
+    });
+    expect(compare(abac, ab)).toMatchObject({
+      difference: -2.5,
+      distance: 2.5,
+    });
+    expect(alignPassages(ab, passage([-20, -40, -20])).reason).toBe(
+      "non-integral-repeat",
+    );
+    expect(alignPassages({ ...ab, bar: undefined }, abab).mode).toBe(
+      "incompatible",
+    );
+  });
+  it("keeps opposing errors inside one sixteenth", () => {
+    const result = compare(
+      passage([-20, -40], 120, 0.25),
+      passage([-40, -20], 120, 0.25),
+    );
+    expect(result).toMatchObject({
+      difference: 0,
+      meanAbsoluteError: 20,
+      coverage: 1,
+    });
+    expect(result!.similarity).toBeLessThan(1);
+  });
+  it("matches events once across sixteenth boundaries without quantizing offsets", () => {
+    const a = passage([-30]),
+      b = passage([-30]);
+    a.data.attacks = {
+      available: true,
+      records: [
+        {
+          support: { startSample: 100, endSample: 96100 },
+          events: [{ sample: 5860 }],
+        },
+      ],
+    };
+    b.data.attacks = {
+      available: true,
+      records: [
+        {
+          support: { startSample: 100, endSample: 96100 },
+          events: [{ sample: 6340 }],
+        },
+      ],
+    };
+    expect(
+      compareAudioFeature("attack-activity-grid/v1", a, b, alignPassages(a, b)),
+    ).toMatchObject({
+      matchedEvents: 1,
+      unmatchedEvents: 0,
+      offsetBeats: 0.02,
+      offsetMs: 10,
+    });
+  });
+  it("does not score an incomplete prefix, a missing repeat or a detector gap", () => {
+    const a = passage([-20]),
+      b = passage([-20, -20]);
+    const partial = passage([-20]);
+    partial.data.spectralShape![0]!.support!.endSample = 48100;
+    expect(compare(a, partial)).toMatchObject({
+      coverage: 0.5,
+      similarity: null,
+      reason: "incomplete-native-support",
+    });
+    b.data.spectralShape = [
+      b.data.spectralShape![0]!,
+      {
+        support: b.data.spectralShape![1]!.support!,
+        channels: [{ state: "silent" }],
+      },
+    ];
+    expect(compare(a, b)).toMatchObject({
+      similarity: null,
+      reason: "unmeasured-repeat",
+      oneSidedCoverage: 0.5,
+    });
+    a.data.attacks = {
+      available: true,
+      records: [
+        { support: { startSample: 100, endSample: 48100 }, events: [] },
+      ],
+    };
+    expect(
+      compareAudioFeature("attack-activity-grid/v1", a, a, alignPassages(a, a)),
+    ).toBeUndefined();
   });
 });
 
@@ -373,7 +556,7 @@ describe("gradeAudioObservationSimilarity", () => {
 
     const diffGrade = gradeAudioObservationSimilarity(ref, distant);
     expect(diffGrade.score).toBeLessThan(0.65);
-    expect(diffGrade.breakdown.attacks).toBe(0);
+    expect(diffGrade.breakdown.attacks).toBeLessThan(0.02);
     expect(diffGrade.breakdown.level!).toBeLessThan(0.3);
   });
 });

@@ -131,11 +131,11 @@ function feature(
 }
 
 describe("stored cross-source feature equivalence", () => {
-  it("compares all 23 definitions without matching source IDs or clocks", () => {
+  it("compares all definitions without matching source IDs or clocks", () => {
     const input = fixture();
     const result = verifyStoredFeatureEquivalence(input);
     expect(result.measures).toBe(1);
-    expect(result.features).toBe(23);
+    expect(result.features).toBe(LISTENING_FEATURE_DEFINITIONS.length);
     expect(result.values).toBeGreaterThan(0);
     expect(result.maximumAbsoluteDifferences["peak-summary/v1"]).toBe(0);
     expect(
@@ -150,7 +150,9 @@ describe("stored cross-source feature equivalence", () => {
       right: sequence("arrangement", 1, true),
     };
     const report = verifyStoredFeatureEquivalence(input);
-    expect(Object.keys(report.maximumAbsoluteDifferences)).toHaveLength(23);
+    expect(Object.keys(report.maximumAbsoluteDifferences)).toHaveLength(
+      LISTENING_FEATURE_DEFINITIONS.length,
+    );
     const values = feature(input.right, "stereo-bands-grid/v1").values!;
     const index = values.findIndex((value) => value !== null);
     values[index]! += 0.125;
@@ -165,7 +167,9 @@ describe("stored cross-source feature equivalence", () => {
 
   it("checks every measure, including the last measure of a long capture", () => {
     const input = fixture(20);
-    expect(verifyStoredFeatureEquivalence(input).features).toBe(460);
+    expect(verifyStoredFeatureEquivalence(input).features).toBe(
+      20 * LISTENING_FEATURE_DEFINITIONS.length,
+    );
     feature(input.right, "peak-summary/v1", 19).values![0]! += 0.125;
     expect(() => verifyStoredFeatureEquivalence(input)).toThrow(
       /measure 20.*peak-summary/u,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SqliteMcQuizStore } from "./mc-quiz-store.js";
+import { resetListeningStores } from "./listening-reset.js";
 import { loadSqlJs } from "./sqlite.js";
 
 const roots: string[] = [];
@@ -266,6 +267,10 @@ describe("SqliteMcQuizStore", () => {
     `);
     await writeFile(dbPath, legacy.export());
     legacy.close();
+    await resetListeningStores(
+      [{ kind: "quiz", path: dbPath }],
+      async () => {},
+    );
 
     const store = new SqliteMcQuizStore(dbPath);
     const created = await store.createQuestion({
@@ -470,7 +475,7 @@ describe("SqliteMcQuizStore", () => {
       ifWrongInstructions: "Compare filter cutoff and resonance diffs.",
       retryOfQuestionId: created.challengeId,
     });
-    expect(retry.passThreshold).toBe(0.8);
+    expect(retry.passThreshold).toBe(0.71);
 
     const failedListening = await store.listRecreationChallenges({
       program: "listening",

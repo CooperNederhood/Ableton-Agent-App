@@ -885,8 +885,8 @@ describe("stream range and cancellation boundaries", () => {
   });
 });
 
-async function featureFixture(grid = false) {
-  const seeded = await fixture();
+async function featureFixture(grid = false, supplied?: MetricAudioObservation) {
+  const seeded = await fixture(undefined, supplied);
   const source = createSyntheticMetricListeningObservation();
   const aligned = segmentListeningObservation(source, {
     version: 1,
@@ -945,8 +945,8 @@ async function featureFixture(grid = false) {
   return { ...seeded, record, segment, getFeature };
 }
 
-async function analysisFixture() {
-  const seeded = await featureFixture(true);
+async function analysisFixture(supplied?: MetricAudioObservation) {
+  const seeded = await featureFixture(true, supplied);
   const listLinks = seeded.store.listLinks.bind(seeded.store);
   vi.spyOn(seeded.store, "listLinks").mockImplementation(async (...args) => {
     const page = await listLinks(...args);
@@ -982,6 +982,108 @@ async function analysisFixture() {
 }
 
 describe("musical analysis host", () => {
+  it("uses the same beat-aligned evidence for comparisons, repeat matching and pickup searches", async () => {
+    const data = createSyntheticMetricListeningObservation({ endBeat: 4 });
+    const { store, host, target, record, segment } =
+      await analysisFixture(data);
+    const alignment = {
+      ...segment.alignment!,
+      meter: { numerator: 1, denominator: 4 },
+    };
+    const bars = segmentListeningObservation(data, alignment);
+    const records = bars.flatMap((bar, i) =>
+      (["level-grid/v1", "attack-activity-grid/v1"] as const).map((type) => ({
+        ...record,
+        id: `f-${type}-${i}`,
+        segmentId: `s-${i}`,
+        feature: extractListeningFeature(type, data, bar),
+      })),
+    );
+    vi.spyOn(store, "listFeatures").mockResolvedValue({ items: records });
+    vi.spyOn(store, "getSegment").mockImplementation(async (id) => ({
+      ...segment,
+      ...bars[Number(id.slice(2))]!,
+      id,
+    }));
+    const scope = { ...target, range: { startBeat: 0, endBeat: 4 } };
+    const half = { ...target, range: { startBeat: 0, endBeat: 2 } };
+    const compare = {
+      action: "compare" as const,
+      left: half,
+      right: scope,
+      featureTypes: ["level-grid/v1" as const],
+      includeHistorical: false,
+    };
+    expect(await host.executeContextOperation(compare, context)).toMatchObject({
+      completeExtent: true,
+      alignment: { mode: "repeat", factor: 2, repeatedSide: "left" },
+      summary: [{ type: "level-grid/v1", similarity: 1, coverage: 1 }],
+    });
+    expect(
+      await host.executeContextOperation(
+        { ...compare, alignment: "strict" },
+        context,
+      ),
+    ).toMatchObject({
+      completeExtent: false,
+      alignment: { reason: "unequal-requested-extents" },
+    });
+    expect(
+      await host.executeContextOperation(
+        { ...compare, previous: scope },
+        context,
+      ),
+    ).toMatchObject({ changes: [{ outcome: "unchanged", improvement: 0 }] });
+    const search = {
+      action: "search" as const,
+      query: half,
+      scope: [scope],
+      withinCapture: true,
+      topK: 20,
+      includeHistorical: false,
+      featureType: "level-grid/v1" as const,
+    };
+    const weighted = await host.executeContextOperation(
+      {
+        ...search,
+        matchMode: "whole",
+        weights: [
+          { feature: "level-grid/v1", weight: 3 },
+          { feature: "attack-activity-grid/v1", weight: 1 },
+        ],
+      },
+      context,
+    );
+    // The RMS pattern repeats exactly, but only the first half has an onset.
+    expect(weighted).toMatchObject({
+      matches: [
+        {
+          distance: 0.236375,
+          contributions: [
+            { weight: 0.75, similarity: 1 },
+            { weight: 0.25, similarity: 0.0545 },
+          ],
+        },
+      ],
+    });
+    const pickups = await host.executeContextOperation(
+      { ...search, startStep: "sixteenth" },
+      context,
+    );
+    if (pickups.action !== "search") throw new Error("Expected search");
+    expect(pickups.scannedCount).toBe(9);
+    const hit = pickups.matches.find(
+      (item) => item.match.requestedRange.startBeat === 0.25,
+    );
+    expect(hit).toBeDefined();
+    expect(
+      await host.executeContextOperation(
+        { ...compare, right: hit!.match.readTarget },
+        context,
+      ),
+    ).toMatchObject({ summary: [{ distance: hit!.distance }] });
+  });
+
   it("returns automatically derived native capture values without asserting current-source freshness", async () => {
     const { host, record } = await streamFixture(true, ["level", "mel-bands"]);
     const result = await host.executeContextOperation(
@@ -997,6 +1099,49 @@ describe("musical analysis host", () => {
     expect(analysis.source.freshness).toBe("unknown");
     expect(analysis.peakAmplitude).toEqual(expect.any(Number));
     expect(analysis.grid).toBeNull();
+    const comparison = await host.executeContextOperation(
+      {
+        action: "compare",
+        left: analysis.readTarget,
+        right: analysis.readTarget,
+        featureTypes: ["level-grid/v1", "mel-grid/v1"],
+        alignment: "strict",
+        includeHistorical: false,
+      },
+      context,
+    );
+    expect(comparison).toMatchObject({
+      completeExtent: true,
+      summary: [
+        { type: "level-grid/v1", distance: 0, similarity: 1 },
+        {
+          type: "mel-grid/v1",
+          distance: null,
+          similarity: null,
+          reason: "no-shared-valid-support",
+        },
+      ],
+    });
+    const ranked = await host.executeContextOperation(
+      {
+        action: "search",
+        query: analysis.readTarget,
+        scope: [analysis.readTarget],
+        weights: [
+          { feature: "level-grid/v1", weight: 1 },
+          { feature: "mel-grid/v1", weight: 3 },
+        ],
+        featureType: "mel-grid/v1",
+        topK: 1,
+        withinCapture: true,
+        includeHistorical: false,
+      },
+      context,
+    );
+    expect(ranked).toMatchObject({
+      matches: [],
+      skippedReasons: { "no-shared-valid-support": 1 },
+    });
     const read = await host.executeContextOperation(
       { action: "read", target: analysis.readTarget, includeHistorical: false },
       context,

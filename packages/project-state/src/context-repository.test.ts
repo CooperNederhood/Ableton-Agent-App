@@ -16,6 +16,7 @@ import {
   type TelemetryEventEnvelope,
 } from "@ableton-agent/observability";
 import { type Database } from "sql.js";
+import { resetListeningStores } from "./listening-reset.js";
 import {
   createSyntheticMetricListeningObservation,
   createSyntheticPartialMetricListeningObservation,
@@ -2292,9 +2293,10 @@ describe("context persistence lifecycle and recovery", () => {
         "DROP TABLE context_metric_chunks; DROP TABLE context_metric_captures; DROP TABLE context_features; DROP TABLE context_segments; DROP TABLE context_feature_derivations; DROP TABLE context_live_set_ownership; PRAGMA user_version = 1",
       );
     });
+    await resetListeningStores([{ kind: "context", path }], async () => {});
     const migrated = await openSessionContextStore({ ...ownership, path });
     expect(migrated.schemaVersion).toBe(4);
-    expect(await migrated.getEntry("entry:1:0")).toBeDefined();
+    expect(await migrated.getEntry("entry:1:0")).toBeUndefined();
     await migrated.close();
     await mutate((database) => {
       database.run("PRAGMA user_version = 999");
@@ -2733,7 +2735,7 @@ describe("phase 1 derived context features", () => {
       expect(lifecycle[index]!.causationId).toBe(lifecycle[index - 1]!.id);
   });
 
-  it("additively migrates v2 with byte-identical observations and no implicit extraction", async () => {
+  it("resets v2 listening observations before opening without implicit extraction", async () => {
     const path = await diskPath();
     const store = await openSessionContextStore({ ...ownership, path });
     await store.appendPass(metricPublication());
@@ -2741,13 +2743,12 @@ describe("phase 1 derived context features", () => {
     await store.close();
     const sql = await loadSqlJs();
     const database = new sql.Database(await readFile(path));
-    const payloads = database.exec("SELECT payload FROM context_entries")[0]!
-      .values;
     database.run(
       "DROP TABLE context_metric_chunks; DROP TABLE context_metric_captures; DROP TABLE context_features; DROP TABLE context_segments; DROP TABLE context_feature_derivations; PRAGMA user_version = 2",
     );
     await writeFile(path, database.export());
     database.close();
+    await resetListeningStores([{ kind: "context", path }], async () => {});
     const migrated = await openSessionContextStore({ ...ownership, path });
     stores.push(migrated);
     expect(migrated.schemaVersion).toBe(4);
@@ -2759,9 +2760,7 @@ describe("phase 1 derived context features", () => {
     ).toEqual([]);
     await migrated.close();
     const reopened = new sql.Database(await readFile(path));
-    expect(
-      reopened.exec("SELECT payload FROM context_entries")[0]!.values,
-    ).toEqual(payloads);
+    expect(reopened.exec("SELECT payload FROM context_entries")).toEqual([]);
     reopened.close();
   });
 

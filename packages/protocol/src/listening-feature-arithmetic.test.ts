@@ -935,7 +935,7 @@ describe("stored listening feature arithmetic", () => {
             ? 1 / Math.sqrt(length)
             : definition.type === "pitch-grid/v1"
               ? 69
-              : definition.type === "flatness-summary/v1"
+              : definition.units === "dB"
                 ? -20
                 : 1,
         ),

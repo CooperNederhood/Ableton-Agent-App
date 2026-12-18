@@ -1,12 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  open,
-  readFile,
-  rename,
-  rm,
-  type FileHandle,
-} from "node:fs/promises";
+import { mkdir, readFile, type FileHandle } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setImmediate as yieldTurn } from "node:timers/promises";
@@ -73,9 +66,10 @@ import {
 import { RepositoryConflictError } from "./repository.js";
 import {
   acquireDatabaseLock,
+  LISTENING_STORE_VERSION,
   loadSqlJs,
+  publishDatabase,
   releaseDatabaseLock,
-  syncDirectory,
 } from "./sqlite.js";
 import { MetricCaptureRepository } from "./metric-capture-repository.js";
 import type {
@@ -430,7 +424,7 @@ function queryFingerprint(
 ): string {
   const filters = { ...query };
   delete filters.cursor;
-  return createHash("sha256").update(JSON.stringify(filters)).digest("hex");
+  return cursorFingerprint(filters);
 }
 
 function count(database: Database, table: string): number {
@@ -509,6 +503,8 @@ const DERIVATION_STATUS_BYTES = 2048;
 const FEATURE_DEFINITION_SET = LISTENING_FEATURE_DEFINITION_SET;
 const hashIdentity = (value: unknown): string =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const cursorFingerprint = (filters: unknown) =>
+  hashIdentity([LISTENING_STORE_VERSION.context, filters]);
 
 function derivationState(
   entryId: string,
@@ -533,7 +529,7 @@ function migrate(
   const version = Number(
     rows(database, "PRAGMA user_version")[0]?.user_version ?? 0,
   );
-  if (version > 5)
+  if (version > LISTENING_STORE_VERSION.context)
     throw new Error("Context store schema version is unsupported");
   database.run("PRAGMA foreign_keys = ON");
   if (version === 0) {
@@ -683,6 +679,59 @@ function migrate(
   if (rows(database, "PRAGMA foreign_key_check").length > 0) {
     throw new Error("Context store link integrity check failed");
   }
+  if (version === 0)
+    database.run(`PRAGMA user_version = ${LISTENING_STORE_VERSION.context}`);
+}
+
+export function prepareListeningReset(database: Database) {
+  const owner = rows(
+    database,
+    "SELECT session_id, live_set_id FROM context_owner",
+  )[0];
+  if (!owner) throw new Error("Missing context store owner");
+  migrate(database, String(owner.session_id), String(owner.live_set_id));
+  // Preserve other entry kinds even when they share a pass with a measurement.
+  const kinds = SESSION_CONTEXT_STORE_REFERENCE.kinds;
+  database.run(
+    `CREATE TEMP TABLE reset_entries AS SELECT id FROM context_entries WHERE kind IN (${kinds.map(() => "?").join(",")})`,
+    [...kinds],
+  );
+  database.run(`CREATE TEMP TABLE reset_passes AS
+    SELECT id FROM context_passes WHERE id NOT IN
+      (SELECT pass_id FROM context_entries WHERE id NOT IN (SELECT id FROM reset_entries))`);
+  database.run(`CREATE TEMP TABLE reset_subjects AS
+    SELECT subject_id FROM context_metric_captures
+    UNION SELECT subject_id FROM context_links WHERE entry_id IN (SELECT id FROM reset_entries)
+    EXCEPT SELECT subject_id FROM context_links WHERE entry_id NOT IN (SELECT id FROM reset_entries)`);
+  return {
+    counts: {
+      passes: count(database, "reset_passes"),
+      entries: count(database, "reset_entries"),
+      subjects: count(
+        database,
+        "context_subjects WHERE id IN (SELECT subject_id FROM reset_subjects)",
+      ),
+      captures: count(database, "context_metric_captures"),
+      chunks: count(database, "context_metric_chunks"),
+      features: count(
+        database,
+        "context_features WHERE entry_id IN (SELECT id FROM reset_entries)",
+      ),
+      links: count(
+        database,
+        "context_links WHERE entry_id IN (SELECT id FROM reset_entries)",
+      ),
+    },
+    prune() {
+      // As in prune(), dependent links, segments, derivations and chunks cascade.
+      database.run(`
+        DELETE FROM context_metric_captures;
+        DELETE FROM context_entries WHERE id IN (SELECT id FROM reset_entries);
+        DELETE FROM context_passes WHERE id IN (SELECT id FROM reset_passes);
+        DELETE FROM context_subjects WHERE id IN (SELECT subject_id FROM reset_subjects);
+      `);
+    },
+  };
 }
 
 /** Independent of journal enablement/retention, using the same SQL/lock/publication infrastructure. */
@@ -852,6 +901,12 @@ export class SessionContextStore implements EntityContextRepository {
         phase: "validating-and-migrating",
         existingStore: bytes !== undefined,
       });
+      if (
+        bytes !== undefined &&
+        Number(rows(database, "PRAGMA user_version")[0]?.user_version) <
+          LISTENING_STORE_VERSION.context
+      )
+        throw new Error(`Listening reset required before opening ${path}`);
       migrate(database, ownership, liveSetId);
       const store = new SessionContextStore(sql, database, path, lock, options);
       options.signal?.throwIfAborted();
@@ -1569,7 +1624,7 @@ export class SessionContextStore implements EntityContextRepository {
     return this.#read("list-features", options, async (readOptions) => {
       const query = contextFeatureQuerySchema.parse(input);
       if (query.entryId !== undefined) this.#assertFeatureSource(query.entryId);
-      const filters = hashIdentity([
+      const filters = cursorFingerprint([
         query.entryId ?? null,
         query.featureType ?? null,
         query.includeHistorical,
@@ -2947,24 +3002,7 @@ export class SessionContextStore implements EntityContextRepository {
     if (bytes.byteLength > this.#maxStoreBytes)
       throw new ContextQuotaError("Context database exceeds physical quota");
     if (this.#path === undefined) return;
-    const staging = `${this.#path}.${randomUUID()}.staging`;
-    let published = false;
-    try {
-      const handle = await open(staging, "wx", 0o600);
-      try {
-        await handle.writeFile(bytes);
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      signal?.throwIfAborted();
-      await rename(staging, this.#path);
-      published = true;
-      // The rename is the commit boundary; directory sync is a best-effort hint.
-      await syncDirectory(dirname(this.#path)).catch(() => undefined);
-    } finally {
-      if (!published) await rm(staging, { force: true });
-    }
+    await publishDatabase(this.#path, bytes, signal);
   }
 
   #read<T>(

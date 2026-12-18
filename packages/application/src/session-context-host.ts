@@ -11,6 +11,14 @@ import {
   type NonBlockingObservabilityRecorder,
 } from "@ableton-agent/observability";
 import { z } from "zod";
+import {
+  alignPassages,
+  audioDimensions,
+  compareAudioFeature,
+  type FeatureSummary,
+  type AudioWindow,
+} from "./audio-comparison.js";
+import { toAudioMetricsSnapshot } from "./recreation-grader.js";
 import type {
   ContextEntry,
   ContextEntrySummary,
@@ -58,6 +66,7 @@ import {
   type SessionAudioObservation,
   projectMetricListeningReport,
   LISTENING_FEATURE_DEFINITIONS,
+  LISTENING_FEATURE_LIMITS,
   compareListeningFeatures,
   selectListeningChannel,
   listeningChannelIndices,
@@ -66,6 +75,11 @@ import {
   aggregateMelBandFrames,
   type MetricRecordStreamGap,
   type ListeningFeatureType,
+  type ListeningFeatureSource,
+  type MetricRecordChunk,
+  projectMetricFeatureSource,
+  extractListeningFeature,
+  segmentListeningObservation,
 } from "@ableton-agent/protocol";
 
 type CompleteAnalysisOperationParams =
@@ -1185,7 +1199,139 @@ export function createSessionContextHost(
     );
     return { source, derivation, views, timeline };
   };
-  type LoadedAnalysis = Awaited<ReturnType<typeof loadAnalysis>>;
+  type LoadedAnalysis = Awaited<ReturnType<typeof loadAnalysis>> & {
+    native?: ListeningFeatureSource;
+  };
+  const passage = ({ source, views }: LoadedAnalysis) => {
+    const { startBeat, endBeat } = source.requestedRange;
+    const segment = views[0]?.segment;
+    const alignment = segment?.alignment;
+    const meter = alignment?.meter;
+    const phase = alignment
+      ? ((startBeat - alignment.barOriginBeat) * alignment.meter.denominator) /
+        (alignment.meter.numerator * 4)
+      : 0;
+    const fullBars =
+      meter &&
+      Math.abs(phase - Math.round(phase)) < 1e-9 &&
+      segment?.startBeat === startBeat &&
+      views.at(-1)?.segment.endBeat === endBeat &&
+      views.every((v) => v.segment.kind === "bar");
+    return {
+      start: startBeat - source.observedRange.startBeat,
+      beats: endBeat - startBeat,
+      tempo: source.geometry?.tempoBpm ?? alignment?.tempoBpm,
+      bar: fullBars ? `${meter.numerator}/${meter.denominator}` : undefined,
+    };
+  };
+  const audioWindow = (loaded: LoadedAnalysis): AudioWindow | undefined =>
+    loaded.native
+      ? {
+          ...passage(loaded),
+          data: toAudioMetricsSnapshot(loaded.native),
+          channel: loaded.source.readTarget.channel,
+        }
+      : undefined;
+
+  const windowViews = (
+    loaded: LoadedAnalysis,
+    target: CaptureAnalysisTarget,
+  ): LoadedAnalysis => {
+    const { startBeat, endBeat } = target.range;
+    const source = {
+      ...loaded.source,
+      readTarget: target,
+      requestedRange: target.range,
+    };
+    const views = loaded.views.filter(
+      ({ segment }) =>
+        segment.endBeat > startBeat && segment.startBeat < endBeat,
+    );
+    const native = loaded.native,
+      alignment = views[0]?.segment.alignment;
+    if (
+      !native ||
+      !alignment ||
+      !views.length ||
+      (views[0]!.segment.startBeat === startBeat &&
+        views.at(-1)!.segment.endBeat === endBeat)
+    )
+      return { ...loaded, source, views };
+    const origin = source.observedRange.startBeat;
+    const offset = (startBeat - alignment.barOriginBeat) / 0.25;
+    if (Math.abs(offset - Math.round(offset)) > 1e-9)
+      return { ...loaded, source, views };
+    const sample = (beat: number) =>
+      native.geometry.startSample +
+      Math.round(
+        ((beat - origin) * 60 * native.geometry.sampleRate) /
+          native.geometry.tempoBpm,
+      );
+    const geometry = {
+      ...native.geometry,
+      startBeat,
+      endBeat,
+      startSample: sample(startBeat),
+      endSample: sample(endBeat),
+    };
+    const ranges = segmentListeningObservation(
+      {
+        geometry,
+        source:
+          native.source.view === "session"
+            ? {
+                ...native.source,
+                coordinate: {
+                  ...native.source.coordinate,
+                  endBeat: endBeat - startBeat,
+                },
+              }
+            : native.source,
+      },
+      {
+        ...alignment,
+        barOriginBeat: native.source.view === "session" ? 0 : startBeat,
+      },
+    );
+    const templates = new Map(views.map((v) => [v.record.feature.type, v]));
+    const computed: ListeningAnalysisFeature[] = [];
+    for (const part of ranges) {
+      const shift = native.source.view === "session" ? startBeat : 0;
+      const range = {
+        ...part,
+        startBeat: part.startBeat + shift,
+        endBeat: part.endBeat + shift,
+        ...(part.grid && shift
+          ? {
+              grid: {
+                ...part.grid,
+                cells: part.grid.cells.map((cell) => ({
+                  ...cell,
+                  startBeat: cell.startBeat + shift,
+                  endBeat: cell.endBeat + shift,
+                })),
+              },
+            }
+          : {}),
+      };
+      for (const [type, v] of templates) {
+        const feature = extractListeningFeature(type, native, range);
+        computed.push({
+          segment: {
+            ...v.segment,
+            order: part.order,
+            kind: part.kind,
+            startBeat: range.startBeat,
+            endBeat: range.endBeat,
+            startSample: range.startSample,
+            endSample: range.endSample,
+          },
+          record: { ...v.record, feature },
+        });
+      }
+    }
+    return { ...loaded, source, views: computed };
+  };
   const readContinuationRequestSchema = analysisReadParamsSchema.omit({
     cursor: true,
   });
@@ -1202,6 +1348,7 @@ export function createSessionContextHost(
       .optional(),
     scanned: z.number().int().nonnegative().optional(),
     skipped: z.number().int().nonnegative().optional(),
+    skippedReasons: z.record(z.string(), z.number()).optional(),
     exhaustive: z.boolean().optional(),
     overviewConsumed: z.boolean().optional(),
   });
@@ -1254,6 +1401,8 @@ export function createSessionContextHost(
     right: LoadedAnalysis,
     featureTypes?: readonly ListeningFeatureType[],
     detail?: "evidence",
+    strict = false,
+    trackSupport = false,
   ): Extract<AnalysisOperationResult, { action: "compare" }> => {
     const selected =
       featureTypes ?? LISTENING_FEATURE_DEFINITIONS.map(({ type }) => type);
@@ -1263,12 +1412,16 @@ export function createSessionContextHost(
     >["comparisons"] = [];
     const extentA = left.source.requestedRange;
     const extentB = right.source.requestedRange;
-    const sameLength =
-      Math.abs(
-        extentA.endBeat -
-          extentA.startBeat -
-          (extentB.endBeat - extentB.startBeat),
-      ) < 1e-9;
+    const alignment = alignPassages(passage(left), passage(right), strict);
+    const sameLength = alignment.mode !== "incompatible";
+    const expanded = (side: "left" | "right", analysis: LoadedAnalysis) => {
+      const beats = passage(analysis).beats;
+      return Array.from(
+        { length: alignment.repeatedSide === side ? alignment.factor : 1 },
+        (_, i) => analysis.views.map((v) => ({ ...v, offset: i * beats })),
+      ).flat();
+    };
+    const rightViews = expanded("right", right);
     const keys = new Set<string>();
     const reference = (
       record: ContextFeature,
@@ -1290,16 +1443,27 @@ export function createSessionContextHost(
         },
       },
     });
-    for (const { record, segment } of left.views) {
+    for (const { record, segment, offset } of expanded("left", left)) {
       if (!selected.includes(record.feature.type)) continue;
       const start = segment.startBeat - extentA.startBeat;
       const end = segment.endBeat - extentA.startBeat;
-      const other = right.views.find(
+      const other = rightViews.find(
         (candidate) =>
           candidate.record.feature.type === record.feature.type &&
-          Math.abs(candidate.segment.startBeat - extentB.startBeat - start) <
-            1e-9 &&
-          Math.abs(candidate.segment.endBeat - extentB.startBeat - end) < 1e-9,
+          Math.abs(
+            candidate.segment.startBeat +
+              candidate.offset -
+              extentB.startBeat -
+              start -
+              offset,
+          ) < 1e-9 &&
+          Math.abs(
+            candidate.segment.endBeat +
+              candidate.offset -
+              extentB.startBeat -
+              end -
+              offset,
+          ) < 1e-9,
       );
       const complete = start >= 0 && end <= extentA.endBeat - extentA.startBeat;
       if (other) keys.add(other.record.id);
@@ -1335,7 +1499,7 @@ export function createSessionContextHost(
               })
             : null,
         reason: !sameLength
-          ? "unequal-requested-extents"
+          ? alignment.reason!
           : !complete
             ? "partial-canonical-segment"
             : !other
@@ -1435,10 +1599,88 @@ export function createSessionContextHost(
           reason: "unmeasured-requested-extent",
         });
     }
+    const a = audioWindow(left),
+      b = audioWindow(right);
+    const summary: FeatureSummary[] = [];
+    for (const type of selected) {
+      const rows = comparisons.filter((item) => item.type === type);
+      if (!rows.length) {
+        if (featureTypes)
+          summary.push({
+            type,
+            units: listeningFeatureDefinition(type).distanceUnits,
+            coverage: 0,
+            distance: null,
+            similarity: null,
+            reason: "unavailable-feature",
+          });
+        continue;
+      }
+      const invalid = rows.find(
+        (row) =>
+          row.reason ||
+          (row.comparison?.status === "not-comparable" &&
+            (row.comparison.reason === "incompatible-profile" ||
+              row.comparison.reason === "incompatible-grid")),
+      );
+      const fine =
+        !invalid && a && b
+          ? compareAudioFeature(type, a, b, alignment, trackSupport)
+          : undefined;
+      if (fine) {
+        summary.push(fine);
+        continue;
+      }
+      if (a && b && Object.values(audioDimensions).some((d) => d === type)) {
+        summary.push({
+          type,
+          units: listeningFeatureDefinition(type).distanceUnits,
+          coverage: 0,
+          distance: null,
+          similarity: null,
+          reason:
+            invalid?.reason ??
+            (invalid?.comparison?.status === "not-comparable"
+              ? invalid.comparison.reason
+              : "missing-native-support"),
+        });
+        continue;
+      }
+      let weight = 0,
+        sum = 0,
+        total = 0;
+      for (const row of rows) {
+        const c = row.comparison;
+        if (c?.status !== "comparable") {
+          total++;
+          continue;
+        }
+        const count = c.coverage?.comparedValues ?? 1;
+        total += c.coverage?.totalValues ?? 1;
+        weight += count;
+        sum += c.distance ** 2 * count;
+      }
+      const comparable =
+        weight > 0 &&
+        rows.every((row) => row.comparison?.status === "comparable");
+      summary.push({
+        type,
+        units: listeningFeatureDefinition(type).distanceUnits,
+        coverage: weight / total,
+        distance: comparable ? Math.sqrt(sum / weight) : null,
+        similarity: null,
+        ...(!comparable
+          ? { reason: invalid?.reason ?? "insufficient-support" }
+          : {}),
+      });
+    }
     return {
       action: "compare",
+      alignment,
+      summary,
       readTarget: {
         kind: "comparison",
+        ...(strict ? { alignment: "strict" as const } : {}),
         left: left.source.readTarget,
         right: right.source.readTarget,
       },
@@ -1461,6 +1703,7 @@ export function createSessionContextHost(
   ): Promise<AnalysisOperationResult> => {
     const { cursor, ...request } = query;
     const binding = fingerprint({
+      engine: "beat-support/v1",
       sessionId: repository.sessionId,
       liveSetId: repository.liveSetId,
       request,
@@ -1468,8 +1711,16 @@ export function createSessionContextHost(
     const continuation = cursor
       ? decodeAnalysisCursor(cursor, analysisCursorSchema, binding)
       : undefined;
-    const load = async (target: PassageAnalysisTarget) =>
-      loadAnalysis(
+    const cached = new Map<string, LoadedAnalysis>();
+    const load = async (
+      target: PassageAnalysisTarget,
+    ): Promise<LoadedAnalysis> => {
+      const analytical =
+        query.action !== "read" || query.target.kind === "comparison";
+      const key = fingerprint(target);
+      const existing = cached.get(key);
+      if (existing) return existing;
+      const loaded: LoadedAnalysis = await loadAnalysis(
         repository,
         await analysisStage("selection", repository, operation, () =>
           resolveAnalysis(
@@ -1484,11 +1735,67 @@ export function createSessionContextHost(
         query.action === "read" && query.detail !== "original-measurements"
           ? query.detail
           : undefined,
+        query.action === "read",
       );
+      if (!analytical) return loaded;
+      const id = loaded.source.readTarget.contextId;
+      const entry = await repository.getEntry(id, operation);
+      if (entry?.payload.schema === "metric-audio-observation/v1")
+        loaded.native = entry.payload;
+      if (
+        entry?.payload.schema === "metric-record-stream-context/v1" &&
+        repository.incrementalMetrics
+      ) {
+        const chunks: MetricRecordChunk[] = [];
+        let afterSequence = -1;
+        let bytes = 0;
+        const g = entry.payload.descriptor.geometry;
+        const { start, beats } = passage(loaded);
+        const sample = (beat: number) =>
+          g.startSample + Math.round((beat * 60 * g.sampleRate) / g.tempoBpm);
+        const range = {
+          startSample: Math.max(g.startSample, sample(start) - 1),
+          endSample: Math.min(g.endSample, sample(start + beats)),
+        };
+        for (;;) {
+          const page = await repository.incrementalMetrics.listMetricChunks(
+            { captureId: id, afterSequence, range, limit: 8 },
+            operation,
+          );
+          bytes += page.encodedBytes;
+          if (bytes > LISTENING_FEATURE_LIMITS.featureBytes)
+            throw new ListeningFailure(
+              "analysis_scan_limit",
+              "Native measurement range exceeds the comparison budget. Select a shorter range.",
+            );
+          chunks.push(...page.items);
+          if (page.nextSequence === undefined) break;
+          if (page.nextSequence <= afterSequence)
+            throw new ListeningFailure(
+              "invalid_cursor",
+              "Measurement range did not advance",
+            );
+          afterSequence = page.nextSequence;
+        }
+        loaded.native = projectMetricFeatureSource(
+          entry.payload,
+          chunks,
+          range,
+        );
+      }
+      const result = windowViews(loaded, loaded.source.readTarget);
+      if (cached.size >= 3) cached.delete(cached.keys().next().value!);
+      cached.set(key, result);
+      return result;
+    };
     if (query.action === "read" || query.action === "compare") {
       const originalTargets =
         query.action === "compare"
-          ? [query.left, query.right].map((target) => ({
+          ? [
+              query.left,
+              query.right,
+              ...(query.previous ? [query.previous] : []),
+            ].map((target) => ({
               ...target,
               ...(query.featureTypes
                 ? { featureTypes: query.featureTypes }
@@ -1527,7 +1834,7 @@ export function createSessionContextHost(
         loaded.push(analysis);
       }
       const comparison =
-        loaded.length === 2
+        loaded.length >= 2
           ? compareAnalysis(
               loaded[0]!,
               loaded[1]!,
@@ -1535,10 +1842,72 @@ export function createSessionContextHost(
               query.action === "read" && query.detail === "evidence"
                 ? "evidence"
                 : undefined,
+              query.action === "compare"
+                ? query.alignment === "strict"
+                : query.target.kind === "comparison" &&
+                    query.target.alignment === "strict",
+              loaded.length === 3,
             )
           : undefined;
       if (query.action === "compare") {
         const result = comparison!;
+        if (loaded[2]) {
+          const previous = loaded[2];
+          result.previous = previous.source;
+          const before = compareAnalysis(
+            loaded[0]!,
+            previous,
+            query.featureTypes,
+            undefined,
+            query.alignment === "strict",
+            true,
+          );
+          const edit = compareAnalysis(
+            previous,
+            loaded[1]!,
+            query.featureTypes,
+            undefined,
+            query.alignment === "strict",
+            true,
+          );
+          result.changes = result.summary!.map((current) => {
+            const prior = before.summary!.find((s) => s.type === current.type);
+            const change = edit.summary!.find((s) => s.type === current.type);
+            const comparable =
+              prior?.similarity != null &&
+              change?.similarity != null &&
+              current.similarity != null &&
+              prior.coverage === current.coverage &&
+              change.coverage === current.coverage &&
+              prior.supportKey === current.supportKey &&
+              (change.supportKey === current.supportKey ||
+                (change.coverage === 1 && current.coverage === 1)) &&
+              previous.source.readTarget.channel ===
+                loaded[1]!.source.readTarget.channel &&
+              before.alignment?.factor === result.alignment?.factor &&
+              edit.alignment?.mode === "equal";
+            const improvement = comparable
+              ? Number((current.similarity! - prior.similarity!).toFixed(6))
+              : null;
+            return {
+              type: current.type,
+              previousSimilarity: prior?.similarity ?? null,
+              previousDistance: prior?.distance ?? null,
+              editDistance: change?.distance ?? null,
+              editWorstBeat: change?.worstBeat,
+              editSimilarity: change?.similarity ?? null,
+              improvement,
+              outcome:
+                improvement === null
+                  ? "inconclusive"
+                  : improvement > 0
+                    ? "improved"
+                    : improvement < 0
+                      ? "regressed"
+                      : "unchanged",
+            };
+          });
+        }
         const all = result.comparisons;
         const offset = continuation?.offsets[0] ?? 0;
         result.comparisons = [];
@@ -1662,9 +2031,45 @@ export function createSessionContextHost(
       result.nextCursor = nextCursor;
       return result;
     }
+    const profiles = {
+      timbre: [
+        audioDimensions.melBands,
+        audioDimensions.flatness,
+        audioDimensions.centroid,
+        audioDimensions.spread,
+        audioDimensions.rolloff,
+      ],
+      rhythm: [audioDimensions.attacks, audioDimensions.level],
+    };
+    const weights =
+      query.weights ??
+      (query.profile
+        ? profiles[query.profile].map((feature) => ({ feature, weight: 1 }))
+        : undefined);
+    const totalWeight =
+      weights?.reduce((sum, item) => sum + item.weight, 0) ?? 0;
+    if (
+      weights &&
+      ((query.weights && query.profile) ||
+        !Number.isFinite(totalWeight) ||
+        totalWeight <= 0 ||
+        new Set(weights.map((w) => w.feature)).size !== weights.length ||
+        weights.some(
+          (w) =>
+            w.weight > 0 &&
+            !Object.values(audioDimensions).some((t) => t === w.feature),
+        ))
+    )
+      throw new ListeningFailure(
+        "analysis_feature_mismatch",
+        "Choose one profile or distinct calibrated feature weights with positive total.",
+      );
+    const rankingTypes = weights
+      ?.filter((w) => w.weight > 0)
+      .map((w) => w.feature) ?? [query.featureType];
     if (
       query.query.featureTypes &&
-      !query.query.featureTypes.includes(query.featureType)
+      rankingTypes.some((t) => !query.query.featureTypes!.includes(t))
     )
       throw new ListeningFailure(
         "analysis_feature_mismatch",
@@ -1703,6 +2108,24 @@ export function createSessionContextHost(
     }[] = [];
     let scannedCount = continuation?.scanned ?? 0;
     let skippedCount = continuation?.skipped ?? 0;
+    const skippedReasons: Record<string, number> =
+      continuation?.skippedReasons ?? {};
+    const skip = (reason: string) => {
+      skippedCount++;
+      skippedReasons[reason] = (skippedReasons[reason] ?? 0) + 1;
+    };
+    const contributions = (items: FeatureSummary[]) =>
+      weights
+        ?.filter((w) => w.weight > 0)
+        .map((w) => {
+          const summary = items.find((item) => item.type === w.feature)!;
+          return {
+            type: w.feature,
+            weight: w.weight / totalWeight,
+            similarity: summary.similarity!,
+            coverage: summary.coverage,
+          };
+        });
     let exhaustive = continuation?.exhaustive ?? true;
     if (continuation) {
       for (const [index, target] of continuation.targets.slice(1).entries()) {
@@ -1737,27 +2160,102 @@ export function createSessionContextHost(
         queryAnalysis.source.requestedRange.startBeat;
       const seen = new Set<string>();
       outer: for (const [scopeIndex, scope] of query.scope.entries()) {
-        const candidate = await load(scope);
+        let loaded: LoadedAnalysis;
+        try {
+          loaded = await load(scope);
+        } catch (error) {
+          if (
+            !(error instanceof ListeningFailure) ||
+            error.code !== "analysis_scan_limit"
+          )
+            throw error;
+          exhaustive = false;
+          skip(error.code);
+          continue;
+        }
+        const candidate = {
+          ...loaded,
+          views: loaded.views.filter((v) =>
+            rankingTypes.includes(v.record.feature.type),
+          ),
+        };
         if (
           !query.withinCapture &&
           candidate.source.readTarget.contextId ===
             queryAnalysis.source.readTarget.contextId
         ) {
-          skippedCount++;
+          skip("self-excluded");
           continue;
         }
-        const starts = [
-          ...new Set(candidate.views.map(({ segment }) => segment.startBeat)),
-        ].sort((a, b) => a - b);
+        const extent = candidate.source.requestedRange;
+        if (!candidate.views.length) {
+          skip("unavailable-feature");
+          continue;
+        }
+        const whole = query.matchMode === "whole";
+        const musical = candidate.views[0]?.segment.alignment;
+        const origin = musical?.barOriginBeat;
+        if (
+          !whole &&
+          query.startStep === "sixteenth" &&
+          (origin === undefined || !candidate.native)
+        ) {
+          skip("missing-musical-alignment");
+          continue;
+        }
+        const first =
+          (origin ?? 0) +
+          Math.ceil((extent.startBeat - (origin ?? 0)) * 4 - 1e-9) / 4;
+        const starts = whole
+          ? [extent.startBeat]
+          : query.startStep === "sixteenth"
+            ? Array.from(
+                {
+                  length: Math.min(
+                    1001,
+                    Math.max(
+                      0,
+                      Math.floor(
+                        (extent.endBeat - duration - first) * 4 + 1e-9,
+                      ) + 1,
+                    ),
+                  ),
+                },
+                (_, i) => first + i / 4,
+              )
+            : musical && candidate.native
+              ? Array.from(
+                  { length: Math.min(1001, candidate.views.length + 1) },
+                  (_, i) => {
+                    const size =
+                      (musical.meter.numerator * 4) / musical.meter.denominator;
+                    const index = Math.ceil(
+                      (extent.startBeat - musical.barOriginBeat) / size - 1e-9,
+                    );
+                    return musical.barOriginBeat + (index + i) * size;
+                  },
+                )
+              : [
+                  ...new Set(
+                    candidate.views.map(({ segment }) => segment.startBeat),
+                  ),
+                ].sort((a, b) => a - b);
         for (const startBeat of starts) {
           if (
             startBeat < candidate.source.requestedRange.startBeat ||
-            startBeat + duration > candidate.source.requestedRange.endBeat
+            (!whole &&
+              startBeat + duration >
+                candidate.source.requestedRange.endBeat + 1e-9)
           )
             continue;
           const target = {
             ...candidate.source.readTarget,
-            range: { startBeat, endBeat: startBeat + duration },
+            range: {
+              startBeat,
+              endBeat: whole
+                ? extent.endBeat
+                : Math.min(extent.endBeat, startBeat + duration),
+            },
           };
           const key = fingerprint(target);
           if (seen.has(key)) continue;
@@ -1767,47 +2265,35 @@ export function createSessionContextHost(
             break outer;
           }
           scannedCount++;
-          const passage = {
-            ...candidate,
-            source: {
-              ...candidate.source,
-              readTarget: target,
-              requestedRange: target.range,
-            },
-            views: candidate.views.filter(
-              ({ segment }) =>
-                segment.startBeat >= startBeat &&
-                segment.endBeat <= startBeat + duration,
-            ),
-          };
-          const comparison = compareAnalysis(queryAnalysis, passage, [
-            query.featureType,
-          ]);
-          const comparable = comparison.comparisons.filter(
-            (item) => item.comparison?.status === "comparable",
+          const passage = windowViews(candidate, target);
+          const comparison = compareAnalysis(
+            queryAnalysis,
+            passage,
+            rankingTypes,
           );
+          const summaries = comparison.summary!;
           if (
             !comparison.completeExtent ||
-            comparable.length === 0 ||
-            comparable.length !== comparison.comparisons.length
+            summaries.length !== rankingTypes.length ||
+            summaries.some(
+              (s) => s.distance === null || (weights && s.similarity === null),
+            )
           ) {
-            skippedCount++;
+            skip(
+              comparison.alignment?.reason ??
+                summaries.find((s) => s.reason)?.reason ??
+                "unavailable-feature",
+            );
             continue;
           }
-          // RMS across canonical segment distances, weighted by compared values.
-          let sum = 0,
-            weight = 0;
-          for (const item of comparable) {
-            if (item.comparison?.status !== "comparable") continue;
-            const count = item.comparison.coverage?.comparedValues ?? 1;
-            sum += item.comparison.distance ** 2 * count;
-            weight += count;
-          }
+          const parts = contributions(summaries);
           selected.push({
             target,
             sourceTarget: candidate.source.readTarget,
             scopeIndex,
-            distance: Math.sqrt(sum / weight),
+            distance: parts
+              ? parts.reduce((sum, p) => sum + p.weight * (1 - p.similarity), 0)
+              : summaries[0]!.distance!,
           });
         }
       }
@@ -1823,9 +2309,14 @@ export function createSessionContextHost(
       action: "search",
       query: queryAnalysis.source,
       featureType: query.featureType,
-      distanceUnits: listeningFeatureDefinition(query.featureType)
-        .distanceUnits,
-      aggregation: "compared-value-weighted-rms-of-segment-distances",
+      matchMode: query.matchMode ?? "window",
+      skippedReasons,
+      distanceUnits: weights
+        ? "1-similarity"
+        : listeningFeatureDefinition(query.featureType).distanceUnits,
+      aggregation: weights
+        ? "weighted-similarity"
+        : "compared-value-weighted-rms-of-segment-distances",
       requestedTopK: query.topK,
       selectedCount: selected.length,
       returnedCount: 0,
@@ -1853,6 +2344,7 @@ export function createSessionContextHost(
             scopeRanges: selected.map(({ sourceTarget }) => sourceTarget.range),
             scanned: scannedCount,
             skipped: skippedCount,
+            skippedReasons,
             exhaustive,
           });
     for (; index < selected.length; index++) {
@@ -1877,7 +2369,18 @@ export function createSessionContextHost(
         operation,
       );
       const evidence = compareAnalysis(queryAnalysis, passage);
+      if (!weights) {
+        const ranked = evidence.summary?.find(
+          (item) => item.type === query.featureType,
+        );
+        if (ranked) {
+          result.distanceUnits = ranked.units;
+          if (ranked.similarity != null) result.aggregation = "beat-support";
+        }
+      }
       const match = {
+        alignment: evidence.alignment,
+        contributions: contributions(evidence.summary!),
         rank: index + 1,
         source,
         match: passage.source,

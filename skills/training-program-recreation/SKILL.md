@@ -22,9 +22,11 @@ Parse the user's request for:
   `"auto-filter-sweep"`, `"reverb-space"`). If omitted, choose a focused topic
   appropriate for the current Live Set.
 - `difficulty`: `easy`, `medium`, `hard`, or `adversarial` (default: `medium`).
-  - Default pass thresholds are `easy` = `0.70`, `medium` = `0.80`,
+  - Listening Note IoU defaults are `easy` = `0.70`, `medium` = `0.80`,
     `hard` / `adversarial` = `0.90`.
-  - For `patch` and `effect`, every scored audio dimension must meet the threshold.
+  - For `patch` and `effect`, all seven dimensions must meet the returned
+    `passThreshold`. Missing evidence is not a grade. Capture the complete
+    assigned passage at the same tempo and correct any missing metrics.
   - `adversarial` implies `novel` mode and escalates based on prior scores.
 - `mode`: `novel`, `retry-all`, or `retry-failed` (default: `novel`).
 - `iters`: number of rounds to run back-to-back in this turn (default: `1`,

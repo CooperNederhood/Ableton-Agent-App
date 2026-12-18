@@ -84,6 +84,7 @@ export const passageAnalysisTargetSchema = z.union([
 ]);
 export const comparisonAnalysisTargetSchema = z.strictObject({
   kind: z.literal("comparison"),
+  alignment: z.enum(["repeat", "strict"]).optional(),
   left: captureAnalysisTargetSchema,
   right: captureAnalysisTargetSchema,
 });
@@ -122,6 +123,8 @@ export const analysisOperationParamsSchema = z.discriminatedUnion("action", [
     ),
   z.strictObject({
     action: z.literal("compare"),
+    alignment: z.enum(["repeat", "strict"]).optional(),
+    previous: passageAnalysisTargetSchema.optional(),
     left: passageAnalysisTargetSchema,
     right: passageAnalysisTargetSchema,
     featureTypes: featureSelection.optional(),
@@ -133,6 +136,19 @@ export const analysisOperationParamsSchema = z.discriminatedUnion("action", [
     query: passageAnalysisTargetSchema,
     scope: z.array(passageAnalysisTargetSchema).min(1).max(100),
     featureType: listeningFeatureTypeSchema.default("mel-grid/v1"),
+    profile: z.enum(["timbre", "rhythm"]).optional(),
+    weights: z
+      .array(
+        z.strictObject({
+          feature: listeningFeatureTypeSchema,
+          weight: z.number().finite().nonnegative(),
+        }),
+      )
+      .min(1)
+      .max(featureCount)
+      .optional(),
+    matchMode: z.enum(["window", "whole"]).optional(),
+    startStep: z.enum(["bar", "sixteenth"]).optional(),
     topK: z.number().int().min(1).max(20).default(10),
     withinCapture: z.boolean().default(false),
     includeHistorical: z.boolean().default(false),
@@ -481,7 +497,67 @@ export const analysisComparisonItemSchema = z.strictObject({
     })
     .optional(),
 });
+const alignmentSchema = z.strictObject({
+  mode: z.enum(["equal", "repeat", "incompatible"]),
+  reason: z.string().optional(),
+  repeatedSide: z.enum(["left", "right"]).nullable(),
+  factor: z.number().int().positive(),
+  leftBeats: z.number(),
+  rightBeats: z.number(),
+  leftSeconds: z.number().nullable(),
+  rightSeconds: z.number().nullable(),
+});
+const featureSummarySchema = z.strictObject({
+  type: listeningFeatureTypeSchema,
+  units: z.string(),
+  distance: z.number().nullable(),
+  similarity: z.number().nullable(),
+  coverage: z.number(),
+  measuredCoverage: z.number().optional(),
+  oneSidedCoverage: z.number().optional(),
+  supportKey: z.string().length(64).optional(),
+  leftMean: z.number().optional(),
+  rightMean: z.number().optional(),
+  difference: z.number().optional(),
+  meanAbsoluteError: z.number().optional(),
+  worstBeat: z.number().optional(),
+  worstRepeat: z.number().optional(),
+  valueUnits: z.string().optional(),
+  repeats: z
+    .array(
+      z.strictObject({
+        index: z.number(),
+        coverage: z.number(),
+        similarity: z.number().nullable(),
+      }),
+    )
+    .max(32)
+    .optional(),
+  repeatsTruncated: z.boolean().optional(),
+  reason: z.string().optional(),
+  matchedEvents: z.number().optional(),
+  unmatchedEvents: z.number().optional(),
+  offsetBeats: z.number().optional(),
+  offsetMs: z.number().optional(),
+});
 const comparisonResultFields = {
+  alignment: alignmentSchema.optional(),
+  summary: z.array(featureSummarySchema).optional(),
+  previous: analysisSourceSchema.optional(),
+  changes: z
+    .array(
+      z.strictObject({
+        type: listeningFeatureTypeSchema,
+        previousSimilarity: z.number().nullable(),
+        editSimilarity: z.number().nullable(),
+        editWorstBeat: z.number().optional(),
+        previousDistance: z.number().nullable(),
+        editDistance: z.number().nullable(),
+        improvement: z.number().nullable(),
+        outcome: z.enum(["improved", "regressed", "unchanged", "inconclusive"]),
+      }),
+    )
+    .optional(),
   nextCursor: analysisCursor.nullable(),
   truncated: z.boolean(),
   readTarget: comparisonAnalysisTargetSchema,
@@ -518,8 +594,14 @@ export const analysisOperationResultSchema = z.discriminatedUnion("action", [
     truncated: z.boolean(),
     query: analysisSourceSchema,
     featureType: listeningFeatureTypeSchema,
-    distanceUnits: listeningFeatureSchema.shape.distanceUnits,
-    aggregation: z.literal("compared-value-weighted-rms-of-segment-distances"),
+    distanceUnits: z.string(),
+    aggregation: z.enum([
+      "compared-value-weighted-rms-of-segment-distances",
+      "weighted-similarity",
+      "beat-support",
+    ]),
+    matchMode: z.enum(["window", "whole"]).optional(),
+    skippedReasons: z.record(z.string(), z.number()).optional(),
     requestedTopK: z.number().int().min(1).max(20),
     selectedCount: z.number().int().min(0).max(20),
     returnedCount: z.number().int().min(0).max(20),
@@ -533,6 +615,17 @@ export const analysisOperationResultSchema = z.discriminatedUnion("action", [
           source: analysisSourceSchema,
           match: analysisSourceSchema,
           distance: z.number().finite().nonnegative(),
+          alignment: alignmentSchema.optional(),
+          contributions: z
+            .array(
+              z.strictObject({
+                type: listeningFeatureTypeSchema,
+                weight: z.number(),
+                similarity: z.number(),
+                coverage: z.number(),
+              }),
+            )
+            .optional(),
           comparisons: z.array(analysisComparisonItemSchema),
           evidence: z.strictObject({
             offset: z.number().int().nonnegative(),

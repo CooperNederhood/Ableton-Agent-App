@@ -50,6 +50,9 @@ const domains: readonly [ListeningFeatureType, number, number][] = [
   ],
   ["spread-summary/v1", 22050, 22051],
   ["rolloff-summary/v1", 22050, -1],
+  ["flatness-grid/v1", MIN_SPECTRAL_FLATNESS_DB, 0.01],
+  ["spread-grid/v1", 22050, -1],
+  ["rolloff-grid/v1", 22050, 22051],
   ["channel-attack-activity-grid/v1", 300, 0.5],
   ["channel-attack-strength-grid/v1", 0, MAX_METRIC_ATTACK_STRENGTH_DB + 1],
   ["balance-grid/v1", -1, 1.01],
@@ -77,6 +80,7 @@ describe("shared scalar feature domains for full vectors and pages", () => {
       if (
         ![
           "flatness-summary/v1",
+          "flatness-grid/v1",
           "balance-grid/v1",
           "correlation-grid/v1",
         ].includes(type)
@@ -89,7 +93,12 @@ describe("shared scalar feature domains for full vectors and pages", () => {
     expect(domains.map(([type]) => type)).toEqual(
       listeningFeatureTypeSchema.options,
     );
-    for (const type of ["spread-summary/v1", "rolloff-summary/v1"] as const) {
+    for (const type of [
+      "spread-summary/v1",
+      "rolloff-summary/v1",
+      "spread-grid/v1",
+      "rolloff-grid/v1",
+    ] as const) {
       expect(isListeningFeatureValueValid(type, 23000, 44100)).toBe(false);
       expect(isListeningFeatureValueValid(type, 23000, 48000)).toBe(true);
     }

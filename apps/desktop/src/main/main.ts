@@ -27,8 +27,10 @@ import {
   stopDesktopLifecycle,
 } from "./lifecycle.js";
 import { publishSignalSecrets } from "./signal-credentials.js";
+import { resetListeningStores } from "@ableton-agent/project-state";
 import {
   ensureLiveAgentStorage,
+  listListeningStores,
   loadProfileRegistry,
   migrateLegacyStorage,
   resolveLiveAgentStorage,
@@ -504,6 +506,20 @@ async function bootstrap(): Promise<void> {
       event.name,
       event.attributes,
     );
+  }
+  await logger.write("info", "Listening reset started");
+  try {
+    const counts = await resetListeningStores(
+      await listListeningStores(storage),
+      (inventory) =>
+        logger.write("info", "Listening reset inventory", inventory),
+    );
+    await logger.write("info", "Listening reset completed", counts);
+  } catch (error) {
+    await logger.write("error", "Listening reset failed", {
+      error: String(error),
+    });
+    throw error;
   }
   composition = await composeProfile(storage, migration);
   diagnostics = createDiagnostics(storage, migration.status);

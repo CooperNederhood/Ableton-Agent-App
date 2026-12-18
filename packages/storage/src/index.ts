@@ -1631,6 +1631,65 @@ async function validateNestedMigrationSource(
   };
 }
 
+function isProfileBackup(name: string): boolean {
+  return /\.(?:pre-v2|nested-migration|migration|rollback|deleting)-[a-f0-9-]{36}$/u.test(
+    name,
+  );
+}
+
+/** Discover only canonical store locations, including sessions absent from registries. */
+export async function listListeningStores(layout: LiveAgentStorageLayout) {
+  const stores: { kind: "context" | "quiz"; path: string }[] = [];
+  async function directories(root: string): Promise<string[]> {
+    await assertNoSymbolicLinkPath(layout.root, root);
+    if (!(await exists(root))) return [];
+    return (await readdir(root, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  }
+  async function add(kind: "context" | "quiz", path: string) {
+    await assertNoSymbolicLinkPath(layout.root, path);
+    if (!(await exists(path))) return;
+    if (!(await lstat(path)).isFile())
+      throw new Error(`Expected a database file at '${path}'`);
+    stores.push({ kind, path });
+  }
+  for (const profile of await directories(join(layout.root, "profiles"))) {
+    if (!profilePattern.test(profile) || isProfileBackup(profile)) continue;
+    const current = resolveLiveAgentStorage({
+      environment: { LIVE_AGENT_HOME: layout.root },
+      profile,
+    });
+    await add("quiz", current.quizHistoryPath);
+    const projects = await directories(current.projectStateDirectory);
+    for (const liveProjectId of [undefined, ...projects]) {
+      const sets =
+        liveProjectId === undefined
+          ? current.unassignedLiveSetStateDirectory
+          : resolveProjectStorage(current, liveProjectId).liveSetStateDirectory;
+      for (const liveSetId of await directories(sets)) {
+        const set = resolveLiveSetStorage(
+          current,
+          liveProjectId === undefined
+            ? { ownership: "unassigned", liveSetId }
+            : { ownership: "project", projectId: liveProjectId, liveSetId },
+        );
+        for (const session of await directories(set.sessionStateDirectory)) {
+          await add(
+            "context",
+            resolveNestedSessionStorageAtRoot(
+              set.sessionStateDirectory,
+              session,
+            ).entityContextPath,
+          );
+        }
+      }
+    }
+  }
+  return stores;
+}
+
 async function everyProfileUsesNestedStorage(
   layout: LiveAgentStorageLayout,
 ): Promise<boolean> {

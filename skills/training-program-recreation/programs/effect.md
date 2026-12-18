@@ -41,7 +41,9 @@ graded deterministically by **perceptual audio similarity**.
    cutoff/LFO, drive/curve/output, decay/size/wet, delay time/feedback,
    threshold/ratio/attack/release).
 3. Run **1–2 listen-and-compare passes**: listen to the Workspace track with
-   `ableton_listen`, compare its audio metrics against the Reference capture,
+   `ableton_listen`. Use `ableton_context` with `action: "compare"`,
+   `alignment: "strict"`, Reference as `left`, this take as `right` and
+   the prior Workspace capture as `previous`. Check for regressions
    and refine the largest discrepancies. Capture your final Workspace
    `attemptContextId` after the last tweak.
 4. Call `grade_recreation_challenge` with `challengeId`, `referenceContextId`,

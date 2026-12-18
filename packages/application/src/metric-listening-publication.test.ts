@@ -102,7 +102,7 @@ function fixture(partial = false): MetricListeningPublicationInput {
 }
 
 describe("explicit independent metric publication", () => {
-  it("exposes all five analyzer features through persisted typed detail, comparison and source-excluding search", async () => {
+  it("exposes analyzer features through persisted typed detail, comparison and source-excluding search", async () => {
     const original = fixture();
     const first: MetricListeningPublicationInput = {
       ...original,
@@ -201,6 +201,9 @@ describe("explicit independent metric publication", () => {
         ["flatness-summary/v1", 10, "dB"],
         ["spread-summary/v1", 250, "Hz"],
         ["rolloff-summary/v1", 250, "Hz"],
+        ["flatness-grid/v1", 10, "dB"],
+        ["spread-grid/v1", 250, "Hz"],
+        ["rolloff-grid/v1", 250, "Hz"],
       ] as const) {
         const features = [];
         for (const contextId of sourceIds) {
@@ -244,6 +247,13 @@ describe("explicit independent metric publication", () => {
           expect(detail.feature.record.feature.units).toBe("midi-semitones");
         if (featureType === "flatness-summary/v1")
           expect(detail.page.values).toEqual([-20, null]);
+        if (featureType === "flatness-grid/v1") {
+          expect(detail.page.values?.slice(0, 2)).toEqual([-20, null]);
+          expect(detail.page.cells[0]?.channelCoveredSamples).toEqual([
+            detail.page.cells[0]!.expectedSamples,
+            0,
+          ]);
+        }
         const compared = await host.executeContextOperation(
           {
             action: "compare-features",

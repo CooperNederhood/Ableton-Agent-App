@@ -103,9 +103,12 @@ const analyzerTypes: ListeningFeatureType[] = [
   "flatness-summary/v1",
   "spread-summary/v1",
   "rolloff-summary/v1",
+  "flatness-grid/v1",
+  "spread-grid/v1",
+  "rolloff-grid/v1",
 ];
 describe("qualified analyzer feature arithmetic", () => {
-  it("retains immutable source values and independent physical units for all five mappings", () => {
+  it("retains immutable source values and independent physical units for all mappings", () => {
     const { observation, range } = fixture();
     const before = JSON.stringify(observation);
     for (const type of analyzerTypes) {
@@ -479,11 +482,12 @@ describe("qualified analyzer feature arithmetic", () => {
         ],
       },
     });
-    expect(extractListeningFeature("pitch-grid/v1", observation)).toMatchObject(
-      { status: "unavailable", reason: "missing-alignment" },
-    );
-    for (const type of analyzerTypes.filter((type) => type !== "pitch-grid/v1"))
-      expect(extractListeningFeature(type, observation).status).toBe("ready");
+    for (const type of analyzerTypes)
+      expect(extractListeningFeature(type, observation)).toMatchObject(
+        type.endsWith("-grid/v1")
+          ? { status: "unavailable", reason: "missing-alignment" }
+          : { status: "ready" },
+      );
   });
 
   it("retains explicit unpadded tails and rejects mismatched timeline source geometry", () => {
@@ -539,4 +543,58 @@ describe("qualified analyzer feature arithmetic", () => {
       expect(feature.channelSupport).toEqual([[[0, 7168]], [[0, 7168]]]);
     }
   });
+
+  it.each([
+    ["flatness-grid/v1", "flatness-summary/v1", -20],
+    ["spread-grid/v1", "spread-summary/v1", 500],
+    ["rolloff-grid/v1", "rolloff-summary/v1", 1000],
+  ] as const)(
+    "weights %s by cell overlap without filling invalid channels",
+    (type, summary, factor) => {
+      const { observation, range } = fixture({
+        tempoBpm: 234.375,
+        endBeat: 0.5,
+        shape: (index) => [
+          {
+            state: "valid",
+            flatnessDb: -20 * (index + 1),
+            spreadHz: 500 * (index + 1),
+            rolloffHz: 1000 * (index + 1),
+          },
+          index === 1
+            ? {
+                state: "silence",
+                flatnessDb: null,
+                spreadHz: null,
+                rolloffHz: null,
+              }
+            : healthyShape,
+        ],
+      });
+      const grid = extractListeningFeature(type, observation, range);
+      expect(grid.values).toEqual([
+        expect.closeTo((4 * factor) / 3),
+        null,
+        expect.closeTo((8 * factor) / 3),
+        null,
+      ]);
+      expect(grid.channelSupport).toEqual([
+        [[0, 6144]],
+        [
+          [0, 2048],
+          [4096, 6144],
+        ],
+      ]);
+      for (const cell of grid.grid!.cells)
+        expect(cell).toMatchObject({
+          coveredSamples: 3072,
+          channelCoveredSamples: [3072, 2048],
+          channelReasons: [null, "silence"],
+        });
+      expect(extractListeningFeature(summary, observation).values).toEqual([
+        2 * factor,
+        factor,
+      ]);
+    },
+  );
 });

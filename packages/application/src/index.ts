@@ -5042,7 +5042,7 @@ export class CopilotAgentService implements AgentService {
                 .max(1)
                 .optional()
                 .describe(
-                  "Listening only: override the Note IoU threshold. Patch and effect require every scored dimension to meet the difficulty threshold (easy 0.70, medium 0.80, hard/adversarial 0.90).",
+                  "Listening only: override the Note IoU threshold. Patch and effect require all seven dimensions to meet the assigned challenge threshold.",
                 ),
               ifWrongInstructions: z
                 .string()
@@ -5333,17 +5333,20 @@ export class CopilotAgentService implements AgentService {
                     params.referenceContextId,
                     listeningContext,
                     "Reference",
-                    patchTraining ? record.targetSpec : undefined,
+                    record.targetSpec,
+                    patchTraining,
                   ),
                   this.#loadAudioMetricsForGrading(
                     params.baselineContextId,
                     listeningContext,
                     "Baseline",
+                    record.targetSpec,
                   ),
                   this.#loadAudioMetricsForGrading(
                     params.attemptContextId,
                     listeningContext,
                     "Attempt",
+                    record.targetSpec,
                   ),
                 ]);
               const audioGrade = gradeAudioRecreation(
@@ -5546,8 +5549,9 @@ export class CopilotAgentService implements AgentService {
   async #loadAudioMetricsForGrading(
     contextId: string,
     listeningContext: ListeningExecutionContext,
-    label: string,
-    patchTarget?: RecreationTargetSpec,
+    label: "Reference" | "Baseline" | "Attempt",
+    patchTarget: RecreationTargetSpec,
+    includeMidiTiming = false,
   ): Promise<AudioMetricsSnapshot> {
     if (this.options.executeContextOperation === undefined) {
       throw new Error(
@@ -5569,9 +5573,38 @@ export class CopilotAgentService implements AgentService {
       );
     }
 
+    const { source, geometry } = overviewRes.overview;
+    const reference = label === "Reference";
+    if (
+      source?.view !== "session" ||
+      source.target.track.index !==
+        (reference
+          ? patchTarget.referenceTrackIndex
+          : patchTarget.workspaceTrackIndex) ||
+      source.target.sceneIndex !==
+        (reference
+          ? patchTarget.referenceClipSlotIndex
+          : patchTarget.workspaceClipSlotIndex)
+    )
+      throw new Error(
+        `${label} capture does not match the assigned track and clip slot. No grade recorded.`,
+      );
+    if (
+      source.coordinate &&
+      Math.abs(
+        source.coordinate.endBeat -
+          source.coordinate.startBeat -
+          (geometry.endBeat - geometry.startBeat),
+      ) > 1e-9
+    )
+      throw new Error(
+        `${label} capture does not cover its complete clip range. No grade recorded.`,
+      );
     const availableMetrics = new Set(
       overviewRes.overview.metrics
-        .filter((m) => m.availability === "available" && m.status !== "failed")
+        .filter(
+          (m) => m.availability === "available" && m.status === "complete",
+        )
         .map((m) => m.metric),
     );
 
@@ -5610,16 +5643,19 @@ export class CopilotAgentService implements AgentService {
           },
           listeningContext,
         );
-        if (res.action !== "stream-records") break;
+        if (res.action !== "stream-records")
+          throw new Error(`${label}: missing ${metric} page.`);
         if (res.page !== null && res.page.metric === metric) {
           for (const rec of res.page.records) {
             records.push(rec);
           }
         }
-        if (res.nextCursor === undefined) break;
+        if (res.nextCursor === undefined) return records;
         cursor = res.nextCursor;
       }
-      return records;
+      throw new Error(
+        `${label}: incomplete ${metric} evidence after 256 pages. No grade recorded.`,
+      );
     };
 
     const [melBands, level, spectralShape, spectralCentroid, attackRecords] =
@@ -5631,16 +5667,8 @@ export class CopilotAgentService implements AgentService {
         readMetricPages("attacks"),
       ]);
 
-    const { source, geometry } = overviewRes.overview;
     let midiTiming: AudioMetricsSnapshot["midiTiming"];
-    if (
-      patchTarget &&
-      spectralShape?.length &&
-      source?.view === "session" &&
-      source.kind === "midi" &&
-      source.target.track.index === patchTarget.referenceTrackIndex &&
-      source.target.sceneIndex === patchTarget.referenceClipSlotIndex
-    ) {
+    if (includeMidiTiming && spectralShape?.length && source.kind === "midi") {
       try {
         midiTiming = {
           tempoBpm: geometry.tempoBpm,
@@ -5655,6 +5683,8 @@ export class CopilotAgentService implements AgentService {
     }
     return {
       ...(midiTiming ? { midiTiming } : {}),
+      tempoBpm: geometry.tempoBpm,
+      durationBeats: geometry.endBeat - geometry.startBeat,
       sampleRate: overviewRes.overview.geometry.sampleRate,
       startSample: overviewRes.overview.geometry.startSample,
       ...(melBands === undefined ? {} : { melBands }),

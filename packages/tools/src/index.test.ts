@@ -2284,10 +2284,10 @@ describe("Ableton tools", () => {
         expect(schema.includes(`"${action}"`)).toBe(actions.includes(action));
       if (actions.includes("search")) {
         expect(tool?.description).toContain(
-          "search(query, scope, featureType, topK, withinCapture, includeHistorical, cursor)",
+          "search(query, scope, featureType, profile, weights, matchMode, startStep, topK, withinCapture, includeHistorical, cursor)",
         );
         expect(tool?.description).toContain(
-          "compare(left, right, featureTypes, includeHistorical, cursor)",
+          "compare(alignment, previous, left, right, featureTypes, includeHistorical, cursor)",
         );
       } else {
         expect(tool?.description).not.toContain("search(query");

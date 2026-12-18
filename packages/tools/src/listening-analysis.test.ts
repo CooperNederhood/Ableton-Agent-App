@@ -7,7 +7,10 @@ import {
   listeningFeatureDefinition,
   segmentListeningObservation,
 } from "@ableton-agent/protocol";
-import { createSyntheticMetricListeningObservation } from "@ableton-agent/protocol/testing";
+import {
+  createSyntheticMetricListeningObservation,
+  withSyntheticAnalyzerTimelines,
+} from "@ableton-agent/protocol/testing";
 import { createListeningTools } from "./listening-tools.js";
 import { summarizeListeningFeatures } from "./listening-summary.js";
 import {
@@ -150,7 +153,9 @@ describe("musical listening contract", () => {
   });
 
   it("aligns named canonical features, keeps summaries separate, and splits oversized rows without normalization", () => {
-    const observation = createSyntheticMetricListeningObservation();
+    const observation = withSyntheticAnalyzerTimelines(
+      createSyntheticMetricListeningObservation(),
+    );
     const [segment] = segmentListeningObservation(observation, {
       version: 1,
       coordinate: "transport-beats",
@@ -163,6 +168,9 @@ describe("musical listening contract", () => {
     const types = [
       "level-grid/v1",
       "centroid-grid/v1",
+      "flatness-grid/v1",
+      "spread-grid/v1",
+      "rolloff-grid/v1",
       "peak-summary/v1",
     ] as const;
     const views: ListeningAnalysisFeature[] = types.map((type) => ({
@@ -217,7 +225,18 @@ describe("musical listening contract", () => {
     expect(first.features.map(({ type }) => type)).toEqual([
       "level-grid/v1",
       "centroid-grid/v1",
+      "flatness-grid/v1",
+      "spread-grid/v1",
+      "rolloff-grid/v1",
     ]);
+    expect(first.features.slice(2)).toMatchObject(
+      [-20, 500, 1000].map((value) => ({
+        dimensions: ["left", "right"],
+        values: [value, null],
+        channelReasons: [null, "silence"],
+        channelCoveredSamples: [6000, 0],
+      })),
+    );
     expect(first.features[0]).not.toHaveProperty("featureId");
     expect(first.features[0]).not.toHaveProperty("readTarget");
     expect(first.supportCoordinate).toBe("segment-relative-samples");

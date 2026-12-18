@@ -1,10 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 import type { BindParams, Database, ParamsObject } from "sql.js";
 
-import { loadSqlJs } from "./sqlite.js";
+import {
+  acquireDatabaseLock,
+  LISTENING_STORE_VERSION,
+  loadSqlJs,
+  publishDatabase,
+  releaseDatabaseLock,
+} from "./sqlite.js";
 
 export const MC_QUIZ_CHOICES = ["A", "B", "C", "D"] as const;
 export type McQuizChoice = (typeof MC_QUIZ_CHOICES)[number];
@@ -49,6 +55,13 @@ export const DEFAULT_RECREATION_PASS_THRESHOLDS: Record<
   easy: 0.7,
   medium: 0.8,
   hard: 0.9,
+  adversarial: 0.9,
+};
+
+export const AUDIO_PASS_THRESHOLDS: Record<McQuizDifficulty, number> = {
+  easy: 0.61,
+  medium: 0.71,
+  hard: 0.81,
   adversarial: 0.9,
 };
 
@@ -459,6 +472,35 @@ function validationQuestion(
   return row ? toRecreationChallengeRecord(row) : undefined;
 }
 
+export function prepareQuizReset(database: Database) {
+  if (
+    !selectRow(
+      database,
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='mc_quiz_instances'",
+    )
+  )
+    throw new Error("Unrecognized quiz store");
+  const hasChallenges = selectRow(
+    database,
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='recreation_quiz_instances'",
+  );
+  if (!hasChallenges) return { counts: { challenges: 0 }, prune() {} };
+  // Both phases and every retry carry their own program. Do not follow
+  // cross-program references into MIDI/listening history.
+  const obsolete =
+    "FROM recreation_quiz_instances WHERE program IN ('patch', 'effect')";
+  return {
+    counts: {
+      challenges: Number(
+        selectRow(database, `SELECT count(*) AS n ${obsolete}`)?.n,
+      ),
+    },
+    prune() {
+      database.run(`DELETE ${obsolete}`);
+    },
+  };
+}
+
 export class SqliteMcQuizStore implements McQuizStore {
   readonly #filePath: string;
   #queue: Promise<void> = Promise.resolve();
@@ -491,6 +533,17 @@ export class SqliteMcQuizStore implements McQuizStore {
       }
     }
     const database = bytes ? new SQL.Database(bytes) : new SQL.Database();
+    if (!bytes)
+      database.run(`PRAGMA user_version = ${LISTENING_STORE_VERSION.quiz}`);
+    else if (
+      Number(selectRow(database, "PRAGMA user_version")?.user_version) !==
+      LISTENING_STORE_VERSION.quiz
+    ) {
+      database.close();
+      throw new Error(
+        `Quiz store requires a listening reset or newer application: ${this.#filePath}`,
+      );
+    }
     database.exec(SCHEMA_SQL);
     if (
       !selectRow(
@@ -541,33 +594,25 @@ export class SqliteMcQuizStore implements McQuizStore {
     return database;
   }
 
-  async #saveDatabase(database: Database): Promise<void> {
-    const directory = dirname(this.#filePath);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const tempPath = `${this.#filePath}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(tempPath, database.export(), { mode: 0o600 });
-      await rename(tempPath, this.#filePath);
-    } catch (error) {
-      await rm(tempPath, { force: true }).catch(() => undefined);
-      throw error;
-    }
-  }
-
   async #withDatabase<T>(
     mode: "read" | "write",
     fn: (database: Database) => T,
   ): Promise<T> {
     return this.#serialized(async () => {
-      const database = await this.#openDatabase();
+      const lockPath = `${this.#filePath}.lock`;
+      await mkdir(dirname(this.#filePath), { recursive: true, mode: 0o700 });
+      const lock = await acquireDatabaseLock(lockPath);
+      let database: Database | undefined;
       try {
+        database = await this.#openDatabase();
         const result = fn(database);
         if (mode === "write") {
-          await this.#saveDatabase(database);
+          await publishDatabase(this.#filePath, database.export());
         }
         return result;
       } finally {
-        database.close();
+        database?.close();
+        await releaseDatabaseLock(lock, lockPath);
       }
     });
   }
@@ -852,9 +897,10 @@ export class SqliteMcQuizStore implements McQuizStore {
     const phase = input.phase ?? "train";
     const createdAt = new Date().toISOString();
     const passThreshold =
-      (input.program === "listening"
-        ? input.targetSpec.passThreshold
-        : undefined) ?? DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty];
+      input.program === "listening"
+        ? (input.targetSpec.passThreshold ??
+          DEFAULT_RECREATION_PASS_THRESHOLDS[input.difficulty])
+        : AUDIO_PASS_THRESHOLDS[input.difficulty];
     return this.#withDatabase("write", (database) => {
       const preset = input.targetSpec.presetName;
       if (input.program === "patch" && !preset?.toLowerCase().endsWith(".adv"))

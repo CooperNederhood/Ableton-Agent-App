@@ -197,8 +197,11 @@ Sub-agents run inside the parent's SDK session:
   `grade_recreation_challenge`. `listening` uses MIDI Note IoU. For `patch`
   and `effect`, the parent captures the untouched Workspace before editing and
   compares both that baseline and its final attempt to the same Reference.
-  The lowest available component similarity is the score. Every scored
-  component must reach the difficulty threshold. Signed differences from
+  Strict grading uses the same beat-aligned [comparison](listening.md#how-comparisons-and-searches-line-up)
+  as stored listening. The weakest of level, mel, centroid, flatness, spread,
+  rolloff and attacks determines the score. Missing required evidence or
+  mismatched tempo, length or clip targets leaves the challenge ungraded.
+  Weighted search never determines a grade. Signed differences from
   baseline are feedback only. Patch training also returns `grade.flatnessFeedback`
   for paired valid frames: mean dB values, signed attempt minus reference,
   mean absolute error and frame counts. When the captured Reference Session

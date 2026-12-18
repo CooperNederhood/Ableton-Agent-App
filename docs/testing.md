@@ -100,11 +100,48 @@ control. Check Live's display values: equal steps need not mean equal dB or Hz.
 `sweep.json` is updated after each capture. Compare each edit with the unchanged
 and restored scores for that sound. Signed error is edit minus reference;
 absolute error catches deviations that cancel in the mean. Both use only
-paired valid frames, unlike the grade, which also scores silence agreement.
+paired valid frames. Joint silence is not evidence of matching timbre.
 These measurements test sensitivity, not what listeners find acceptable.
 To repeat selected sounds, add `--preset 'Celesta Sustained.adv'` once per
 name from the sweep's printed list. A partial pass is discarded and retried
 once. If the run stops, use only sounds with a final `restored` entry.
+
+For offline comparison, run `pnpm live:calibrate-grader --evidence` instead
+of `--sweep`. Use the same `--preset` filter to narrow a run. This mode
+records an unchanged pair, 1% and 25% edits of one enabled control and a
+restoration. It targets Be Sustain on `Bells Brushed Hits.adv` (the
+sustain-from-off case), Volume on stock Operator and Osc-B Level elsewhere.
+Stock Operator also gets repeated rather than varied bars, 90 and 150 BPM,
+an octave shift, a quiet decay, muted notes, and separate unchanged pairs
+with built-in Reverb and Auto Filter when available.
+
+Each completed take is saved atomically as `<run-id>/NNN.json.gz`. Gunzip
+and parse it as JSON: `name` identifies the source, `effect`, `label`,
+`notes` and edit readbacks describe the condition, and `data` is the raw
+metric snapshot, including `tempoBpm`, `durationBeats`, `sampleRate`,
+`startSample` and native frame support intervals. No audio or credentials
+belong in snapshots. The runner uses local bridge authentication, a disposable
+listener secret and no model. Keep all takes and effect variants of one
+source together when dividing calibration and held-out data. A normalized
+control change is not proof of an audible difference.
+
+After building, `node scripts/replay-grader.mjs .test-artifacts/calibration/<run-id>`
+replays the saved evidence offline. The development sources are Bells Brushed
+Hits and Celesta Sustained; other sources and their effect variants are held
+out. Read the per-source rows, not just the pooled scores. The pilot uses
+`1 / (1 + (distance / scale)^2)` with scales of 14 dB RMS level, 0.005
+log-mel cosine distance, 0.33 octaves centroid, 3.2 dB flatness, 0.30 octaves
+spread, 0.12 octaves rolloff and 0.12 event error. These are roughly three
+times the largest unchanged/restored errors on those two development sounds.
+Detector endpoints may match across one 100 ms analysis window. A continuous
+dimension needs 98% measured time (allowing incomplete FFT edges) and shared
+valid values. Valid coverage can be lower during quiet tails.
+
+The pilot audio thresholds (0.61, 0.71, 0.81, 0.90) divide the gap between
+the highest large-edit score (0.5173) and lowest unchanged/restored score
+(0.9066). They are engineering hypotheses, not listening-panel judgments.
+Check false failures on other sounds and false matches on distinct sources
+before release. Never fit to validation quizzes.
 
 The opt-in `orchestra-group-glue-compressor` capability check needs a private
 Live 11 `.als` with the empty `Ambient-orchestra` group and its other tracks.

@@ -29,7 +29,7 @@ export function isListeningFeatureValueValid(
   if (value === null) return true;
   if (!Number.isFinite(value) || value > MAX_LISTENING_FEATURE_VALUE)
     return false;
-  if (type === "flatness-summary/v1")
+  if (type === "flatness-summary/v1" || type === "flatness-grid/v1")
     return (
       value >= MIN_SPECTRAL_FLATNESS_DB && value <= MAX_SPECTRAL_FLATNESS_DB
     );
@@ -71,6 +71,8 @@ export function isListeningFeatureValueValid(
       return value <= 1;
     case "spread-summary/v1":
     case "rolloff-summary/v1":
+    case "spread-grid/v1":
+    case "rolloff-grid/v1":
       return value <= sampleRate / 2;
   }
 }
@@ -94,6 +96,7 @@ export const listeningFeatureDistanceSchema = z.enum([
   "rms-ratio/v1",
   "absolute-native-fft-energy/v1",
   "rms-hz/v1",
+  "rms-db/v1",
   "rms-count/v1",
   "rms-db-rise/v1",
   "euclidean-normalized-magnitude/v1",
@@ -344,6 +347,36 @@ export const LISTENING_FEATURE_DEFINITIONS: readonly Definition[] =
       2,
       "spectral-shape-profile/v1",
       "Independent-channel support-weighted valid 95-percent magnitude rolloff in Hz",
+    ),
+    definition(
+      "flatness-grid/v1",
+      "stereo-spectral-flatness",
+      "rms-db/v1",
+      "dB",
+      2,
+      "spectral-shape-profile/v1",
+      "Per-channel overlap-weighted signed dB flatness in fully supported sixteenth-note cells",
+      true,
+    ),
+    definition(
+      "spread-grid/v1",
+      "stereo-spectral-spread",
+      "rms-hz/v1",
+      "Hz",
+      2,
+      "spectral-shape-profile/v1",
+      "Per-channel overlap-weighted spectral spread in fully supported sixteenth-note cells; not stereo width",
+      true,
+    ),
+    definition(
+      "rolloff-grid/v1",
+      "stereo-spectral-rolloff-95",
+      "rms-hz/v1",
+      "Hz",
+      2,
+      "spectral-shape-profile/v1",
+      "Per-channel overlap-weighted 95-percent magnitude rolloff in fully supported sixteenth-note cells",
+      true,
     ),
     definition(
       "channel-attack-activity-grid/v1",

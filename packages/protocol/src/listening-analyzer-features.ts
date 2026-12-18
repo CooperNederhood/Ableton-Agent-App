@@ -59,6 +59,9 @@ export function extractAnalyzerListeningFeature(
   range: ListeningFeatureRange,
 ): ListeningFeature {
   const definition = listeningFeatureDefinition(type);
+  const flatness =
+    type === "flatness-summary/v1" || type === "flatness-grid/v1";
+  const spread = type === "spread-summary/v1" || type === "spread-grid/v1";
   const pitch =
     definition.profile === "pitch-profile/v1" &&
     observation.metrics.pitch !== undefined
@@ -113,9 +116,9 @@ export function extractAnalyzerListeningFeature(
             ): number | null =>
               channel.state !== "valid"
                 ? null
-                : type === "flatness-summary/v1"
+                : flatness
                   ? channel.flatnessDb
-                  : type === "spread-summary/v1"
+                  : spread
                     ? channel.spreadHz
                     : channel.rolloffHz;
             const reason = (
@@ -159,7 +162,7 @@ export function extractAnalyzerListeningFeature(
       weighted(validRecords[channel], interval, (record) => [
         record.values[channel]!,
       ])?.[0] ?? null;
-    return result !== null && type === "flatness-summary/v1"
+    return result !== null && flatness
       ? Math.max(
           MIN_SPECTRAL_FLATNESS_DB,
           Math.min(MAX_SPECTRAL_FLATNESS_DB, result),

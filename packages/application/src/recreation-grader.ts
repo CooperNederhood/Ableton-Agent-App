@@ -1,7 +1,13 @@
 import type {
   DeviceParameterSummary,
+  ListeningFeatureSource,
   MetricAudioObservation,
 } from "@ableton-agent/protocol";
+import {
+  alignPassages,
+  audioDimensions,
+  compareAudioFeature,
+} from "./audio-comparison.js";
 
 export interface MidiNoteInput {
   pitch: number;
@@ -63,7 +69,6 @@ export interface DeviceParameterDiffItem {
 }
 
 const DEFAULT_TIMING_TOLERANCE_BEATS = 0.0625;
-const ATTACK_TOLERANCE_SECONDS = 0.06;
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -169,11 +174,15 @@ export function gradeMidiNoteIoU(
 export interface AudioMetricsSnapshot {
   sampleRate: number;
   startSample: number;
+  tempoBpm?: number;
+  durationBeats?: number;
   midiTiming?: { tempoBpm: number; notes: readonly MidiNoteInput[] };
   melBands?: readonly {
+    support?: { startSample: number; endSample: number };
     magnitudes: readonly [readonly number[], readonly number[]];
   }[];
   level?: readonly {
+    support?: { startSample: number; endSample: number };
     rms: readonly [number, number];
   }[];
   spectralShape?: readonly {
@@ -189,24 +198,33 @@ export interface AudioMetricsSnapshot {
     )[];
   }[];
   spectralCentroid?: readonly {
+    support?: { startSample: number; endSample: number };
     centroidHz: number | null;
   }[];
   attacks?: {
     available: boolean;
     records: readonly {
-      events: readonly { sample: number }[];
+      support?: { startSample: number; endSample: number };
+      channels?:
+        | readonly {
+            events: readonly { sample: number; strength?: number }[];
+          }[]
+        | undefined;
+      events: readonly { sample: number; strength?: number }[];
     }[];
   };
 }
 
-function toAudioMetricsSnapshot(
-  input: MetricAudioObservation | AudioMetricsSnapshot,
+export function toAudioMetricsSnapshot(
+  input: ListeningFeatureSource | AudioMetricsSnapshot,
 ): AudioMetricsSnapshot {
-  if (!("schema" in input)) return input;
+  if (!("metrics" in input)) return input;
   const attacksStatus = input.metrics.attacks.status;
   return {
     sampleRate: input.geometry.sampleRate,
-    startSample: input.sourceCoverage.startSample,
+    startSample: input.geometry.startSample,
+    tempoBpm: input.geometry.tempoBpm,
+    durationBeats: input.geometry.endBeat - input.geometry.startBeat,
     ...(input.metrics["mel-bands"]?.frames
       ? { melBands: input.metrics["mel-bands"].frames }
       : {}),
@@ -221,69 +239,6 @@ function toAudioMetricsSnapshot(
       records: input.metrics.attacks.records,
     },
   };
-}
-
-function scoreMelBands(
-  refObs: AudioMetricsSnapshot,
-  attObs: AudioMetricsSnapshot,
-): number | null {
-  const refFrames = refObs.melBands;
-  const attFrames = attObs.melBands;
-  if (!refFrames?.length || !attFrames?.length) return null;
-
-  const count = Math.min(refFrames.length, attFrames.length);
-  let sumSim = 0;
-
-  for (let i = 0; i < count; i++) {
-    const r = refFrames[i]!.magnitudes;
-    const a = attFrames[i]!.magnitudes;
-    const bands = Math.min(r[0].length, a[0].length);
-    if (bands === 0) continue;
-
-    let dot = 0;
-    let normR2 = 0;
-    let normA2 = 0;
-    for (let b = 0; b < bands; b++) {
-      const rv = Math.log1p(0.5 * (r[0][b]! + r[1][b]!) * 1000);
-      const av = Math.log1p(0.5 * (a[0][b]! + a[1][b]!) * 1000);
-      dot += rv * av;
-      normR2 += rv * rv;
-      normA2 += av * av;
-    }
-    const normR = Math.sqrt(normR2);
-    const normA = Math.sqrt(normA2);
-    if (normR < 1e-9 && normA < 1e-9) {
-      sumSim += 1;
-    } else if (normR < 1e-9 || normA < 1e-9) {
-      sumSim += 0;
-    } else {
-      sumSim += clamp01(dot / (normR * normA));
-    }
-  }
-
-  return clamp01(sumSim / count);
-}
-
-function rmsToDb(rms: readonly [number, number]): number {
-  const mono = 0.5 * (rms[0] + rms[1]);
-  return 20 * Math.log10(Math.max(mono, 1e-6));
-}
-
-function scoreLevelEnvelope(
-  refObs: AudioMetricsSnapshot,
-  attObs: AudioMetricsSnapshot,
-): number | null {
-  const refRecs = refObs.level;
-  const attRecs = attObs.level;
-  if (!refRecs?.length || !attRecs?.length) return null;
-
-  const count = Math.min(refRecs.length, attRecs.length);
-  let dbDiffSum = 0;
-  for (let i = 0; i < count; i++) {
-    dbDiffSum += Math.abs(rmsToDb(refRecs[i]!.rms) - rmsToDb(attRecs[i]!.rms));
-  }
-  const meanDbDiff = dbDiffSum / count;
-  return clamp01(Math.exp(-meanDbDiff / 12));
 }
 
 type ShapeFrame = NonNullable<AudioMetricsSnapshot["spectralShape"]>[number];
@@ -323,36 +278,83 @@ export function describeFlatness(
     }
     return phase;
   };
-  type Pair = { referenceDb: number; attemptDb: number };
+  type Pair = {
+    referenceDb: number;
+    attemptDb: number;
+    duration: number;
+    absolute: number;
+  };
   const all: Pair[] = [];
   const phases: Record<"attack" | "sustain" | "release", Pair[]> = {
     attack: [],
     sustain: [],
     release: [],
   };
-  for (let i = 0; i < Math.min(ref.length, att.length); i++) {
-    const r = validChannels(ref[i]!);
-    const a = validChannels(att[i]!);
-    if (!r.length || !a.length) continue;
-    const pair = { referenceDb: meanFlatness(r), attemptDb: meanFlatness(a) };
+  const seconds = (sample: number, snapshot: AudioMetricsSnapshot) =>
+    (sample - snapshot.startSample) / snapshot.sampleRate;
+  let i = 0,
+    j = 0,
+    through = 0;
+  while (i < ref.length && j < att.length) {
+    const left = ref[i]!,
+      right = att[j]!;
+    if (!left.support) {
+      i++;
+      continue;
+    }
+    if (!right.support) {
+      j++;
+      continue;
+    }
+    const start = Math.max(
+      through,
+      seconds(left.support.startSample, reference),
+      seconds(right.support.startSample, attempt),
+    );
+    const x = seconds(left.support.endSample, reference),
+      y = seconds(right.support.endSample, attempt);
+    if (x <= y) i++;
+    if (y <= x) j++;
+    const end = Math.min(x, y);
+    if (end <= start) continue;
+    through = end;
+    const r = validChannels(left),
+      a = validChannels(right);
+    if (!a.length || !r.length) continue;
+    const referenceDb = meanFlatness(r),
+      attemptDb = meanFlatness(a);
+    const pair = {
+      referenceDb,
+      attemptDb,
+      duration: end - start,
+      absolute:
+        r.length === a.length
+          ? r.reduce(
+              (sum, c, k) => sum + Math.abs(c.flatnessDb - a[k]!.flatnessDb),
+              0,
+            ) / r.length
+          : Math.abs(referenceDb - attemptDb),
+    };
     all.push(pair);
-    const phase = phaseAt(ref[i]!.support);
+    const phase = phaseAt({
+      startSample: reference.startSample + start * reference.sampleRate,
+      endSample: reference.startSample + end * reference.sampleRate,
+    });
     if (phase) phases[phase].push(pair);
   }
   if (!all.length) return null;
   const summarize = (pairs: Pair[]) => {
     if (!pairs.length) return null;
+    const duration = pairs.reduce((sum, p) => sum + p.duration, 0);
     const mean = (value: (p: Pair) => number) =>
-      pairs.reduce((sum, p) => sum + value(p), 0) / pairs.length;
+      pairs.reduce((sum, p) => sum + value(p) * p.duration, 0) / duration;
     const differenceDb = round4(mean((p) => p.attemptDb - p.referenceDb));
     return {
       pairedFrames: pairs.length,
       referenceDb: round4(mean((p) => p.referenceDb)),
       attemptDb: round4(mean((p) => p.attemptDb)),
       differenceDb,
-      meanAbsoluteErrorDb: round4(
-        mean((p) => Math.abs(p.attemptDb - p.referenceDb)),
-      ),
+      meanAbsoluteErrorDb: round4(mean((p) => p.absolute)),
       direction:
         differenceDb > 0
           ? "flatter"
@@ -374,149 +376,35 @@ export function describeFlatness(
   };
 }
 
-function scoreSpectralShape(
-  refObs: AudioMetricsSnapshot,
-  attObs: AudioMetricsSnapshot,
-): Pick<AudioSimilarityBreakdown, "flatness" | "rolloff" | "spread"> {
-  const refShape = refObs.spectralShape;
-  const attShape = attObs.spectralShape;
-  if (refShape?.length && attShape?.length) {
-    const count = Math.min(refShape.length, attShape.length);
-    let flatness = 0;
-    let rolloff = 0;
-    let spread = 0;
-
-    for (let i = 0; i < count; i++) {
-      const rValid = validChannels(refShape[i]!);
-      const aValid = validChannels(attShape[i]!);
-      if (rValid.length === 0 && aValid.length === 0) {
-        flatness += 1;
-        rolloff += 1;
-        spread += 1;
-        continue;
-      }
-      if (rValid.length === 0 || aValid.length === 0) {
-        continue;
-      }
-      const rFlat = meanFlatness(rValid);
-      const aFlat = meanFlatness(aValid);
-      const rRoll =
-        rValid.reduce((acc, c) => acc + c.rolloffHz, 0) / rValid.length;
-      const aRoll =
-        aValid.reduce((acc, c) => acc + c.rolloffHz, 0) / aValid.length;
-      const rSpread =
-        rValid.reduce((acc, c) => acc + c.spreadHz, 0) / rValid.length;
-      const aSpread =
-        aValid.reduce((acc, c) => acc + c.spreadHz, 0) / aValid.length;
-
-      flatness += Math.exp(-Math.abs(rFlat - aFlat) / 12);
-      rolloff += Math.exp(
-        -Math.abs(
-          Math.log2(Math.max(rRoll, 20)) - Math.log2(Math.max(aRoll, 20)),
-        ) / 1.5,
-      );
-      spread += Math.exp(
-        -Math.abs(
-          Math.log2(Math.max(rSpread, 20)) - Math.log2(Math.max(aSpread, 20)),
-        ) / 1.5,
-      );
-    }
-
-    return {
-      flatness: flatness / count,
-      rolloff: rolloff / count,
-      spread: spread / count,
-    };
-  }
-  return { flatness: null, rolloff: null, spread: null };
-}
-
-function scoreCentroid(
-  refObs: AudioMetricsSnapshot,
-  attObs: AudioMetricsSnapshot,
-): number | null {
-  const refCentroid = refObs.spectralCentroid;
-  const attCentroid = attObs.spectralCentroid;
-  if (!refCentroid?.length || !attCentroid?.length) return null;
-
-  const count = Math.min(refCentroid.length, attCentroid.length);
-  let sumSim = 0;
-  for (let i = 0; i < count; i++) {
-    const rHz = refCentroid[i]!.centroidHz;
-    const aHz = attCentroid[i]!.centroidHz;
-    if (rHz === null && aHz === null) {
-      sumSim += 1;
-    } else if (rHz === null || aHz === null) {
-      sumSim += 0;
-    } else {
-      const octDiff = Math.abs(
-        Math.log2(Math.max(rHz, 20)) - Math.log2(Math.max(aHz, 20)),
-      );
-      sumSim += Math.exp(-octDiff / 1.5);
-    }
-  }
-  return clamp01(sumSim / count);
-}
-
-function extractRelativeAttackSeconds(obs: AudioMetricsSnapshot): number[] {
-  const sampleRate = obs.sampleRate > 0 ? obs.sampleRate : 44_100;
-  const startSample = obs.startSample;
-  const times: number[] = [];
-  for (const record of obs.attacks?.records ?? []) {
-    for (const ev of record.events) {
-      times.push((ev.sample - startSample) / sampleRate);
-    }
-  }
-  return times.sort((a, b) => a - b);
-}
-
-function scoreAttacks(
-  refObs: AudioMetricsSnapshot,
-  attObs: AudioMetricsSnapshot,
-): number | null {
-  if (!refObs.attacks?.available || !attObs.attacks?.available) {
-    return null;
-  }
-
-  const refTimes = extractRelativeAttackSeconds(refObs);
-  const attTimes = extractRelativeAttackSeconds(attObs);
-  if (refTimes.length === 0 && attTimes.length === 0) return 1;
-
-  const used = new Set<number>();
-  let matched = 0;
-  for (const rt of refTimes) {
-    let bestIdx = -1;
-    let bestDelta = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < attTimes.length; i++) {
-      if (used.has(i)) continue;
-      const delta = Math.abs(attTimes[i]! - rt);
-      if (delta <= ATTACK_TOLERANCE_SECONDS && delta < bestDelta) {
-        bestIdx = i;
-        bestDelta = delta;
-      }
-    }
-    if (bestIdx >= 0) {
-      used.add(bestIdx);
-      matched += 1;
-    }
-  }
-
-  const union = refTimes.length + attTimes.length - matched;
-  return union === 0 ? 1 : clamp01(matched / union);
-}
-
 export function gradeAudioObservationSimilarity(
   referenceObs: MetricAudioObservation | AudioMetricsSnapshot,
   attemptObs: MetricAudioObservation | AudioMetricsSnapshot,
 ): AudioSimilarityGrade {
   const reference = toAudioMetricsSnapshot(referenceObs);
   const workspace = toAudioMetricsSnapshot(attemptObs);
+  const window = (data: AudioMetricsSnapshot) => {
+    if (!data.tempoBpm || !data.durationBeats || data.durationBeats <= 0)
+      throw new Error(
+        "Grading requires recorded tempo and complete beat ranges.",
+      );
+    return { data, tempo: data.tempoBpm, start: 0, beats: data.durationBeats };
+  };
+  const left = window(reference),
+    right = window(workspace);
+  const alignment = alignPassages(left, right, true);
+  if (alignment.reason)
+    throw new Error(`Cannot grade mismatched captures: ${alignment.reason}`);
+  const component = (dimension: keyof AudioSimilarityBreakdown) =>
+    compareAudioFeature(audioDimensions[dimension], left, right, alignment)
+      ?.similarity ?? null;
   const breakdown: AudioSimilarityBreakdown = {
-    melBands: scoreMelBands(reference, workspace),
-    level: scoreLevelEnvelope(reference, workspace),
-    ...scoreSpectralShape(reference, workspace),
-    centroid: scoreCentroid(reference, workspace),
-    attacks: scoreAttacks(reference, workspace),
+    melBands: component("melBands"),
+    level: component("level"),
+    flatness: component("flatness"),
+    rolloff: component("rolloff"),
+    spread: component("spread"),
+    centroid: component("centroid"),
+    attacks: component("attacks"),
   };
   let limitingDimension: keyof AudioSimilarityBreakdown | null = null;
   let score = 0;
@@ -558,9 +446,12 @@ export function gradeAudioRecreation(
   ) as (keyof AudioSimilarityBreakdown)[]) {
     const before = start.breakdown[key];
     const after = final.breakdown[key];
-    componentDiffs[key] =
-      before === null || after === null ? null : round4(after - before);
-    if (after !== null && after < passThreshold) failedDimensions.push(key);
+    if (before === null || after === null)
+      throw new Error(
+        `Cannot grade: insufficient shared ${key} evidence. Capture the complete passage before grading.`,
+      );
+    componentDiffs[key] = round4(after - before);
+    if (after < passThreshold) failedDimensions.push(key);
   }
   return {
     ...final,

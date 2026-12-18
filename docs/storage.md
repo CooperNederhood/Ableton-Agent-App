@@ -6,6 +6,13 @@ into **profiles**. A single package, `@ableton-agent/storage`
 typed paths instead of building its own. This keeps data easy to find, back
 up, and delete, and stops packages from scattering files across the machine.
 
+On startup Desktop inventories pending context and quiz databases across local profiles
+before opening a profile. It removes old listening evidence and patch/effect
+challenges only. Each database publishes its generation in the same snapshot
+as the deletion, so a restart skips completed stores. A locked or unreadable
+pending database blocks startup. This does not remove chats, memory, MC or
+MIDI listening quizzes, Live Sets or audio files.
+
 Ableton itself stays the source of truth for music. We store app state:
 settings, sessions, agent conversations, history, and listening analysis.
 

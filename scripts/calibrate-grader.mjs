@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { gzipSync } from "node:zlib";
 import { publishSignalSecrets } from "../apps/desktop/dist/main/signal-credentials.js";
 import { gradeAudioObservationSimilarity } from "../packages/application/dist/recreation-grader.js";
 import { createInMemorySessionContextStore } from "../packages/project-state/dist/index.js";
@@ -22,6 +23,7 @@ const { values } = parseArgs({
   options: {
     instrument: { type: "string", default: "operator" },
     sweep: { type: "boolean" },
+    evidence: { type: "boolean" },
     preset: { type: "string", multiple: true },
   },
 });
@@ -51,6 +53,9 @@ const notes = [
   mute: false,
 }));
 const repeats = 5;
+const durationBeats = 8;
+let sequence = 0;
+assert(!(values.sweep && values.evidence), "Choose --sweep or --evidence");
 const captures = [];
 const sweeps = [];
 const steps = [0.01, 0.05, 0.1, 0.25];
@@ -98,7 +103,7 @@ async function presets(ableton) {
   return [operator, ...selected];
 }
 
-async function snapshot(store, id) {
+async function snapshot(store, id, tempoBpm, silent) {
   const capture = await store.getMetricCapture(id);
   assert.equal(capture?.status, "completed");
   const { sampleRate, startSample } = capture.descriptor.geometry;
@@ -121,12 +126,15 @@ async function snapshot(store, id) {
     assert(records[metric]?.length, `Missing ${metric} records for ${id}`);
   }
   assert(
-    records.level.some((frame) => frame.rms.some((value) => value > 0)),
-    "Silent capture",
+    silent ||
+      records.level.some((frame) => frame.rms.some((value) => value > 0)),
+    "Unexpected silent capture",
   );
   return {
     sampleRate,
     startSample,
+    tempoBpm,
+    durationBeats,
     level: records.level,
     melBands: records["mel-bands"],
     spectralShape: records["spectral-shape"],
@@ -162,13 +170,20 @@ function flatnessError(reference, frames) {
   };
 }
 
-async function sweepParameters(ableton, device, name, capture, check) {
+async function sweepParameters(
+  ableton,
+  device,
+  name,
+  capture,
+  check,
+  evidenceKey,
+) {
   const { parameters } = await ableton.inspectDeviceParameters({
     ...device,
     offset: 0,
     limit: 256,
   });
-  const reference = await capture();
+  const reference = await capture({ label: "reference" });
   const trial = {
     name,
     reference: flatnessTrace(reference),
@@ -177,6 +192,7 @@ async function sweepParameters(ableton, device, name, capture, check) {
   };
   sweeps.push(trial);
   const save = async () => {
+    if (values.evidence) return;
     const path = join(root, "sweep.json");
     await writeFile(
       `${path}.tmp`,
@@ -185,8 +201,10 @@ async function sweepParameters(ableton, device, name, capture, check) {
     await rename(`${path}.tmp`, path);
   };
   await save();
-  const compare = async (edit) => {
-    const data = await capture();
+  const compare = async (label, edit) => {
+    const data = await capture({ label, ...edit });
+    if (values.evidence) return;
+    edit ??= { parameter: label === "repeat" ? "unchanged" : label, delta: 0 };
     const grade = gradeAudioObservationSimilarity(reference, data);
     const frames = flatnessTrace(data);
     trial.edits.push({
@@ -198,8 +216,10 @@ async function sweepParameters(ableton, device, name, capture, check) {
     await save();
     console.log(name, edit.parameter, edit.delta, grade.breakdown.flatness);
   };
-  await compare({ parameter: "unchanged", delta: 0 });
-  for (const key of ["Volume", "Osc-B Level", "Filter Freq", "Be Sustain"]) {
+  await compare("repeat");
+  for (const key of evidenceKey
+    ? [evidenceKey]
+    : ["Volume", "Osc-B Level", "Filter Freq", "Be Sustain"]) {
     const param = parameters.find((p) => p.name === key);
     assert(param, `Missing Operator parameter ${key}`);
     if (!param.isEnabled || param.isQuantized) {
@@ -219,12 +239,16 @@ async function sweepParameters(ableton, device, name, capture, check) {
       assert.equal(after.reference, param.reference);
       return after;
     };
-    for (const step of key === "Volume" ? [0.05] : steps) {
+    for (const step of evidenceKey
+      ? [0.01, 0.25]
+      : key === "Volume"
+        ? [0.05]
+        : steps) {
       const delta = (key === "Volume" ? initial >= step : initial > 0.5)
         ? -step
         : step;
       const after = await set(delta);
-      await compare({
+      await compare("edit", {
         parameter: key,
         delta,
         initial,
@@ -239,10 +263,10 @@ async function sweepParameters(ableton, device, name, capture, check) {
       `Failed to restore ${key}`,
     );
   }
-  await compare({ parameter: "restored", delta: 0 });
+  await compare("restored");
 }
 
-async function measure(runtime, host, owner, store, item) {
+async function measure(runtime, host, owner, store, item, effect) {
   const { ableton } = runtime;
   const name = item.path.map((p) => p.name).join("/");
   const check = async () => {
@@ -251,6 +275,7 @@ async function measure(runtime, host, owner, store, item) {
     assert.equal((await ableton.getLiveIdentity()).liveSetId, owner.liveSetId);
   };
   await check();
+  let { afterTempo: tempoBpm } = await ableton.setTempo(120);
   const { track } = await ableton.createTrack({
     kind: "midi",
     name: "Calibration",
@@ -270,19 +295,31 @@ async function measure(runtime, host, owner, store, item) {
     loaded.addedDevices.some((device) => device.className === "Operator"),
     `Expected Operator: ${name}`,
   );
+  if (effect) {
+    await check();
+    const result = await ableton.loadBrowserItem({
+      ...target,
+      ...browserItemIdentity(effect),
+    });
+    assert.equal(result.track.reference, track.reference);
+    assert.equal(result.addedDevices.length, 1);
+  }
   const { clip } = await ableton.createMidiClip({
     ...identity,
     sceneIndex: 0,
-    length: 8,
+    length: durationBeats,
     name: "Calibration",
   });
-  await ableton.replaceMidiNotes({
-    ...identity,
-    sceneIndex: 0,
-    expectedClipReference: clip.reference,
-    allowPerNoteExpressionLoss: false,
-    notes,
-  });
+  const replace = (phrase) =>
+    ableton.replaceMidiNotes({
+      ...identity,
+      sceneIndex: 0,
+      expectedClipReference: clip.reference,
+      // Only this newly created clip, containing our own generated notes.
+      allowPerNoteExpressionLoss: values.evidence === true,
+      notes: phrase,
+    });
+  await replace(notes);
   const context = {
     sessionId: owner.sessionId,
     agentId: owner.agentId,
@@ -312,10 +349,13 @@ async function measure(runtime, host, owner, store, item) {
       )
     )
       break;
-    assert(Date.now() < deadline, "Listener did not register");
+    assert(
+      Date.now() < deadline,
+      `Listener did not register: ${inventory.listeners.length} visible, truncated=${inventory.truncated}`,
+    );
     await sleep(500);
   }
-  const capture = async (retryPartial = true) => {
+  const capture = async (condition = {}, retryPartial = true) => {
     await check();
     const request = await host.resolveListeningOperation(
       {
@@ -327,7 +367,7 @@ async function measure(runtime, host, owner, store, item) {
           expectedClipReference: clip.reference,
           expectedClipName: clip.name,
         },
-        durationBeats: 8,
+        durationBeats,
         maximumDurationMs: 30000,
       },
       context,
@@ -342,7 +382,7 @@ async function measure(runtime, host, owner, store, item) {
         JSON.stringify(job.metricResults),
       );
       await sleep(1000);
-      return capture(false);
+      return capture(condition, false);
     }
     assert.equal(
       job.stage,
@@ -356,12 +396,33 @@ async function measure(runtime, host, owner, store, item) {
       }),
     );
     assert.equal(job.contextIds.length, 1);
-    const data = await snapshot(store, job.contextIds[0]);
+    const data = await snapshot(
+      store,
+      job.contextIds[0],
+      tempoBpm,
+      condition.silent,
+    );
+    if (values.evidence) {
+      const path = join(root, `${String(++sequence).padStart(3, "0")}.json.gz`);
+      const entry = { name, effect: effect?.name, notes, ...condition, data };
+      await writeFile(`${path}.tmp`, gzipSync(JSON.stringify(entry)));
+      await rename(`${path}.tmp`, path);
+      console.log(sequence, name, effect?.name ?? "", condition.label);
+    }
     await sleep(1000);
     return data;
   };
-  if (values.sweep) {
+  if (effect) {
+    await capture({ label: "reference" });
+    await capture({ label: "repeat" });
+  } else if (values.sweep || values.evidence) {
     const device = loaded.addedDevices.find((d) => d.className === "Operator");
+    const key =
+      item.name === "Bells Brushed Hits.adv"
+        ? "Be Sustain"
+        : item.name === "Operator"
+          ? "Volume"
+          : "Osc-B Level";
     await sweepParameters(
       ableton,
       {
@@ -373,7 +434,28 @@ async function measure(runtime, host, owner, store, item) {
       name,
       capture,
       check,
+      values.evidence ? key : undefined,
     );
+    if (values.evidence && item.name === "Operator") {
+      const bar = notes.slice(0, 3);
+      for (const [label, bpm, phrase] of [
+        [
+          "repeated",
+          120,
+          [...bar, ...bar.map((n) => ({ ...n, startTime: n.startTime + 4 }))],
+        ],
+        ["slow", 90, notes],
+        ["fast", 150, notes],
+        ["high", 120, notes.map((n) => ({ ...n, pitch: n.pitch + 12 }))],
+        ["quiet-tail", 120, [{ ...notes[0], velocity: 15 }]],
+        ["silence", 120, notes.map((n) => ({ ...n, mute: true }))],
+      ]) {
+        await check();
+        ({ afterTempo: tempoBpm } = await ableton.setTempo(bpm));
+        await replace(phrase);
+        await capture({ label, notes: phrase, silent: label === "silence" });
+      }
+    }
   } else {
     for (let i = 0; i < repeats; i++) {
       captures.push({ name, take: i + 1, data: await capture() });
@@ -449,6 +531,7 @@ function report() {
 }
 
 async function run() {
+  const secret = randomUUID();
   const token = (
     await readFile(
       join(
@@ -474,7 +557,12 @@ async function run() {
       baseDirectory: storage.copilotDirectory,
       largeOutputDirectory: storage.copilotToolOutputDirectory,
     },
-    signal: { ...producerDiscovery, port: 0, independentMetricListeners: true },
+    signal: {
+      ...producerDiscovery,
+      secret,
+      port: 0,
+      independentMetricListeners: true,
+    },
     listening: (deps) => {
       host = createListeningRuntimeHost(deps, {
         independentMetricListeners: true,
@@ -502,7 +590,7 @@ async function run() {
       signal: abort.signal,
     });
     cleanup.push(
-      await publishSignalSecrets(token, {
+      await publishSignalSecrets(secret, {
         canonical: {
           directory: storage.credentialsDirectory,
           secretPath: producerDiscovery.secretPath,
@@ -513,6 +601,10 @@ async function run() {
     cleanup.push(() => runtime.signals.stop());
     await runtime.application.start({ startAgent: false });
     cleanup.push(() => runtime.application.stop());
+    assert.match(
+      (await runtime.ableton.getCapabilities()).liveVersion,
+      /^11\./,
+    );
     const identity = await runtime.ableton.getLiveIdentity();
     assert(!identity.saved, "Calibration requires an unsaved Set");
     owner.liveSetId = identity.liveSetId;
@@ -521,13 +613,15 @@ async function run() {
       !baseline.isPlaying && !baseline.clips?.length,
       "Expected an empty stopped Session",
     );
-    await runtime.ableton.setTempo(120);
     const available = await presets(runtime.ableton);
     const items = values.preset
       ? available.filter((item) => values.preset.includes(item.name))
       : available;
     if (values.preset) {
-      assert(values.sweep, "--preset requires --sweep");
+      assert(
+        values.sweep || values.evidence,
+        "--preset requires --sweep or --evidence",
+      );
       assert.equal(
         items.length,
         values.preset.length,
@@ -535,13 +629,53 @@ async function run() {
       );
     }
     console.log(items.map((item) => item.name));
-    for (const item of items) {
+    const measureItem = async (item, effect) => {
       store = await createInMemorySessionContextStore(owner);
-      await measure(runtime, host, owner, store, item);
+      await measure(runtime, host, owner, store, item, effect);
       await store.close();
       store = undefined;
+    };
+    if (values.evidence) {
+      const names = [
+        "Bells Brushed Hits.adv",
+        "Celesta Sustained.adv",
+        "Operator",
+      ];
+      const ordered = [
+        ...new Set([
+          ...names
+            .map((name) => items.find((item) => item.name === name))
+            .filter(Boolean),
+          ...items,
+        ]),
+      ];
+      for (const item of ordered) {
+        await measureItem(item);
+        if (item.name !== "Operator") continue;
+        for (const query of ["Reverb", "Auto Filter"]) {
+          const search = await runtime.ableton.searchBrowser({
+            query,
+            roots: ["audio_effects"],
+            maxNodes: 256,
+            maxResults: 32,
+            maxDepth: 6,
+            maxDurationMs: 250,
+          });
+          const matches = search.items.filter(
+            (item) =>
+              item.name === query &&
+              item.isBuiltInDevice &&
+              item.isDevice &&
+              item.isLoadable,
+          );
+          if (matches.length === 1) await measureItem(item, matches[0]);
+          else console.warn("Skipping ambiguous or missing effect", query);
+        }
+      }
+    } else {
+      for (const item of items) await measureItem(item);
     }
-    if (!values.sweep) {
+    if (!values.sweep && !values.evidence) {
       const result = report();
       await writeFile(
         join(root, "report.json"),

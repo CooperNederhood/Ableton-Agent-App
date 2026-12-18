@@ -46,6 +46,18 @@ import {
   type MetricCaptureStart,
 } from "./metric-capture-schemas.js";
 import type { AppendContextPass } from "./context-schemas.js";
+import { resetListeningStores } from "./listening-reset.js";
+import { SqliteMcQuizStore } from "./mc-quiz-store.js";
+import {
+  acquireDatabaseLock,
+  loadSqlJs,
+  releaseDatabaseLock,
+} from "./sqlite.js";
+import {
+  listListeningStores,
+  resolveLiveAgentStorage,
+  resolveNestedSessionStorage,
+} from "../../storage/dist/index.js";
 
 const now = "2026-11-14T12:00:00.000Z";
 const stores: SessionContextStore[] = [];
@@ -469,6 +481,195 @@ async function fill(store: SessionContextStore, start: MetricCaptureStart) {
 }
 
 describe("incremental metric context", () => {
+  it("inventories all profiles, respects locks and resumes a failed reset without erasing new captures", async () => {
+    const root = join(process.cwd(), `.test-listening-reset-${randomUUID()}`);
+    roots.push(root);
+    const environment = { LIVE_AGENT_HOME: root };
+    const first = resolveLiveAgentStorage({
+      environment,
+      profile: "automation",
+    });
+    const second = resolveLiveAgentStorage({ environment, profile: "other" });
+    const ownership = { sessionId: "session:1", liveSetId: "set:1" };
+    const assigned = resolveNestedSessionStorage(first, {
+      ...ownership,
+      liveProjectId: "project",
+    });
+    const unassigned = resolveNestedSessionStorage(second, ownership);
+    const sql = await loadSqlJs();
+    async function alter(path: string, query: string) {
+      const db = new sql.Database(await readFile(path));
+      db.run(query);
+      await writeFile(path, db.export());
+      db.close();
+    }
+    async function capture(path: string) {
+      const store = await openSessionContextStore({ ...ownership, path });
+      stores.push(store);
+      const start = fixture();
+      const { owner, state } = await fill(store, start);
+      await store.finalizeMetricCapture(
+        owner,
+        manifest(start.descriptor, state),
+        completedPass(start),
+      );
+      await store.close();
+      return owner.captureId;
+    }
+    for (const { entityContextPath } of [assigned, unassigned]) {
+      await capture(entityContextPath);
+      await alter(entityContextPath, "PRAGMA user_version = 5");
+    }
+    await writeFile(assigned.manifestPath, "preserved");
+    await alter(
+      assigned.entityContextPath,
+      `
+      INSERT INTO context_passes VALUES ('other-pass', 'now', '{}');
+      INSERT INTO context_entries VALUES ('other-entry', 'other-pass', 'other', 'other-kind', 'now', '{}');
+    `,
+    );
+    await alter(
+      unassigned.entityContextPath,
+      `CREATE TRIGGER interrupt BEFORE DELETE ON context_passes
+      BEGIN SELECT RAISE(ABORT, 'fixture interruption'); END`,
+    );
+    const quiz = new SqliteMcQuizStore(second.quizHistoryPath);
+    const common = {
+      topic: "test",
+      whatItTests: "test",
+      envSetup: "test",
+      setupInstructions: "test",
+      difficulty: "easy",
+      ifWrongInstructions: "test",
+    } as const;
+    const targetSpec = {
+      referenceTrackIndex: 0,
+      referenceClipSlotIndex: 0,
+      workspaceTrackIndex: 1,
+      workspaceClipSlotIndex: 0,
+    };
+    const question = await quiz.createQuestion({
+      ...common,
+      program: "patch",
+      question: "test",
+      correctChoice: "A",
+      choices: { A: "a", B: "b", C: "c", D: "d" },
+    });
+    const midi = await quiz.createRecreationChallenge({
+      ...common,
+      targetSpec,
+      program: "listening",
+    });
+    const effect = await quiz.createRecreationChallenge({
+      ...common,
+      targetSpec,
+      program: "effect",
+    });
+    await quiz.createRecreationChallenge({
+      ...common,
+      targetSpec,
+      program: "effect",
+      retryOfQuestionId: effect.challengeId,
+    });
+    const patch = {
+      ...common,
+      targetSpec: { ...targetSpec, presetName: "Test.adv" },
+      program: "patch",
+      phase: "val",
+      validationRound: 1,
+    } as const;
+    await quiz.createRecreationChallenge(patch);
+    await alter(second.quizHistoryPath, "PRAGMA user_version = 0");
+    await expect(quiz.getPublicQuestion(question.questionId)).rejects.toThrow(
+      /reset/,
+    );
+    const paths = await listListeningStores(first);
+    const inventory = vi.fn(async () => {});
+    const lockPath = `${unassigned.entityContextPath}.lock`;
+    const lock = await acquireDatabaseLock(lockPath);
+    try {
+      await expect(resetListeningStores(paths, inventory)).rejects.toThrow(
+        /already open/,
+      );
+    } finally {
+      await releaseDatabaseLock(lock, lockPath);
+    }
+    expect(inventory).not.toHaveBeenCalled();
+    const before = await readFile(unassigned.entityContextPath);
+    await expect(resetListeningStores(paths, inventory)).rejects.toThrow(
+      /fixture interruption/,
+    );
+    expect(inventory).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scanned: 3,
+        pending: 3,
+        captures: 2,
+        entries: 2,
+        passes: 2,
+        links: 2,
+        challenges: 3,
+      }),
+    );
+    expect(await readFile(unassigned.entityContextPath)).toEqual(before);
+    const preserved = new sql.Database(
+      await readFile(assigned.entityContextPath),
+    );
+    expect(preserved.exec("SELECT id FROM context_entries")[0]?.values).toEqual(
+      [["other-entry"]],
+    );
+    preserved.close();
+    expect(await quiz.getPublicQuestion(question.questionId)).toEqual(question);
+    expect(await quiz.getRecreationChallenge(midi.challengeId)).toBeDefined();
+    expect(await quiz.listRecreationChallenges({ phase: "val" })).toEqual([]);
+    expect(await quiz.listRecreationChallenges({ program: "effect" })).toEqual(
+      [],
+    );
+    const freshQuiz = await quiz.createRecreationChallenge(patch);
+    const freshId = await capture(assigned.entityContextPath);
+    await capture(
+      resolveNestedSessionStorage(first, ownership).entityContextPath,
+    );
+    await new SqliteMcQuizStore(
+      first.quizHistoryPath,
+    ).createRecreationChallenge(patch);
+    await alter(unassigned.entityContextPath, "DROP TRIGGER interrupt");
+    expect(
+      await resetListeningStores(await listListeningStores(second), inventory),
+    ).toMatchObject({ scanned: 5, pending: 1, captures: 1 });
+    expect(await resetListeningStores(paths, inventory)).toMatchObject({
+      pending: 0,
+    });
+    expect(
+      await quiz.getRecreationChallenge(freshQuiz.challengeId),
+    ).toBeDefined();
+    expect(await readFile(assigned.manifestPath, "utf8")).toBe("preserved");
+    const restored = await openSessionContextStore({
+      ...ownership,
+      path: assigned.entityContextPath,
+    });
+    stores.push(restored);
+    expect((await restored.getMetricCapture(freshId))?.status).toBe(
+      "completed",
+    );
+    const db = new sql.Database(await readFile(unassigned.entityContextPath));
+    for (const table of [
+      "passes",
+      "entries",
+      "links",
+      "subjects",
+      "metric_captures",
+      "metric_chunks",
+      "segments",
+      "features",
+      "feature_derivations",
+    ]) {
+      expect(
+        db.exec(`SELECT count(*) FROM context_${table}`)[0]?.values,
+      ).toEqual([[0]]);
+    }
+    db.close();
+  });
+
   it("durably stages all six families, independently verifies and atomically publishes a bounded manifest", async () => {
     const events: TelemetryEventEnvelope[] = [];
     const store = await memory({

@@ -3315,7 +3315,10 @@ describe("desktop component interactions", () => {
             currentTokens,
             reportedInput,
             tokenLimit: 4000,
-            systemTokens: 0,
+            systemTokens: reportedInput ? 200 : 0,
+            ...(reportedInput
+              ? { toolDefinitionsTokens: 600, conversationTokens: 200 }
+              : {}),
             compactions: 2,
             failedCompactions: 1,
           },
@@ -3357,6 +3360,22 @@ describe("desktop component interactions", () => {
     ).toBe("750");
     expect(container.textContent).toContain("Last request input");
     expect(container.textContent).toContain("Estimated breakdown");
+    const segments = container.querySelectorAll<HTMLElement>(
+      '[role="meter"] [data-token-kind]',
+    );
+    expect(
+      Array.from(segments, (segment) => [
+        segment.dataset.tokenKind,
+        segment.style.width,
+      ]),
+    ).toEqual([
+      ["system", "3.75%"],
+      ["tools", "11.25%"],
+      ["conversation", "3.75%"],
+    ]);
+    expect(container.querySelector("dl")?.textContent).toContain(
+      "System messages200Tool definitions600Conversation200",
+    );
     state = desktopReducer(state, {
       type: "event",
       event: {

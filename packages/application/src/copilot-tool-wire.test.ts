@@ -180,9 +180,16 @@ describe.each(["completions", "responses"] as const)(
           expect(
             branches.map((branch) => branch.properties.action.const).sort(),
           ).toEqual(actions);
+          if (scope === "full") {
+            const target = branches.find(
+              (branch) =>
+                branch.properties.action.const === "inspect-chain-mixer",
+            )?.properties.target;
+            expect(target?.$ref).toMatch(/^#\/\$defs\//);
+          }
           const variant = (action: string) =>
             agentSchemaActionVariant(
-              { properties: definition.parameters.properties, oneOf: branches },
+              { ...definition.parameters, oneOf: branches },
               action,
             ) as WireBranch | undefined;
           const mixer = variant("inspect-chain-mixer");
@@ -229,7 +236,10 @@ describe.each(["completions", "responses"] as const)(
     }
 
     interface WireBranch {
-      properties: { action: { const: string }; target?: { oneOf?: unknown[] } };
+      properties: {
+        action: { const: string };
+        target?: { $ref?: string; oneOf?: unknown[] };
+      };
       required: string[];
     }
   },

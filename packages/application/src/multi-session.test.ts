@@ -8142,13 +8142,13 @@ describe("CopilotAgentService sub-agents", () => {
       expect(result).toMatchObject({
         phase: "val",
         isPassed: false,
-        score: expect.closeTo(1 / 3, 3),
+        score: expect.closeTo(1 / 3, 3) as unknown,
       });
       expect(result).not.toHaveProperty("envSetup");
       expect(result).not.toHaveProperty("ifWrongInstructions");
       expect(result).toHaveProperty("grade", {
         kind: "midi-note-iou",
-        score: expect.closeTo(1 / 3, 3),
+        score: expect.closeTo(1 / 3, 3) as unknown,
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -8426,7 +8426,7 @@ describe("CopilotAgentService sub-agents", () => {
       expect(miss).toMatchObject({
         isPassed: false,
         ifWrongInstructions: challenge.ifWrongInstructions,
-        learningDirective: expect.stringContaining("Workspace"),
+        learningDirective: expect.stringContaining("Workspace") as unknown,
       });
       const val = await store.createRecreationChallenge({
         ...challenge,

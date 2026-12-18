@@ -32,7 +32,9 @@ Each **active agent** (one running conversation) has exactly one SDK session.
 The Context panel shows the main model's reported input for its last request.
 Between requests it uses changes in the SDK's context estimate, starting from
 that measured input. Switching models resets the adjustment. The breakdown
-remains an SDK estimate and may not sum to the measured total. Sub-agent
+remains an SDK estimate and may not sum to the measured total. If the estimates
+exceed the total, the meter scales the colored segments proportionally without
+changing the displayed counts. Any unclassified remainder is gray. Sub-agent
 requests and compactions belong to separate context windows.
 
 When the user activates an agent, `CopilotAgentService` builds a

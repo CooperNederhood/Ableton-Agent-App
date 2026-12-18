@@ -532,9 +532,51 @@ function hoistSharedActionProperties(schema: JsonSchema): JsonSchema {
   };
 }
 
+// Work on the fresh model-facing copy. Stop at duplicate parents so their
+// children don't count as separate uses once the parent is shared.
+function shareNestedSchemas(schema: JsonSchema): JsonSchema {
+  if (schema.$defs !== undefined) return schema;
+  const definitions: JsonSchema = {};
+  const seen = new Map<string, JsonSchema>();
+  function visit(value: unknown): void {
+    if (Array.isArray(value)) return value.forEach(visit);
+    const node = jsonSchema(value);
+    if (!node) return;
+    if (
+      typeof node.type === "string" ||
+      Array.isArray(node.oneOf) ||
+      Array.isArray(node.anyOf)
+    ) {
+      const key = JSON.stringify(node);
+      // Keep short fields inline rather than paying for two pointers and a key.
+      if (key.length > 240) {
+        const first = seen.get(key);
+        if (first) {
+          if (first.$ref === undefined) {
+            const name = `s${Object.keys(definitions).length}`;
+            definitions[name] = { ...first };
+            for (const field of Object.keys(first)) delete first[field];
+            first.$ref = `#/$defs/${name}`;
+          }
+          for (const field of Object.keys(node)) delete node[field];
+          node.$ref = first.$ref;
+          return;
+        }
+        seen.set(key, node);
+      }
+    }
+    Object.values(node).forEach(visit);
+  }
+  visit(schema);
+  if (Object.keys(definitions).length) schema.$defs = definitions;
+  return schema;
+}
+
 function compactAgentJsonSchema(schema: JsonSchema): JsonSchema {
-  return hoistSharedActionProperties(
-    stripValidatorOnlyKeywords(schema) as JsonSchema,
+  return shareNestedSchemas(
+    hoistSharedActionProperties(
+      stripValidatorOnlyKeywords(schema) as JsonSchema,
+    ),
   );
 }
 
@@ -552,7 +594,7 @@ export function agentSchemaActionVariant(
   });
   if (selected === undefined) return undefined;
   const shared = schemaProperties(schema) ?? {};
-  return {
+  const variant = {
     ...selected,
     properties: Object.fromEntries(
       Object.entries(schemaProperties(selected) ?? {}).map(
@@ -565,6 +607,16 @@ export function agentSchemaActionVariant(
       ),
     ),
   };
+  const definitions = jsonSchema(schema.$defs);
+  if (!definitions) return variant;
+  return JSON.parse(
+    JSON.stringify(variant, (_, value: unknown) => {
+      const ref = jsonSchema(value)?.$ref;
+      return typeof ref === "string" && ref.startsWith("#/$defs/")
+        ? (definitions[ref.slice("#/$defs/".length)] ?? value)
+        : value;
+    }),
+  ) as JsonSchema;
 }
 
 export function agentFacingParameters<T>(

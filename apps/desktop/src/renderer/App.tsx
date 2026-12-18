@@ -7532,7 +7532,9 @@ function ContextBudget({
     count?.toLocaleString() ?? "Not reported";
   const used = usage?.currentTokens;
   const limit = usage?.tokenLimit;
-  const source = usage?.reportedInput ? "Last request input" : "Estimated usage";
+  const source = usage?.reportedInput
+    ? "Last request input"
+    : "Estimated usage";
   const rows = [
     { key: "system", label: "System messages", count: usage?.systemTokens },
     {
@@ -7548,9 +7550,12 @@ function ContextBudget({
   ] as const;
   const known = rows.reduce((total, { count }) => total + (count ?? 0), 0);
   const segments =
-    used !== undefined && known <= used
-      ? [...rows, { key: "unclassified", count: used - known }]
-      : [{ key: "unclassified", count: used }];
+    used !== undefined && known > used
+      ? rows.map(({ key, count }) => ({
+          key,
+          count: (count ?? 0) * (used / known),
+        }))
+      : [...rows, { key: "unclassified", count: (used ?? 0) - known }];
   return (
     <section className="context-budget" aria-label="Context budget">
       <h3>Context budget</h3>

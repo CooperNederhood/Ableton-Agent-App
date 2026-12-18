@@ -1483,7 +1483,11 @@ describe("Ableton tools", () => {
   });
 
   it("compacts model-facing schemas without changing the fields each action accepts", () => {
-    const toolSet = createAbletonTools(services());
+    const toolSet = createAbletonTools({
+      ...services(),
+      executeListeningOperation: vi.fn(),
+      executeContextOperation: vi.fn(),
+    });
     let serializedLength = 0;
     for (const tool of toolSet.tools as unknown as readonly Tool[]) {
       const schema = (
@@ -1523,7 +1527,36 @@ describe("Ableton tools", () => {
         );
       }
     }
-    expect(serializedLength).toBeLessThan(140_000);
+    expect(serializedLength).toBeLessThan(120_000);
+  });
+
+  it("shares context targets across actions and resolves nested references for inspection", () => {
+    const tool = toolByName(
+      createAbletonTools({ ...services(), executeContextOperation: vi.fn() }),
+      "ableton_context",
+    );
+    const schema = (
+      tool.parameters as {
+        toJSONSchema(): { properties: { left: unknown } };
+      }
+    ).toJSONSchema();
+    const target = schema.properties.left;
+    expect(target).toHaveProperty("$ref");
+    expect(schema.properties).toMatchObject({
+      right: target,
+      query: target,
+      scope: { items: target },
+    });
+    const compare = agentSchemaActionVariant(schema, "compare");
+    expect(JSON.stringify(compare)).not.toContain("$ref");
+    expect(compare?.properties).toMatchObject({
+      left: {
+        anyOf: [
+          { properties: { kind: { const: "source" } } },
+          { properties: { kind: { const: "capture" } } },
+        ],
+      },
+    });
   });
 
   it("guides pad inspection and Session clip creation with their exact actions and fields", () => {

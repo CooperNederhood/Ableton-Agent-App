@@ -199,7 +199,14 @@ Sub-agents run inside the parent's SDK session:
   compares both that baseline and its final attempt to the same Reference.
   The lowest available component similarity is the score. Every scored
   component must reach the difficulty threshold. Signed differences from
-  baseline are feedback only. On a failed patch or effect, the grader returns
+  baseline are feedback only. Patch training also returns `grade.flatnessFeedback`
+  for paired valid frames: mean dB values, signed attempt minus reference,
+  mean absolute error and frame counts. When the captured Reference Session
+  MIDI clip is still readable, frame midpoints are grouped by note timing:
+  first 100 ms held (attack), remaining hold (sustain), and gaps after note-off
+  (release). A new attack takes priority over an overlapping hold. These are
+  timing proxies, not detected synth envelope stages. Missing groups are null.
+  On a failed patch or effect, the grader returns
   a `learningDirective` alongside the quizzer's `ifWrongInstructions`. These
   prompt Workspace experiments before the next round without changing the
   recorded grade or blocking the next challenge.
@@ -291,7 +298,12 @@ Loading either skill opens one in-memory **draft**
 (`packages/application/src/artifact-authoring.ts`). The agent edits a
 per-session scratch folder, the **artifact workspace**
 (`artifact-workspace.ts`), with the SDK's own file tools. The folder holds
-copies of `memory/{scope}/…` and `skills/{name}/SKILL.md`. The app reseeds it
+copies of `memory/{scope}/…` and each effective `skills/{name}/` directory.
+Only `SKILL.md` can be edited in a skill draft. Supporting files are read-only,
+including the guides under `skills/update-memory/memory-formats/`. The
+agent reads the relevant instrument, audio effect or MIDI effect guide on
+demand. These organize Markdown topics without requiring empty sections or
+changing how memory is stored. The app reseeds the workspace
 when a draft opens, when a draft closes without publishing, and whenever it
 reloads the memory index for a turn, so unsaved edits never look saved.
 

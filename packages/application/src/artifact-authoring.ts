@@ -67,6 +67,7 @@ export interface ArtifactAuthoringSkill {
   readonly name: string;
   readonly description: string;
   readonly origin: AgentArtifactScope | "bundled";
+  readonly sourcePath?: string;
   readonly content: string;
   readonly fingerprint: string;
 }

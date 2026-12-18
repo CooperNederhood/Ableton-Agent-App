@@ -5,6 +5,7 @@ import type {
 } from "@ableton-agent/protocol";
 import {
   computeDeviceParameterDiffs,
+  describeFlatness,
   gradeAudioObservationSimilarity,
   gradeAudioRecreation,
   gradeMidiNoteIoU,
@@ -199,6 +200,85 @@ describe("gradeMidiNoteIoU", () => {
     const withVel = gradeMidiNoteIoU(ref, attempt, { velocityTolerance: 20 });
     expect(withVel.matchedCount).toBe(1);
     expect(withVel.score).toBeCloseTo(1 / 3, 3);
+  });
+});
+
+describe("describeFlatness", () => {
+  const frame = (ms: number, ...values: number[]) => ({
+    support: { startSample: 4800 + ms * 48, endSample: 4800 + (ms + 40) * 48 },
+    channels: values.map((flatnessDb) => ({
+      state: "valid" as const,
+      flatnessDb,
+      rolloffHz: 4000,
+      spreadHz: 1200,
+    })),
+  });
+  const base = { sampleRate: 48000, startSample: 4800 };
+
+  it("exposes opposing phase errors hidden by equal means, including overlapping notes", () => {
+    const reference = {
+      ...base,
+      midiTiming: {
+        tempoBpm: 120,
+        notes: [note(60, 0, 100, 1), note(64, 0.5), note(67, 1, 100, 1, true)],
+      },
+      spectralShape: [
+        frame(0, -18, -22),
+        frame(80, -30),
+        frame(250, -20),
+        frame(400, -30),
+        frame(500, -40),
+      ],
+    };
+    const attempt = {
+      ...base,
+      spectralShape: [
+        frame(0, -10),
+        frame(80, -40),
+        frame(250, -10),
+        frame(400, -40),
+        frame(500, -40),
+      ],
+    };
+    expect(describeFlatness(reference, attempt)).toMatchObject({
+      overall: {
+        differenceDb: 0,
+        meanAbsoluteErrorDb: 8,
+        direction: "equal mean",
+      },
+      phases: {
+        attack: {
+          pairedFrames: 2,
+          referenceDb: -20,
+          attemptDb: -10,
+          differenceDb: 10,
+          direction: "flatter",
+        },
+        sustain: {
+          pairedFrames: 2,
+          differenceDb: -10,
+          direction: "more tonal",
+        },
+        release: { pairedFrames: 1, differenceDb: 0 },
+      },
+    });
+  });
+
+  it("uses only paired valid frames and never infers phases without MIDI timing", () => {
+    const silent = { channels: [{ state: "silent" }] };
+    const ref = { ...base, spectralShape: [silent, frame(50, -20)] };
+    expect(
+      describeFlatness(ref, {
+        ...base,
+        spectralShape: [frame(0, -30), frame(50, -22)],
+      }),
+    ).toMatchObject({
+      overall: { pairedFrames: 1, differenceDb: -2 },
+      phases: null,
+    });
+    expect(
+      describeFlatness(ref, { ...base, spectralShape: [silent, silent] }),
+    ).toBeNull();
   });
 });
 

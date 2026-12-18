@@ -80,6 +80,32 @@ scenarios start from a fresh default Set; `native-*` listening scenarios need a
 prepared fixture passed on the command line (the runner tells you which flag).
 The JSON receipt and traces go to `.test-artifacts/agent-smoke/`.
 
+To measure recreation grader repeatability on macOS, install Signature's Live
+integrations, quit Signature and Live, then run `pnpm build` followed by
+`pnpm live:calibrate-grader --instrument operator`. The runner uses a fresh,
+unsaved Live 11 Set with an empty Session and a private profile. It plays the
+same eight-beat phrase at 120 BPM five times on stock Operator and on each of
+ten `.adv` presets selected in browser order across instrument folders.
+It calls the production grader directly, without an AI session or quiz writes.
+`.test-artifacts/calibration/<run-id>/report.json` lists the preset paths,
+all take pairs, and the minimum, median and maximum similarity per dimension.
+Compare same-preset repeatability with different-preset separation. The ten
+pairs per sound share five takes, so they are not independent trials.
+
+Add `--sweep` to measure one control at a time instead. Each sound gets a
+reference, an unchanged repeat, edits relative to the original settings, and
+a final restored take. The runner moves Osc-B Level, Filter Freq and Be Sustain
+by 1%, 5%, 10% and 25% of their normalized range, and Volume by 5% as a gain
+control. Check Live's display values: equal steps need not mean equal dB or Hz.
+`sweep.json` is updated after each capture. Compare each edit with the unchanged
+and restored scores for that sound. Signed error is edit minus reference;
+absolute error catches deviations that cancel in the mean. Both use only
+paired valid frames, unlike the grade, which also scores silence agreement.
+These measurements test sensitivity, not what listeners find acceptable.
+To repeat selected sounds, add `--preset 'Celesta Sustained.adv'` once per
+name from the sweep's printed list. A partial pass is discarded and retried
+once. If the run stops, use only sounds with a final `restored` entry.
+
 The opt-in `orchestra-group-glue-compressor` capability check needs a private
 Live 11 `.als` with the empty `Ambient-orchestra` group and its other tracks.
 On an available Live host, run:

@@ -44,7 +44,9 @@ export type {
 };
 import {
   type AudioMetricsSnapshot,
+  type MidiNoteInput,
   computeDeviceParameterDiffs,
+  describeFlatness,
   gradeAudioRecreation,
   gradeMidiNoteIoU,
 } from "./recreation-grader.js";
@@ -5265,52 +5267,18 @@ export class CopilotAgentService implements AgentService {
                     `${label} clip at track ${trackIndex}, slot ${sceneIndex} not found in Live session.`,
                   );
                 }
-                const notes: Array<{
-                  pitch: number;
-                  startTime: number;
-                  duration: number;
-                  velocity: number;
-                  mute: boolean;
-                }> = [];
-                let offset = 0;
-                const limit = 256;
-                while (offset < 2048) {
-                  const res = await this.options.executeMidiNotesOperation!({
-                    action: "query",
-                    target: {
-                      view: "session",
-                      track: {
-                        kind: "regular",
-                        index: track.index,
-                        expectedReference: track.reference,
-                        expectedName: track.name,
-                      },
-                      sceneIndex,
-                      expectedClipReference: clip.reference,
-                      expectedClipName: clip.name,
-                    },
-                    fromTime: 0,
-                    timeSpan: 1_576_800,
-                    fromPitch: 0,
-                    pitchSpan: 128,
-                    offset,
-                    limit,
-                  });
-                  if (res.action !== "query") break;
-                  for (const n of res.notes) {
-                    notes.push({
-                      pitch: n.pitch,
-                      startTime: n.startTime,
-                      duration: n.duration,
-                      velocity: n.velocity,
-                      mute: n.mute ?? false,
-                    });
-                  }
-                  if (notes.length >= res.total || res.notes.length < limit)
-                    break;
-                  offset += res.notes.length;
-                }
-                return notes;
+                return this.#gradingNotes({
+                  view: "session",
+                  track: {
+                    kind: "regular",
+                    index: track.index,
+                    expectedReference: track.reference,
+                    expectedName: track.name,
+                  },
+                  sceneIndex,
+                  expectedClipReference: clip.reference,
+                  expectedClipName: clip.name,
+                });
               };
 
               const [refNotes, attNotes] = await Promise.all([
@@ -5357,12 +5325,15 @@ export class CopilotAgentService implements AgentService {
                 state,
                 invocation,
               );
+              const patchTraining =
+                record.phase === "train" && record.program === "patch";
               const [refSnapshot, baselineSnapshot, attSnapshot] =
                 await Promise.all([
                   this.#loadAudioMetricsForGrading(
                     params.referenceContextId,
                     listeningContext,
                     "Reference",
+                    patchTraining ? record.targetSpec : undefined,
                   ),
                   this.#loadAudioMetricsForGrading(
                     params.baselineContextId,
@@ -5389,6 +5360,14 @@ export class CopilotAgentService implements AgentService {
                 baselineContextId: params.baselineContextId,
                 attemptContextId: params.attemptContextId,
                 ...audioGrade,
+                ...(patchTraining
+                  ? {
+                      flatnessFeedback: describeFlatness(
+                        refSnapshot,
+                        attSnapshot,
+                      ),
+                    }
+                  : {}),
               };
 
               if (
@@ -5537,10 +5516,38 @@ export class CopilotAgentService implements AgentService {
     return tools;
   }
 
+  async #gradingNotes(
+    target: Extract<MidiNotesOperationParams, { action: "query" }>["target"],
+  ) {
+    if (!this.options.executeMidiNotesOperation) {
+      throw new Error("MIDI note inspection is unavailable for grading.");
+    }
+    const notes: MidiNoteInput[] = [];
+    const limit = 256;
+    while (notes.length < 2048) {
+      const res = await this.options.executeMidiNotesOperation({
+        action: "query",
+        target,
+        fromTime: 0,
+        timeSpan: 1_576_800,
+        fromPitch: 0,
+        pitchSpan: 128,
+        offset: notes.length,
+        limit,
+      });
+      if (res.action !== "query")
+        throw new Error("Expected MIDI note query result.");
+      notes.push(...res.notes);
+      if (notes.length >= res.total || res.notes.length < limit) break;
+    }
+    return notes;
+  }
+
   async #loadAudioMetricsForGrading(
     contextId: string,
     listeningContext: ListeningExecutionContext,
     label: string,
+    patchTarget?: RecreationTargetSpec,
   ): Promise<AudioMetricsSnapshot> {
     if (this.options.executeContextOperation === undefined) {
       throw new Error(
@@ -5624,7 +5631,30 @@ export class CopilotAgentService implements AgentService {
         readMetricPages("attacks"),
       ]);
 
+    const { source, geometry } = overviewRes.overview;
+    let midiTiming: AudioMetricsSnapshot["midiTiming"];
+    if (
+      patchTarget &&
+      spectralShape?.length &&
+      source?.view === "session" &&
+      source.kind === "midi" &&
+      source.target.track.index === patchTarget.referenceTrackIndex &&
+      source.target.sceneIndex === patchTarget.referenceClipSlotIndex
+    ) {
+      try {
+        midiTiming = {
+          tempoBpm: geometry.tempoBpm,
+          notes: await this.#gradingNotes(source.target),
+        };
+      } catch (error) {
+        this.#logger?.warn?.("recreation.flatness_timing_unavailable", {
+          contextId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     return {
+      ...(midiTiming ? { midiTiming } : {}),
       sampleRate: overviewRes.overview.geometry.sampleRate,
       startSample: overviewRes.overview.geometry.startSample,
       ...(melBands === undefined ? {} : { melBands }),

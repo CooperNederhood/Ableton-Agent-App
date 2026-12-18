@@ -64,6 +64,29 @@ audio similarity**.
   next round. Check oscillator routing and levels before testing whether an
   envelope changes the sound of an active operator.
 
+### When flatness is the mismatch
+
+Start with `grade.flatnessFeedback`. In `overall` and each available phase,
+`differenceDb` is Workspace minus Reference: positive means flatter, negative
+means more tonal. A small signed gap with large `meanAbsoluteErrorDb` means
+opposite errors are cancelling. Check `pairedFrames` before generalizing.
+`phases` uses MIDI timing, not measured envelope stages: attack is the first
+100 ms while held, sustain the rest, release when no note is held after a
+note ends. New attacks take priority. Missing data is not a match.
+
+Use `ableton_context` to inspect matching frames and compare later experiments.
+More negative flatness means energy is more
+concentrated in peaks, not necessarily darker. Ignore undefined values, not
+quiet valid frames. Check level alongside them.
+
+Predict **where and in which direction** one edit should move flatness.
+If rolloff also differs, test an active filter's cutoff. If the attack
+matches but the held note drifts, test an audible modulator's envelope.
+Distinguish moving from off to on (`-inf` to a finite level) from a small
+gain adjustment. Compare the gap to the Reference before and after, check
+the other dimensions, and repeat unchanged if the effect is small. Record
+which routing and note phase mattered, including edits that did nothing.
+
 ## Difficulty rubric
 
 - **easy**: Clear subtractive/classic presets with 2–4 dominant sonic features

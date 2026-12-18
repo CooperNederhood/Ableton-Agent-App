@@ -169,6 +169,7 @@ export function gradeMidiNoteIoU(
 export interface AudioMetricsSnapshot {
   sampleRate: number;
   startSample: number;
+  midiTiming?: { tempoBpm: number; notes: readonly MidiNoteInput[] };
   melBands?: readonly {
     magnitudes: readonly [readonly number[], readonly number[]];
   }[];
@@ -176,6 +177,7 @@ export interface AudioMetricsSnapshot {
     rms: readonly [number, number];
   }[];
   spectralShape?: readonly {
+    support?: { startSample: number; endSample: number };
     channels: readonly (
       | {
           state: "valid";
@@ -284,6 +286,94 @@ function scoreLevelEnvelope(
   return clamp01(Math.exp(-meanDbDiff / 12));
 }
 
+type ShapeFrame = NonNullable<AudioMetricsSnapshot["spectralShape"]>[number];
+
+function validChannels(frame: ShapeFrame) {
+  return frame.channels.filter((c) => "flatnessDb" in c && c.state === "valid");
+}
+
+function meanFlatness(channels: ReturnType<typeof validChannels>) {
+  return channels.reduce((sum, c) => sum + c.flatnessDb, 0) / channels.length;
+}
+
+export function describeFlatness(
+  reference: AudioMetricsSnapshot,
+  attempt: AudioMetricsSnapshot,
+) {
+  const ref = reference.spectralShape;
+  const att = attempt.spectralShape;
+  if (!ref?.length || !att?.length) return null;
+  const timing = reference.midiTiming;
+  const notes = timing?.notes.filter((n) => !n.mute) ?? [];
+  const attackMs = 100;
+  const phaseAt = (support: ShapeFrame["support"]) => {
+    if (!support || !timing || !notes.length) return;
+    const seconds =
+      ((support.startSample + support.endSample) / 2 - reference.startSample) /
+      reference.sampleRate;
+    const beat = (seconds * timing.tempoBpm) / 60;
+    let phase: "sustain" | "release" | undefined;
+    for (const note of notes) {
+      if (beat < note.startTime) continue;
+      if (beat < note.startTime + note.duration) {
+        if (((beat - note.startTime) * 60000) / timing.tempoBpm < attackMs)
+          return "attack";
+        phase = "sustain";
+      } else phase ??= "release";
+    }
+    return phase;
+  };
+  type Pair = { referenceDb: number; attemptDb: number };
+  const all: Pair[] = [];
+  const phases: Record<"attack" | "sustain" | "release", Pair[]> = {
+    attack: [],
+    sustain: [],
+    release: [],
+  };
+  for (let i = 0; i < Math.min(ref.length, att.length); i++) {
+    const r = validChannels(ref[i]!);
+    const a = validChannels(att[i]!);
+    if (!r.length || !a.length) continue;
+    const pair = { referenceDb: meanFlatness(r), attemptDb: meanFlatness(a) };
+    all.push(pair);
+    const phase = phaseAt(ref[i]!.support);
+    if (phase) phases[phase].push(pair);
+  }
+  if (!all.length) return null;
+  const summarize = (pairs: Pair[]) => {
+    if (!pairs.length) return null;
+    const mean = (value: (p: Pair) => number) =>
+      pairs.reduce((sum, p) => sum + value(p), 0) / pairs.length;
+    const differenceDb = round4(mean((p) => p.attemptDb - p.referenceDb));
+    return {
+      pairedFrames: pairs.length,
+      referenceDb: round4(mean((p) => p.referenceDb)),
+      attemptDb: round4(mean((p) => p.attemptDb)),
+      differenceDb,
+      meanAbsoluteErrorDb: round4(
+        mean((p) => Math.abs(p.attemptDb - p.referenceDb)),
+      ),
+      direction:
+        differenceDb > 0
+          ? "flatter"
+          : differenceDb < 0
+            ? "more tonal"
+            : "equal mean",
+    };
+  };
+  return {
+    overall: summarize(all),
+    phases: Object.values(phases).some((p) => p.length)
+      ? {
+          attackMs,
+          attack: summarize(phases.attack),
+          sustain: summarize(phases.sustain),
+          release: summarize(phases.release),
+        }
+      : null,
+  };
+}
+
 function scoreSpectralShape(
   refObs: AudioMetricsSnapshot,
   attObs: AudioMetricsSnapshot,
@@ -297,28 +387,8 @@ function scoreSpectralShape(
     let spread = 0;
 
     for (let i = 0; i < count; i++) {
-      const rc = refShape[i]!.channels;
-      const ac = attShape[i]!.channels;
-      const rValid = rc.filter(
-        (
-          c,
-        ): c is {
-          state: "valid";
-          flatnessDb: number;
-          rolloffHz: number;
-          spreadHz: number;
-        } => c.state === "valid" && "flatnessDb" in c,
-      );
-      const aValid = ac.filter(
-        (
-          c,
-        ): c is {
-          state: "valid";
-          flatnessDb: number;
-          rolloffHz: number;
-          spreadHz: number;
-        } => c.state === "valid" && "flatnessDb" in c,
-      );
+      const rValid = validChannels(refShape[i]!);
+      const aValid = validChannels(attShape[i]!);
       if (rValid.length === 0 && aValid.length === 0) {
         flatness += 1;
         rolloff += 1;
@@ -328,10 +398,8 @@ function scoreSpectralShape(
       if (rValid.length === 0 || aValid.length === 0) {
         continue;
       }
-      const rFlat =
-        rValid.reduce((acc, c) => acc + c.flatnessDb, 0) / rValid.length;
-      const aFlat =
-        aValid.reduce((acc, c) => acc + c.flatnessDb, 0) / aValid.length;
+      const rFlat = meanFlatness(rValid);
+      const aFlat = meanFlatness(aValid);
       const rRoll =
         rValid.reduce((acc, c) => acc + c.rolloffHz, 0) / rValid.length;
       const aRoll =

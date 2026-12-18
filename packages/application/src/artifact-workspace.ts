@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import {
+  cp,
   lstat,
   mkdir,
   readdir,
@@ -62,6 +63,7 @@ function isGeneratedIndex(path: string): boolean {
  */
 export class ArtifactWorkspace {
   #baseline = new Map<string, string>();
+  #skillResources = new Set<string>();
   #memoryDescriptions = new Map<string, string>();
 
   memoryDescription(path: string): string | undefined {
@@ -105,12 +107,39 @@ export class ArtifactWorkspace {
     for (const skill of context.skills) {
       files.set(`skills/${skill.name}/SKILL.md`, skill.content);
     }
+    const resources = new Set<string>();
+    let resourceCount = 0;
     await mkdir(dirname(this.root), { recursive: true, mode: 0o700 });
     const stage = `${this.root}.stage-${randomUUID()}`;
     await mkdir(stage, { mode: 0o700 });
     try {
       for (const directory of directories) {
         await mkdir(join(stage, directory), { recursive: true, mode: 0o700 });
+      }
+      for (const skill of context.skills) {
+        if (!skill.sourcePath) continue;
+        const directory = dirname(resolve(skill.sourcePath));
+        await cp(directory, join(stage, "skills", skill.name), {
+          recursive: true,
+          filter: async (source, destination) => {
+            // SKILL.md comes from the same snapshot the draft will review.
+            if (
+              source === join(directory, "SKILL.md") ||
+              IGNORED_FILE_NAMES.has(basename(source))
+            )
+              return false;
+            const stat = await lstat(source);
+            if (!stat.isFile() && !stat.isDirectory())
+              throw new Error(
+                `Expected a regular skill file or directory: ${source}`,
+              );
+            if (stat.isFile()) resourceCount++;
+            // Only SKILL.md participates in draft diffs, not its sibling trees.
+            if (dirname(source) === directory)
+              resources.add(relative(stage, destination).split(sep).join("/"));
+            return true;
+          },
+        });
       }
       for (const [path, content] of files) {
         const target = join(stage, path);
@@ -124,8 +153,9 @@ export class ArtifactWorkspace {
       throw error;
     }
     this.#baseline = files;
+    this.#skillResources = resources;
     this.#memoryDescriptions = descriptions;
-    return files.size;
+    return files.size + resourceCount;
   }
 
   /**
@@ -168,6 +198,7 @@ export class ArtifactWorkspace {
       if (entry.isSymbolicLink()) {
         throw new Error(`'${path}' is a symbolic link; use regular files`);
       }
+      if (this.#skillResources.has(path)) continue;
       if (entry.isDirectory()) {
         await this.#collect(absolute, path, files, depth + 1);
         continue;

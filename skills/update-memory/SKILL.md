@@ -73,7 +73,18 @@ as defaults. Ordinary preferences and decisions need no experiment.
    over the `agent_history_*` and `set_history_*` views, bounded by the app
    session ID and Live Set ID. Skip transient chatter and anything already
    recorded.
-2. **Choose the scope** for each item using the guide above.
+2. **Choose the scope** for each item using the guide above. For device
+   knowledge, `view` only the matching read-only guide under
+   `{workspace}/skills/update-memory/memory-formats/`:
+   - Instrument: `instrument-memory.md`
+   - Audio effect: `audio-effects-memory.md`
+   - MIDI effect: `midi-effects-memory.md`
+
+   Skip the guides for unrelated memory. Use their headings only where you
+   have evidence. Improve the relevant section of an existing topic rather
+   than rewriting it or adding a log entry. Keep each finding in one place;
+   point to that heading from other sections when useful.
+
 3. **Check existing memory.** `glob` the workspace's `memory/` folder, then
    `view` each topic you might change.
    - Add the item to the existing general topic it belongs to, under the right

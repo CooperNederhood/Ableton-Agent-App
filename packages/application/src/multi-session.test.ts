@@ -8155,7 +8155,7 @@ describe("CopilotAgentService sub-agents", () => {
     }
   });
 
-  it("grades effect recreation challenges from metric-record-stream-context/v1 streams and surfaces structured errors", async () => {
+  it("grades effect and patch recreation from metric streams and surfaces structured errors", async () => {
     const dir = await mkdtemp(join(tmpdir(), "recreation-effect-stream-"));
     try {
       const store = new SqliteMcQuizStore(join(dir, "quiz-history.sqlite"));
@@ -8170,7 +8170,17 @@ describe("CopilotAgentService sub-agents", () => {
         action: "stream-overview" as const,
         entry: { contextId, kind: "metric-record-stream-context/v1" },
         overview: {
-          geometry: { sampleRate: 48_000, startSample: 1_000 },
+          geometry: { sampleRate: 48_000, startSample: 1_000, tempoBpm: 120 },
+          source: {
+            view: "session",
+            kind: "midi",
+            target: {
+              view: "session",
+              track: { index: 0 },
+              sceneIndex: 0,
+              expectedClipReference: "reference-midi",
+            },
+          },
           metrics: [
             {
               metric: "mel-bands",
@@ -8204,6 +8214,33 @@ describe("CopilotAgentService sub-agents", () => {
         },
         {
           mcQuizStore: store,
+          executeMidiNotesOperation: async (params) => {
+            if (
+              params.action !== "query" ||
+              params.target.expectedClipReference !== "reference-midi"
+            )
+              throw new Error("Unexpected timing query");
+            return {
+              action: "query",
+              total: 1,
+              offset: 0,
+              limit: 256,
+              truncated: false,
+              notes: [
+                {
+                  noteId: 1,
+                  pitch: 60,
+                  startTime: 0,
+                  duration: 1,
+                  velocity: 100,
+                  mute: false,
+                  probability: 1,
+                  velocityDeviation: 0,
+                  releaseVelocity: 64,
+                },
+              ],
+            };
+          },
           executeContextOperation: (async (params: {
             action: string;
             contextId?: string;
@@ -8278,6 +8315,7 @@ describe("CopilotAgentService sub-agents", () => {
                     metric: "spectral-shape" as const,
                     records: [
                       {
+                        support: { startSample: 1000, endSample: 3048 },
                         channels: [
                           {
                             state: "valid",
@@ -8408,6 +8446,40 @@ describe("CopilotAgentService sub-agents", () => {
       expect(graded.grade.breakdown.level).toBe(1);
       expect(graded.grade.breakdown.centroid).toBe(1);
       expect(graded.grade.breakdown.attacks).toBe(1);
+      expect(graded.grade).not.toHaveProperty("flatnessFeedback");
+      const patch = await store.createRecreationChallenge({
+        ...challenge,
+        program: "patch",
+        topic: "operator",
+        targetSpec: { ...challenge.targetSpec, presetName: "Acid Bass.adv" },
+      });
+      const patchResult = await gradeTool!.handler!(
+        {
+          challengeId: patch.challengeId,
+          referenceContextId: "ref-ctx",
+          baselineContextId: "stock-ctx",
+          attemptContextId: "att-ctx",
+        },
+        {
+          sessionId: "managed-session",
+          toolCallId: "tc-patch-grade",
+          toolName: "grade_recreation_challenge",
+          arguments: {},
+        },
+      );
+      expect(patchResult).toMatchObject({
+        score: 1,
+        grade: {
+          flatnessFeedback: {
+            overall: { differenceDb: 0 },
+            phases: {
+              attack: { pairedFrames: 1 },
+              sustain: null,
+              release: null,
+            },
+          },
+        },
+      });
       const retry = await store.createRecreationChallenge(challenge);
       const miss = await gradeTool!.handler!(
         {

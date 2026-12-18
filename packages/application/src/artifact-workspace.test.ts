@@ -108,6 +108,49 @@ afterEach(async () => {
 });
 
 describe("artifact workspace", () => {
+  it("copies nested skill resources intact without publishing them as draft edits", async () => {
+    const workspace = await seeded();
+    const source = await mkdtemp(join(tmpdir(), "skill-source-"));
+    roots.push(source);
+    const asset = "guides/examples/nested/sample.bin";
+    await mkdir(join(source, "guides/examples/nested"), { recursive: true });
+    await writeFile(join(source, asset), Buffer.from([0, 255]));
+    await writeFile(join(source, "SKILL.md"), "Changed since snapshot");
+    await writeFile(join(source, "notes.md"), "Read only");
+    const sourcePath = join(source, "SKILL.md");
+    const withResources = {
+      ...context,
+      skills: context.skills.map((s) => ({ ...s, sourcePath })),
+    };
+    await workspace.seed(withResources);
+    const copy = join(workspace.root, "skills/mix-review");
+    await expect(readFile(join(copy, asset))).resolves.toEqual(
+      Buffer.from([0, 255]),
+    );
+    await expect(readFile(join(copy, "SKILL.md"), "utf8")).resolves.toBe(skill);
+    await expect(readFile(join(copy, "notes.md"), "utf8")).resolves.toBe(
+      "Read only",
+    );
+    const policy = access(workspace, { kind: "skill" });
+    expect(
+      evaluateArtifactWorkspacePermission(read(join(copy, asset)), policy)
+        .result?.kind,
+    ).toBe("approve-once");
+    expect(
+      evaluateArtifactWorkspacePermission(write(join(copy, asset)), policy)
+        .result?.kind,
+    ).toBe("reject");
+    await expect(workspace.changes()).resolves.toEqual(new Map());
+    await writeFile(join(copy, "SKILL.md"), "Updated");
+    await expect(workspace.changes()).resolves.toEqual(
+      new Map([["skills/mix-review/SKILL.md", "Updated"]]),
+    );
+    await symlink(sourcePath, join(source, "guides/link"));
+    await expect(workspace.seed(withResources)).rejects.toThrow(
+      /regular skill file/,
+    );
+  });
+
   it("seeds available scopes with topics, generated indexes, and skills", async () => {
     const workspace = await seeded();
     await expect(

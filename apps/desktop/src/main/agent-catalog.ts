@@ -240,6 +240,7 @@ export class AgentCatalogService {
         name: skill.metadata.name,
         description: skill.metadata.description,
         origin: skill.origin,
+        sourcePath: skill.sourcePath,
         content: await readFile(skill.sourcePath, "utf8"),
         fingerprint: skill.fingerprint,
       })),

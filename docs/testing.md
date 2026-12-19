@@ -143,6 +143,79 @@ the highest large-edit score (0.5173) and lowest unchanged/restored score
 Check false failures on other sounds and false matches on distinct sources
 before release. Never fit to validation quizzes.
 
+### Local drummer decision benchmark (opt-in, macOS)
+
+This script feeds synthetic observations to local decision providers, **not**
+audio. A test situation appears under three playing instructions. Use `dev`
+to select a format, then `held` to evaluate untouched situations. Compare
+against `hold` (never change) and `rules` (policy-aware). The rubric allows
+multiple answers. Paired success requires a valid response under both
+instructions when the acceptable sets don't overlap. Stability changes both
+option order and measurement noise; it doesn't isolate the cause of a change.
+Rules and labels reflect the same policy assumptions. This measures policy
+following, not independent musical judgment. All six actions stay available
+to expose forbidden fills; check required abstentions separately.
+
+For Ollama, start a dedicated local server in another terminal:
+
+```sh
+OLLAMA_HOST=127.0.0.1:11439 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+```sh
+for m in laya tev1:0.8b tev1:4b nimble d1-omni:600m d1:2b; do OLLAMA_HOST=127.0.0.1:11439 ollama pull "$m"; done
+node scripts/decision-bench.mjs --model tev1:0.8b --mode dev --format compact
+node scripts/decision-bench.mjs --model tev1:0.8b --mode roles
+```
+
+For Core ML, prepare the isolated worker and download the pinned snapshots once:
+
+```sh
+envdir=.test-artifacts/decision-bench/setup/env
+uv venv --python 3.12 "$envdir"
+uv pip install --python "$envdir/bin/python" 'https://github.com/mizorewww/laya-coreml/archive/4422090ec5ee0b31c88cde1640ee73414815f6c2.tar.gz'
+"$envdir/bin/hf" download aac6fef/laya-coreml --revision fff78b2d9750c6b748fe8c90fcbf8bed0a1522a9
+"$envdir/bin/hf" download aac6fef/laya-multilingual-coreml-ane --revision 39d6a9b3d0f67f06da74fbade6121ea134cbdb21
+node scripts/decision-bench.mjs --model core --mode held --format compact
+node scripts/decision-bench.mjs --model ane --mode held --format tiny
+```
+
+`roles` replaces the general drummer prompt with binary decisions for hats
+per beat, kick per bar and groove on an observer event. It fixes the input
+and reverses the policy or demonstration labels. Compare both-correct pairs
+out of 18 (six per role), not just accuracy out of 36: always picking the
+same action gets half right but no pairs. `brief` uses musical language,
+`conditional` names the comparisons, and `examples` omits the rule. Two
+examples may not uniquely specify a compound condition. `shared` puts the
+changing tick after the examples, `changing` before them. Check actual token
+and cache counts; neither layout guarantees a cache hit. A cell with input
+errors is not a speed win. These are serial decisions, not simultaneous agents.
+
+`rich` uses numeric inputs, `compact` describes trends, and `tiny` reduces
+both inputs and choices' descriptions for the multilingual 96-token graph.
+`ane` requests CPU + Neural Engine; it does not prove device placement.
+`sweep` probes input lengths and question counts using synthetic padding.
+`pace` runs 1,000 beat slots at 120 BPM. Run only one provider at a time.
+`live` repeats that paced workload while two tracks play and are monitored
+in a fresh runner-owned copy of `monitoring-patterns` per 100 slots. It requires built packages,
+the installed Signature app and an available Live 11 host. Use `idle` for
+one pass without inference:
+
+```sh
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/decision-bench.mjs --model idle --mode live
+```
+
+Read `.test-artifacts/decision-bench/<run>/summary.json` beside the manifest
+and JSONL receipts. Miss counts are ordered by 50, 150 and 500 ms. Failed
+or skipped slots count as missed deadlines (null percentile if unbounded).
+Paced latency includes scheduler lateness, not audio extraction or clip launch.
+Beat numbers vary to prevent replaying identical prompts. For providers
+reporting cache usage, `notFullyCached` can still include shared prefixes.
+Process CPU and RSS are samples, not total accelerator usage. Live bar progress
+confirms monitoring load, not glitch-free audio or subjective musical quality.
+
+### Orchestra group capability check
+
 The opt-in `orchestra-group-glue-compressor` capability check needs a private
 Live 11 `.als` with the empty `Ambient-orchestra` group and its other tracks.
 On an available Live host, run:

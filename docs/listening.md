@@ -277,8 +277,11 @@ Wiring receives its episodes as Live events, so it does not need to poll.
 
 Monitoring reuses the existing `arrangement` device mode: each pass arms at the
 current stopped playhead and records the same measurements a capture listen
-uses (level, spectral centroid, attacks and mel bands) from whatever is audible
-on the track, Session or Arrangement. `packages/runtime/src/monitoring-controller.ts`
+uses from whatever is audible on the track, Session or Arrangement. Each
+listener measures level, spectral centroid, attacks and mel bands. Listeners
+with analyzer timelines also supply pitch, confidence, flatness, spread and
+rolloff. These enrich the features held for each bar; pattern matching still
+uses the mel grid. `packages/runtime/src/monitoring-controller.ts`
 runs the loop:
 
 1. Plan a pass for every armed track from the stopped playhead (up to 600

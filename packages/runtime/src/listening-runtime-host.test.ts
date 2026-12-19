@@ -335,6 +335,29 @@ async function fixture(
 }
 
 describe("production v5 Arrangement listening host with synthetic native peer", () => {
+  it("arms Monitoring with the same analyzer inputs as an explicit listen", async () => {
+    const f = await fixture();
+    await f.host.monitors!.registry.arm(
+      { listenerIds: ["listener-0"], maxBars: 2 },
+      context,
+    );
+    const prepare = f.requestListenerControl.mock.calls.find(
+      ([, control]) => control.action === "prepare",
+    );
+    expect(prepare?.[1]).toMatchObject({
+      config: {
+        requestedMetrics: [
+          "level",
+          "spectral-centroid",
+          "attacks",
+          "mel-bands",
+          "pitch",
+          "spectral-shape",
+        ],
+      },
+    });
+  });
+
   const sourceTrack = {
     kind: "regular" as const,
     index: 0,

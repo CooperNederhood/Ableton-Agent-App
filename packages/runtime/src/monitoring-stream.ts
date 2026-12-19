@@ -26,18 +26,6 @@ import type { MetricRecordStagedSink } from "./metric-record-ingestion.js";
 export const MONITORING_FEATURE = "mel-grid/v1" as const;
 const MONITORING_FEATURE_METRIC = "mel-bands";
 
-/**
- * What a monitor measures: the metric families an explicit listen summarizes.
- * Pitch and spectral shape need the analyzer-timeline capability and are not
- * part of the summary, so monitors leave them out.
- */
-export const MONITORING_METRICS = [
-  "level",
-  "spectral-centroid",
-  "attacks",
-  "mel-bands",
-] as const satisfies readonly MetricRecordStreamMetric[];
-
 /** Every feature of one sealed bar, derived once when the bar seals. */
 export interface MonitoringBarFeatures {
   readonly segment: ListeningFeatureSegment;

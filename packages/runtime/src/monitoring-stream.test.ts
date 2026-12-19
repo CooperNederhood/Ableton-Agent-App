@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import { createSyntheticMetricRecordStreamFixture } from "@ableton-agent/protocol/testing";
 import {
   MonitoringObserver,
+  classifyPitchEstimate,
+  extractListeningFeatures,
+  projectMetricFeatureSource,
   type ListeningMusicalAlignment,
   type MetricRecordChunk,
 } from "@ableton-agent/protocol";
 import { summarizeListeningFeatures } from "@ableton-agent/tools";
 import {
-  MONITORING_METRICS,
   createMonitoringStreamSink,
   monitoringBarDistance,
   monitoringPassBars,
@@ -32,7 +34,38 @@ const SAMPLES_PER_SIXTEENTH = 6_000; // 48 kHz, 120 BPM
 const SYNTHETIC_MATCH_THRESHOLD = 0.5;
 
 /** Bars 1-6 play pattern A, bars 7-12 pattern B; each repeats every bar. */
-function shape(chunk: MetricRecordChunk, origin: number, silentBar?: number) {
+function shape(
+  chunk: MetricRecordChunk,
+  origin: number,
+  silentBar?: number,
+): MetricRecordChunk {
+  if (chunk.metric === "pitch") {
+    return {
+      ...chunk,
+      records: chunk.records.map((frame) => ({
+        ...frame,
+        channels: [
+          classifyPitchEstimate(440, 0.99),
+          classifyPitchEstimate(220, 0.99),
+        ] as const,
+      })),
+    };
+  }
+  if (chunk.metric === "spectral-shape") {
+    const channel = {
+      state: "valid",
+      flatnessDb: -20,
+      spreadHz: 500,
+      rolloffHz: 1500,
+    } as const;
+    return {
+      ...chunk,
+      records: chunk.records.map((frame) => ({
+        ...frame,
+        channels: [channel, { ...channel, spreadHz: 700 }] as const,
+      })),
+    };
+  }
   if (chunk.metric !== "mel-bands") return chunk;
   return {
     ...chunk,
@@ -53,6 +86,12 @@ function shape(chunk: MetricRecordChunk, origin: number, silentBar?: number) {
 async function run(
   options: {
     silentBar?: number;
+    pitchGap?: boolean;
+    unavailable?: boolean;
+    checkBar?: (
+      bar: MonitoringBarFeatures,
+      expected: MonitoringBarFeatures["features"],
+    ) => void;
     onBar?: (
       report: MonitoringBarReport,
       observer: MonitoringObserver<MonitoringBarFeatures>,
@@ -61,10 +100,14 @@ async function run(
 ) {
   const fixture = await createSyntheticMetricRecordStreamFixture({
     seconds: 24,
-    requestedMetrics: [...MONITORING_METRICS],
+    unavailableMetrics: options.unavailable ? ["pitch", "spectral-shape"] : [],
+    gaps: options.pitchGap
+      ? [{ metric: "pitch", firstIndex: 55, count: 1, reason: "sequence-gap" }]
+      : [],
     recordsPerChunk: 16,
   });
   const reports: MonitoringBarReport[] = [];
+  const chunks: MetricRecordChunk[] = [];
   const observer = new MonitoringObserver<MonitoringBarFeatures>({
     distance: monitoringBarDistance,
     maxWindowBars: 8,
@@ -78,18 +121,56 @@ async function run(
         : undefined,
     onBar: (report) => {
       reports.push(report);
+      if (options.checkBar && report.bar === 2) {
+        const bar = observer.pattern[0]!.features;
+        const source = projectMetricFeatureSource(
+          {
+            schema: "metric-record-stream-context/v1",
+            captureId: fixture.descriptor.ownership.passId,
+            descriptorDigest: fixture.manifest.descriptorDigest,
+            descriptor: fixture.descriptor,
+          },
+          chunks,
+          bar.segment,
+        );
+        options.checkBar(bar, extractListeningFeatures(source, bar.segment));
+      }
       options.onBar?.(report, observer);
     },
   });
   await sink.begin(fixture.descriptor);
   const origin = fixture.descriptor.geometry.startSample;
-  for await (const chunk of fixture.chunks())
-    await sink.append(shape(chunk, origin, options.silentBar));
+  for await (const chunk of fixture.chunks()) {
+    const shaped = shape(chunk, origin, options.silentBar);
+    if (options.checkBar) chunks.push(shaped);
+    await sink.append(shaped);
+  }
   await sink.finalize(fixture.manifest);
   return reports;
 }
 
 describe("monitoring stream sink", () => {
+  it.each([false, true])(
+    "retains extractive features without changing pattern detection (pitch gap: %s)",
+    async (pitchGap) => {
+      expect.hasAssertions();
+      await run({
+        pitchGap,
+        checkBar(bar, expected) {
+          expect(bar.features).toHaveLength(26);
+          expect(bar.features).toEqual(expected);
+          const analyzer = bar.features.filter((f) =>
+            /^(pitch|flatness|spread|rolloff)-/.test(f.type),
+          );
+          expect(analyzer.filter((f) => f.status === "ready")).toHaveLength(8);
+          const pitch = analyzer.find((f) => f.type === "pitch-grid/v1")!;
+          expect(pitch.values?.slice(0, 2)).toEqual([69, 57]);
+          expect(pitch.values?.includes(null)).toBe(pitchGap);
+        },
+      });
+    },
+  );
+
   it("accepts a full-length pass at a common tempo", async () => {
     // 600 s at 120 BPM is 300 bars, over the 2000-cell feature grid.
     const bars = monitoringPassBars(120, 4);
@@ -105,22 +186,25 @@ describe("monitoring stream sink", () => {
     await expect(sink.begin(fixture.descriptor)).resolves.toBeUndefined();
   });
 
-  it("seals bars as records arrive and detects the pattern change", async () => {
-    const reports = await run();
-    expect(reports.map((report) => report.bar)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
-    ]);
-    const episodes = reports.flatMap((report) =>
-      report.episodes.map((episode) => ({ ...episode, at: report.bar })),
-    );
-    expect(episodes.map((episode) => [episode.kind, episode.at])).toEqual([
-      ["pattern-established", 2],
-      ["pattern-changed", 8],
-      ["pattern-established", 8],
-    ]);
-    expect(episodes[1]).toMatchObject({ bar: 7, previousPatternVersion: 1 });
-    expect(episodes[2]).toMatchObject({ periodBars: 1, patternVersion: 2 });
-  });
+  it.each([{}, { pitchGap: true }, { unavailable: true }])(
+    "seals bars and detects the pattern change with %j",
+    async (options) => {
+      const reports = await run(options);
+      expect(reports.map((report) => report.bar)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+      ]);
+      const episodes = reports.flatMap((report) =>
+        report.episodes.map((episode) => ({ ...episode, at: report.bar })),
+      );
+      expect(episodes.map((episode) => [episode.kind, episode.at])).toEqual([
+        ["pattern-established", 2],
+        ["pattern-changed", 8],
+        ["pattern-established", 8],
+      ]);
+      expect(episodes[1]).toMatchObject({ bar: 7, previousPatternVersion: 1 });
+      expect(episodes[2]).toMatchObject({ periodBars: 1, patternVersion: 2 });
+    },
+  );
 
   it("derives every feature once per bar and summarizes the held pattern", async () => {
     const heard: { kind: string; bars: MonitoringBarFeatures[] }[] = [];

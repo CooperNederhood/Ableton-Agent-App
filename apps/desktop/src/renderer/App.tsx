@@ -116,6 +116,7 @@ import {
 } from "./live-event-drafts";
 import {
   MonitorArmMenu,
+  WiringMonitors,
   WiringBar,
   WiringView,
   type WiringMode,
@@ -7160,6 +7161,7 @@ export function Inspector({
     if (workspace.approval !== undefined) modules.push("approval");
     if (workspace.artifactReview !== undefined) modules.push("artifact");
     if (hasAgent) modules.push("context");
+    modules.push("wiring");
     return modules;
   }, [
     hasAgent,
@@ -7217,6 +7219,7 @@ export function Inspector({
       return <ArtifactReviewPanel state={state} dispatch={dispatch} />;
     }
     if (moduleId === "context") return <ContextBudget usage={contextUsage} />;
+    if (moduleId === "wiring") return <WiringMonitors state={state} />;
     return null;
   };
   const handleTabDragStart = (
@@ -7518,6 +7521,7 @@ function inspectorModuleLabel(moduleId: InspectorModuleId): string {
   if (moduleId === "plan") return "Plan";
   if (moduleId === "artifact") return "Review draft";
   if (moduleId === "context") return "Context";
+  if (moduleId === "wiring") return "Wiring";
   return "Approval";
 }
 
@@ -7637,6 +7641,7 @@ function InspectorModuleIcon({
 }: {
   moduleId: InspectorModuleId;
 }): React.JSX.Element {
+  if (moduleId === "wiring") return <Icon name="wiring" />;
   return (
     <svg viewBox="0 0 18 18" aria-hidden="true">
       {moduleId === "selection" ? (

@@ -254,7 +254,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
       connect: () => invoke("ableton:connect", {}),
       getStatus: () => invoke("ableton:status", {}),
       getCapabilities: () => invoke("ableton:capabilities", {}),
-      requestSnapshot: () => invoke("ableton:snapshot", {}),
+      requestSnapshot: (purpose) => invoke("ableton:snapshot", { purpose }),
       inspectSessionListeningSource: (params) =>
         invoke("ableton:inspect-session-listening-source", params),
       inspectRecording: () => invoke("ableton:inspect-recording", {}),

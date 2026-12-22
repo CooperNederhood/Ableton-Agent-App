@@ -679,6 +679,11 @@ describe("desktop component interactions", () => {
       const agent = container.querySelector<HTMLElement>(
         `[data-agent-id="${agentId}"]`,
       )!;
+      const input = agent.querySelector(".wiring-port.in");
+      Object.defineProperty(document, "elementFromPoint", {
+        configurable: true,
+        value: () => input,
+      });
       const drop = async () => {
         await act(async () => {
           port.dispatchEvent(
@@ -689,10 +694,16 @@ describe("desktop component interactions", () => {
           );
         });
         await act(async () =>
-          agent.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+          port.dispatchEvent(
+            new MouseEvent("pointerup", { bubbles: true, clientX: 50 }),
+          ),
         );
       };
       await drop();
+      expect(requestSnapshot).toHaveBeenCalledOnce();
+      expect(requestSnapshot).toHaveBeenCalledWith("wiring");
+      expect(container.querySelector(".wiring-wires .pending")).not.toBeNull();
+      expect(container.textContent).toContain("Connecting…");
       await drop();
       await act(async () =>
         finishSnapshot({
@@ -702,12 +713,14 @@ describe("desktop component interactions", () => {
 
       expect(requestSnapshot).toHaveBeenCalledOnce();
       expect(create).toHaveBeenCalledOnce();
+      expect(container.querySelector(".wiring-wires .pending")).toBeNull();
       expect(assignListener).toHaveBeenCalledExactlyOnceWith(
         agentId,
         "event-1",
         { enabled: true, responseMode: "next-prompt" },
       );
     } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
       window.desktop = previous;
     }
   });

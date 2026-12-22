@@ -4887,10 +4887,13 @@ kbd {
 }
 .wiring-port.out {
   right: -7px;
+  touch-action: none;
 }
 .wiring-port.in {
   left: -7px;
-  pointer-events: none;
+}
+.wiring-port.in::after {
+  inset: -12px;
 }
 .wiring-port.hot {
   border-color: var(--focus);

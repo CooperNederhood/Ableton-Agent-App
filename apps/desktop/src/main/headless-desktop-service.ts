@@ -3165,11 +3165,15 @@ export class HeadlessDesktopService implements DesktopService {
    * Publishes the deterministic core snapshot before optional device reads,
    * while resolving callers with the final enriched snapshot on full success.
    */
-  public getSnapshot(): Promise<DesktopLiveSetSnapshot> {
+  public getSnapshot(purpose?: "wiring"): Promise<DesktopLiveSetSnapshot> {
     if (!this.#acceptingActions) {
       return Promise.reject(
         new Error("Desktop service is not accepting actions"),
       );
+    }
+    if (purpose === "wiring") {
+      // Read current track names without replacing the enriched workspace snapshot.
+      return this.#refreshSnapshot(false, "wiring");
     }
     if (this.#manualSnapshotCapture !== undefined) {
       return this.#manualSnapshotCapture;
@@ -3296,7 +3300,7 @@ export class HeadlessDesktopService implements DesktopService {
 
   async #refreshSnapshot(
     includeEnrichment: boolean,
-    trigger: "startup" | "manual" | "save",
+    trigger: "startup" | "manual" | "save" | "wiring",
   ): Promise<DesktopLiveSetSnapshot> {
     const refreshId = randomUUID();
     const startedAt = Date.now();
@@ -3323,6 +3327,7 @@ export class HeadlessDesktopService implements DesktopService {
     }
     const coreStartedAt = Date.now();
     const snapshot = await this.#application.inspectSession();
+    if (trigger === "wiring") return toDesktopSnapshot(snapshot, status);
     const capabilityDocument = await this.#application.getCapabilities();
     const capabilities = toDesktopCapabilities(capabilityDocument.capabilities);
     const identity = await this.#readLiveIdentity();
@@ -5880,8 +5885,10 @@ export class HeadlessDesktopService implements DesktopService {
   // user knows to reload it instead of seeing it silently vanish.
   #rememberLostMonitors(
     sessionId: string,
-    found: readonly { trackReference: string }[],
+    found: readonly { listenerId: string; trackReference: string }[],
   ): void {
+    // A moved device keeps its listener ID; a reload can replace it on the same track.
+    const connected = new Set(found.map(({ listenerId }) => listenerId));
     const present = new Set(found.map(({ trackReference }) => trackReference));
     const previous =
       this.#lostMonitors.sessionId === sessionId
@@ -5892,7 +5899,7 @@ export class HeadlessDesktopService implements DesktopService {
       { listenerId: string; trackReference: string; displayName: string }
     >();
     for (const { listenerId, trackReference, displayName } of previous)
-      if (!present.has(trackReference))
+      if (!connected.has(listenerId) && !present.has(trackReference))
         lost.set(trackReference, { listenerId, trackReference, displayName });
     this.#lostMonitors = {
       sessionId,
@@ -6008,7 +6015,10 @@ export class HeadlessDesktopService implements DesktopService {
         listeners.map(({ trackReference }) => trackReference),
       );
       for (const listener of this.#lostMonitors.listeners)
-        if (!shown.has(listener.trackReference))
+        if (
+          !tracks.has(listener.listenerId) &&
+          !shown.has(listener.trackReference)
+        )
           listeners.push({ ...listener, ready: false, connected: false });
     }
     return {

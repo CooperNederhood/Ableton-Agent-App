@@ -186,6 +186,8 @@ one `AgentEventListener`.
   A **Live event** tag (bolt or knob icon) is any other event kind.
 - **Agents** are cards with their colour as a header. Configured but inactive
   agents are hidden; **Add agent…** starts one.
+- Drop on the agent card or its input dot. A dotted wire and **Connecting…**
+  indicate that the connection is being saved; no second drop is needed.
 - **Wires** are solid for automatic ("Start a turn now") and dashed for next
   prompt ("With my next message"). Drag from a source's port to an agent to
   connect. Clicking a wire's badge opens it in the inspector: mode, which

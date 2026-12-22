@@ -208,7 +208,7 @@ export interface DesktopService {
   connect(): Promise<DesktopConnectionStatus>;
   getStatus(): Promise<DesktopConnectionStatus>;
   getCapabilities(): Promise<string[]>;
-  getSnapshot(): Promise<DesktopLiveSetSnapshot>;
+  getSnapshot(purpose?: "wiring"): Promise<DesktopLiveSetSnapshot>;
   inspectSessionListeningSource(
     params: InspectSessionListeningSourceParams,
   ): Promise<InspectSessionListeningSourceResult>;

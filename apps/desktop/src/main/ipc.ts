@@ -287,7 +287,7 @@ export function createIpcHandlers(
     "ableton:connect": () => service.connect(),
     "ableton:status": () => service.getStatus(),
     "ableton:capabilities": () => service.getCapabilities(),
-    "ableton:snapshot": () => service.getSnapshot(),
+    "ableton:snapshot": ({ purpose }) => service.getSnapshot(purpose),
     "diagnostics:get": async () =>
       diagnostics.getReport(await service.getDiagnostics()),
     "diagnostics:reveal-log": async () => {

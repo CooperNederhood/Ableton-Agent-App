@@ -3290,6 +3290,57 @@ describe("desktop component interactions", () => {
     expect(currentValue).toBe("line one\nline two");
   });
 
+  it("adds Wiring beside Context without replacing it", async () => {
+    const state = rendererState();
+    state.sessions[0]!.activeAgents = [
+      activeAgent({ sdkSessionId: "sdk-current" }),
+    ];
+    state.snapshot = {
+      tracks: [{ id: "track-1", name: "Analog synth" }],
+    } as unknown as DesktopLiveSetSnapshot;
+    state.events = {
+      ...state.events,
+      monitors: {
+        ...state.events.monitors,
+        available: true,
+        listeners: [
+          {
+            listenerId: "listener-1",
+            trackReference: "track-1",
+            displayName: "Machine Listening",
+            ready: true,
+            connected: true,
+            armed: true,
+            pending: false,
+            state: "tracking",
+            periodBars: null,
+            lastBar: null,
+          },
+        ],
+      },
+    };
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("desktop", { monitors: { refresh } });
+    await act(async () =>
+      root.render(<Inspector state={state} dispatch={vi.fn()} />),
+    );
+    await clickAria(container, "Context");
+    expect(
+      container.querySelector('[role="tab"][aria-label="Wiring"]'),
+    ).toBeNull();
+    await clickAria(container, "Add inspector view");
+    await click(container, "Wiring");
+    const wiring = container.querySelector('[aria-label="Wiring inspector"]');
+    expect(wiring?.textContent).toContain("Analog synth");
+    expect(wiring?.textContent).toContain("Established");
+    expect(refresh).toHaveBeenCalledOnce();
+    await clickAria(container, "Context");
+    expect(
+      container.querySelector('[aria-label="Context inspector"]'),
+    ).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it("shows reported context usage only for the matching SDK conversation", async () => {
     let state = rendererState();
     const instance = activeAgent({ sdkSessionId: "sdk-current" });

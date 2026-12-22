@@ -162,6 +162,69 @@ export function ArmAllButton({
   );
 }
 
+function MonitorList({
+  state,
+  action,
+}: {
+  state: DesktopState;
+  action?: (monitor: DesktopMonitor, name: string) => ReactNode;
+}): React.JSX.Element {
+  return (
+    <ul className="wiring-monitor-list" aria-label="Monitors">
+      {state.events.monitors.listeners.map((monitor) => {
+        const track = state.snapshot?.tracks.find(
+          ({ id }) => id === monitor.trackReference,
+        );
+        const name = track?.name ?? monitor.displayName;
+        return (
+          <li key={monitor.listenerId} style={trackColorStyle(track?.color)}>
+            <span className="wiring-grow">
+              <strong title={name}>{name}</strong>
+              <span className="wiring-muted">{monitorStateLabel(monitor)}</span>
+            </span>
+            {action?.(monitor, name)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function WiringMonitors({
+  state,
+}: {
+  state: DesktopState;
+}): React.JSX.Element {
+  const { available, listeners } = state.events.monitors;
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!available) return;
+    let active = true;
+    setError(undefined);
+    void window.desktop.monitors.refresh().catch((cause: unknown) => {
+      if (active) setError(`Could not refresh monitors: ${String(cause)}`);
+    });
+    return () => {
+      active = false;
+    };
+  }, [available]);
+  return (
+    <section className="inspector-monitors">
+      <h3>Monitors</h3>
+      {available && error && <p role="alert">{error}</p>}
+      {!available ? (
+        <p>Connect Signature to Ableton Live to see monitors.</p>
+      ) : listeners.length ? (
+        <MonitorList state={state} />
+      ) : (
+        <p>
+          No monitors yet. Add a Machine Listening device to a track in Live.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** Toolbar split button: arm everything, or open the list to arm one. */
 export function MonitorArmMenu({
   state,
@@ -214,33 +277,19 @@ export function MonitorArmMenu({
       </button>
       {open && (
         <div className="wiring-arm-popover" role="dialog" aria-label="Monitors">
-          <ul>
-            {monitors.map((monitor) => {
-              const track = state.snapshot?.tracks.find(
-                ({ id }) => id === monitor.trackReference,
-              );
-              const listening = monitorListening(monitor);
-              return (
-                <li
-                  key={monitor.listenerId}
-                  style={trackColorStyle(track?.color)}
-                >
-                  <span className="wiring-grow">
-                    <strong>{track?.name ?? monitor.displayName}</strong>
-                    <span className="wiring-muted">
-                      {monitorStateLabel(monitor)}
-                    </span>
-                  </span>
-                  <ArmToggle
-                    listening={listening}
-                    label={track?.name ?? monitor.displayName}
-                    disabled={!sessionActive || busy || !monitor.ready}
-                    onToggle={() => setArmed(!listening, [monitor.listenerId])}
-                  />
-                </li>
-              );
-            })}
-          </ul>
+          <MonitorList
+            state={state}
+            action={(monitor, name) => (
+              <ArmToggle
+                listening={monitorListening(monitor)}
+                label={name}
+                disabled={!sessionActive || busy || !monitor.ready}
+                onToggle={() =>
+                  setArmed(!monitorListening(monitor), [monitor.listenerId])
+                }
+              />
+            )}
+          />
           <p className="wiring-muted">Agents can arm them too.</p>
           <button
             type="button"

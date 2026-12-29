@@ -274,15 +274,19 @@ export class GroupListeningEvidence {
     const observers = new Map<string, string>();
     for (const binding of this.bindings) {
       const event = await page.evaluate(
-        (name) =>
+        ({ name, listenerId, deviceId }) =>
           window.desktop.events.create({
             kind: "track.pattern_changed",
             classification: "discrete",
             enabled: true,
             name: `Observe ${name}`,
-            target: { track: { name, occurrence: 0 } },
+            target: {
+              track: { name, occurrence: 0 },
+              listenerId,
+              deviceReference: deviceId,
+            },
           }),
-        binding.name,
+        binding,
       );
       observers.set(event.id, binding.trackId);
     }

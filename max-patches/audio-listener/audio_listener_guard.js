@@ -62,7 +62,7 @@ function nativeEvent(stage, reason, context, duration) {
   }
   post("native-watchdog " + JSON.stringify(event) + "\n");
 }
-function native_watchdog_context(generation, traceId, correlationId, causationId, requestedDurationMs) {
+function native_watchdog_context(generation, traceId, correlationId, causationId, requestedDurationMs, launchWaitMs) {
   if (!validGeneration(generation)) {
     nativeEvent("failed", "invalid_context_generation", null, 0);
     return;
@@ -76,7 +76,7 @@ function native_watchdog_context(generation, traceId, correlationId, causationId
   };
   pendingAge = 0;
   if (requestedDurationMs !== undefined &&
-      !native_watchdog_duration(generation, requestedDurationMs)) {
+      !native_watchdog_duration(generation, requestedDurationMs, launchWaitMs)) {
     nativeEvent("failed", "invalid_continuous_duration", pendingContext, 0);
     pendingContext = null;
     return false;
@@ -85,14 +85,18 @@ function native_watchdog_context(generation, traceId, correlationId, causationId
 }
 // A duration-derived total ceiling is frozen before begin. Heartbeats only
 // renew the independent 2s inactivity watchdog; they cannot extend this bound.
-function native_watchdog_duration(generation, requestedDurationMs) {
+function native_watchdog_duration(generation, requestedDurationMs, launchWaitMs) {
   if (nativeVersion !== 5 || !pendingContext ||
       pendingContext.generation !== generation || pendingContext.durationBound)
     return false;
   if (typeof requestedDurationMs !== "number" || !isFinite(requestedDurationMs) ||
       requestedDurationMs <= 0 || requestedDurationMs > 600000)
     return false;
-  pendingContext.timeoutMs = Math.ceil(requestedDurationMs) + 20000;
+  // The guard starts on prepare, before a musician presses Play.
+  if (launchWaitMs === undefined) launchWaitMs = 0;
+  if (typeof launchWaitMs !== "number" || launchWaitMs !== Math.floor(launchWaitMs) ||
+      launchWaitMs < 0 || launchWaitMs > 600000) return false;
+  pendingContext.timeoutMs = Math.ceil(requestedDurationMs) + launchWaitMs + 20000;
   pendingContext.durationBound = true;
   return true;
 }

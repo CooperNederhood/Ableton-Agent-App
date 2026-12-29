@@ -360,8 +360,10 @@ var AudioListenerMeasurements = (function () {
     var reason = null;
     var expected = 1;
     var candidate = null;
+    var successor = null;
     var consecutive = false;
     var pendingAccepted = null;
+    var lastSpectrum = null;
     var ownerObserved = false;
     var lastProduced = 0;
     var lastAcknowledged = 0;
@@ -435,6 +437,7 @@ var AudioListenerMeasurements = (function () {
       state = stage;
       reason = why;
       candidate = null;
+      successor = null;
       pendingAccepted = null;
       consecutive = false;
       skip = null;
@@ -470,17 +473,29 @@ var AudioListenerMeasurements = (function () {
       }
       return true;
     }
-    function poll(row) {
+    function unstable() {
+      consecutive = false;
+      increment("unstable");
+      event("progress", "unstable_acquisition");
+      return state === "started" ? result("unstable") : result();
+    }
+    function hasSpectrumBounds(row, start, end) {
+      return (
+        (row[5] === start && row[6] === end) ||
+        (row[13] === start && row[14] === end)
+      );
+    }
+    function poll(row, lookahead) {
       if (state !== "started") return result();
       if (polling) return fail("reentrant_poll");
       polling = true;
       try {
-        return read(row);
+        return read(row, lookahead);
       } finally {
         polling = false;
       }
     }
-    function read(row) {
+    function read(row, lookahead) {
       increment("polls");
       // Old pages break consecutive settling but never erase immutable-slot evidence.
       if (
@@ -538,10 +553,7 @@ var AudioListenerMeasurements = (function () {
         row[4] !== row[width + 10]
       ) {
         // Channel snapshots can straddle an update; retain fingerprints, not settlement.
-        consecutive = false;
-        increment("unstable");
-        event("progress", "unstable_acquisition");
-        return state === "started" ? result("unstable") : result();
+        return unstable();
       }
       if (row[9] === 1) return fail("unread_capacity_overflow");
       if (row[9] === 2) return fail("invalid_dsp_control");
@@ -587,16 +599,43 @@ var AudioListenerMeasurements = (function () {
           var through = skip.through;
           skip = null;
           expected = through + 1;
+          lastSpectrum = null;
           acknowledgementIssued = through;
           candidate = null;
+          successor = null;
           consecutive = false;
           return result("waiting", [{ type: "discard", sequence: through }]);
         }
         skip = null;
       }
-      // Param writes are asynchronous. Retain at most the last accepted immutable slot
-      // until the new request is observed, never treating this old page as fresh progress.
-      if (pendingAccepted && row[2] === expected - 1) {
+      // mc.snapshot~ can straddle a request change even with matching
+      // bookends. Either copy of the FFT bounds can change first. If one
+      // identifies the opposite page, wait without consuming or freeing either.
+      if (
+        lastSpectrum &&
+        row[3] === epoch &&
+        row[2] === row[4] &&
+        row[15] === lastSpectrum.values[5] &&
+        ((pendingAccepted &&
+          row[2] === pendingAccepted.sequence &&
+          row[8] < pendingAccepted.sequence &&
+          row[7] >= expected &&
+          hasSpectrumBounds(
+            row,
+            lastSpectrum.endSample,
+            lastSpectrum.endSample + declaration.hopSamples
+          )) ||
+          (row[2] === expected &&
+            hasSpectrumBounds(
+              row,
+              lastSpectrum.startSample,
+              lastSpectrum.endSample
+            )))
+      )
+        return unstable();
+      // Param writes are asynchronous. The old page is identified by the
+      // first accepted sequence, even when its successor was consumed too.
+      if (pendingAccepted && row[2] === pendingAccepted.sequence) {
         if (
           row[3] !== epoch ||
           row[4] !== pendingAccepted.sequence ||
@@ -621,11 +660,11 @@ var AudioListenerMeasurements = (function () {
         return fail("invalid_sequence_order");
       }
       var acknowledgement = [];
-      if (pendingAccepted && row[8] < pendingAccepted.sequence) {
+      if (pendingAccepted && row[8] < expected - 1) {
         // A send order is not a DSP execution order for independent Params.
         // Only this coherent next-request readback authorizes freeing the old slot.
-        if (row[8] === pendingAccepted.sequence - 1) {
-          acknowledgementIssued = pendingAccepted.sequence;
+        if (row[8] === acknowledgementIssued) {
+          acknowledgementIssued = expected - 1;
           acknowledgement.push({
             type: "acknowledge",
             sequence: acknowledgementIssued,
@@ -654,6 +693,7 @@ var AudioListenerMeasurements = (function () {
           );
           if (target - expected >= DISCARD_MINIMUM) {
             candidate = null;
+            successor = null;
             consecutive = false;
             skip = { phase: "probe", request: target };
             return result(
@@ -682,37 +722,84 @@ var AudioListenerMeasurements = (function () {
         },
         declaration
       );
+      // Only batch a second immutable slot if both acquisitions saw it with
+      // matching ownership bookends. Otherwise request it normally next hop.
+      var next = null;
+      if (
+        declaration.kind === "native-stereo-spectrum/v1" &&
+        // The phase proof needs two consecutive endpoints acquired on
+        // distinct executed FFT counters, not a same-vector pair.
+        counts.accepted >= 2 &&
+        row[7] > expected &&
+        Array.isArray(lookahead) &&
+        lookahead.length === width + 6 &&
+        lookahead[0] === epoch &&
+        lookahead[1] === expected + 1 &&
+        lookahead[width + 4] === expected + 1 &&
+        lookahead[width + 5] === epoch &&
+        lookahead[2] === record.endSample &&
+        lookahead[3] === record.endSample + declaration.hopSamples &&
+        integer(lookahead[2], 0, COUNTER_MAX) &&
+        integer(lookahead[3], lookahead[2], COUNTER_MAX) &&
+        lookahead.every(numeric)
+      ) {
+        next = validateRecord(
+          {
+            version: 1,
+            kind: declaration.kind,
+            epoch: epoch,
+            sequence: expected + 1,
+            startSample: lookahead[2],
+            endSample: lookahead[3],
+            values: lookahead.slice(4, 4 + width),
+          },
+          declaration
+        );
+      }
       if (!candidate) {
         candidate = record;
+        successor = next;
         consecutive = true;
         increment("candidates");
         return result("settling", acknowledgement);
       }
       if (!same(candidate, record)) return fail("immutable_slot_changed");
+      if (successor && next && !same(successor, next))
+        return fail("immutable_slot_changed");
       if (!consecutive) {
+        successor = next;
         consecutive = true;
         return result("settling");
       }
       // One next record may settle while the authorized prior ACK executes.
       // Never issue a second ACK before the prior one is observed in DSP.
       if (acknowledgementIssued !== expected - 1) {
+        successor = next;
         increment("waiting");
         return result("waiting", acknowledgement);
       }
-      if (expected === COUNTER_MAX) return fail("sequence_exhausted");
+      var paired = successor !== null && next !== null;
+      if (expected + (paired ? 1 : 0) >= COUNTER_MAX)
+        return fail("sequence_exhausted");
       var accepted;
       try {
         accepted = consume(candidate);
+        if (accepted === true && paired && state === "started")
+          accepted = consume(successor);
       } catch (_) {
         return fail("consumer_failed");
       }
       if (state !== "started") return result();
       if (accepted !== true) return fail("consumer_rejected");
+      if (declaration.kind === "native-stereo-spectrum/v1")
+        lastSpectrum = paired ? successor : record;
       candidate = null;
+      successor = null;
       pendingAccepted = record;
       consecutive = false;
-      expected++;
+      expected += paired ? 2 : 1;
       increment("accepted");
+      if (paired) increment("accepted");
       event("progress");
       if (state !== "started") return result();
       // The next coherent requested-page readback will authorize the ACK separately.

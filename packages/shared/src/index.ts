@@ -267,6 +267,14 @@ export interface AgentElicitationResolution {
 
 export type LiveEventTypedState =
   | {
+      readonly kind: "monitor.bar";
+      readonly state: {
+        readonly bar: number;
+        readonly snapshotId: string;
+        readonly passId: string;
+      };
+    }
+  | {
       readonly kind: "parameter.value_changed";
       readonly state: {
         readonly normalizedValue: number;

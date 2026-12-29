@@ -45,7 +45,7 @@ import {
   setTrackMixerParamsSchema,
   tracksOperationParamsSchema,
   transportOperationParamsSchema,
-  launchSessionClipParamsSchema,
+  sessionClipTargetSchema,
 } from "@ableton-agent/protocol";
 import { z } from "zod";
 
@@ -137,7 +137,7 @@ export const sessionClipsReplaceNotesParamsSchema =
       ),
   });
 export const sessionClipsLaunchParamsSchema =
-  launchSessionClipParamsSchema.safeExtend({
+  sessionClipTargetSchema.safeExtend({
     action: z.literal("launch"),
     expectedName: sessionClipContainingTrackNameSchema,
   });

@@ -28,12 +28,14 @@ import {
   type NativeMetricListeningExpectation,
 } from "./native-metric-listening-schemas.js";
 import { listeningTimingPolicySchema } from "./listening-timing-schemas.js";
+import { listeningMusicalAlignmentSchema } from "./listening-musical-alignment.js";
 import { sessionNativeSourceSchema } from "./native-session-listening-schemas.js";
 import {
   MAX_METRIC_RECORD_CHUNK_BYTES,
   MAX_METRIC_RECORD_PENDING_CHUNKS,
   nativeContinuousMetricConfigurationReadbackSchema,
   canonicalMetricRecordJson,
+  freezeEvidence,
 } from "./metric-record-stream.js";
 
 export const NATIVE_CONTINUOUS_METRIC_LISTENING_SCOPE =
@@ -51,6 +53,7 @@ export const nativeContinuousMetricListeningConfigSchema = z
     source: sessionNativeSourceSchema.optional(),
     geometry: metricContinuousListeningGeometrySchema,
     timingPolicy: listeningTimingPolicySchema,
+    monitoringAlignment: listeningMusicalAlignmentSchema.optional(),
     grid: z.strictObject({
       beats: z.literal(0.25),
       anchor: z.literal("global-beat-grid"),
@@ -361,14 +364,6 @@ function assertContinuousExpectation(
       )
   )
     throw new Error("native_metric_owner_or_config_mismatch");
-}
-
-function freezeEvidence<T>(value: T): Readonly<T> {
-  if (value !== null && typeof value === "object") {
-    Object.values(value).forEach(freezeEvidence);
-    Object.freeze(value);
-  }
-  return value;
 }
 
 export function snapshotNativeContinuousMetricListeningExpectation(

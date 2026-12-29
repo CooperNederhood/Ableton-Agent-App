@@ -13,6 +13,7 @@ import type {
   DesktopAppEvent,
   DesktopLiveEventState,
   DesktopLiveSetSnapshot,
+  DecisionView,
 } from "../contracts";
 import {
   App,
@@ -137,7 +138,7 @@ function rendererState(active = true): DesktopState {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
       },
     ],
     agentCatalog: {
@@ -586,7 +587,12 @@ describe("desktop component interactions", () => {
     },
   );
 
-  it("lets a monitor reuse its track's pattern event instead of duplicating it", () => {
+  it("reuses only the pattern event for the same device on a track", () => {
+    const monitor = {
+      listenerId: "L1",
+      deviceReference: "d1",
+      trackReference: "track-1",
+    };
     const pattern = (
       id: string,
       name: string,
@@ -596,7 +602,11 @@ describe("desktop component interactions", () => {
         definition: {
           id,
           kind: "track.pattern_changed",
-          target: { track: { name, occurrence: 0 } },
+          target: {
+            listenerId: "L1",
+            deviceReference: "d1",
+            track: { name, occurrence: 0 },
+          },
         },
         resolution,
       }) as unknown as DesktopLiveEventState;
@@ -612,13 +622,477 @@ describe("desktop component interactions", () => {
     } as DesktopLiveEventState["resolution"]);
 
     expect(
-      monitorPatternEvent([stale, aimed, resolved], "track-1", snapshot)
+      monitorPatternEvent([stale, aimed, resolved], monitor, snapshot)
         ?.definition.id,
     ).toBe("resolved");
     expect(
-      monitorPatternEvent([stale, aimed], "track-1", snapshot)?.definition.id,
+      monitorPatternEvent([stale, aimed], monitor, snapshot)?.definition.id,
     ).toBe("aimed");
-    expect(monitorPatternEvent([stale], "track-1", snapshot)).toBeUndefined();
+    expect(monitorPatternEvent([stale], monitor, snapshot)).toBeUndefined();
+    expect(
+      monitorPatternEvent(
+        [aimed, resolved],
+        { ...monitor, listenerId: "L2" },
+        snapshot,
+      ),
+    ).toBeUndefined();
+    expect(
+      monitorPatternEvent(
+        [aimed, resolved],
+        { ...monitor, deviceReference: "d2" },
+        snapshot,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("edits monitor context and cadence without changing response mode or episode filters", async () => {
+    vi.useFakeTimers();
+    const previous = window.desktop;
+    const state = rendererState();
+    const eventId = `live-event.${agentId}`;
+    const listener = {
+      id: `event-listener.${agentId}`,
+      eventId,
+      enabled: true,
+      responseMode: "next-prompt" as const,
+      when: ["fill" as const],
+    };
+    const monitor = {
+      listenerId: "lead",
+      deviceReference: "lead-device",
+      trackReference: agentId,
+      displayName: "Synth",
+      ready: true,
+      connected: true,
+      armed: true,
+      pending: false,
+      state: null,
+      periodBars: null,
+      lastBar: 12,
+    };
+    const event: DesktopLiveEventState = {
+      definition: {
+        id: eventId,
+        name: "Synth",
+        kind: "track.pattern_changed",
+        classification: "discrete",
+        projectId: "set",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        enabled: true,
+        target: {
+          listenerId: "lead",
+          deviceReference: "lead-device",
+          track: { name: "Synth", occurrence: 0 },
+        },
+      },
+      resolution: {
+        status: "resolved",
+        projectId: "set",
+        trackReference: agentId,
+        track: { name: "Synth" },
+      },
+      history: [],
+      listeners: [
+        { agentInstanceId: agentId, agentLabel: "Default", listener },
+      ],
+    };
+    state.events = {
+      events: [event],
+      monitors: { available: true, status: "armed", listeners: [monitor] },
+    };
+    const inspect = vi.fn().mockResolvedValue({
+      latest: {
+        id: "pass:12",
+        publishedAtMs: Date.now() - 3000,
+        bar: 12,
+        available: 5,
+        total: 7,
+      },
+      skippedBars: 2,
+    });
+    const updateListener = vi.fn().mockResolvedValue(undefined);
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    window.desktop = {
+      ...desktopApi(),
+      events: { ...desktopApi().events, updateListener },
+      monitors: {
+        ...desktopApi().monitors,
+        inspect,
+        refresh,
+      },
+    };
+    const render = () =>
+      act(async () =>
+        root.render(
+          <WiringView
+            state={{ ...state }}
+            dispatch={vi.fn()}
+            onModeChange={vi.fn()}
+            agentColor={() => "orange"}
+            renderEventDetails={() => null}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+    try {
+      await render();
+      await clickAria(container, "Edit connection Synth to Default");
+      expect(inspect).toHaveBeenCalledWith({
+        sessionId,
+        listenerId: "lead",
+        deviceReference: "lead-device",
+        trackReference: agentId,
+        wire: { id: listener.id, eventId },
+      });
+      expect(container.textContent).toContain(
+        "Last bar 12 · 3 s ago · Coverage 5/7 · Skipped bars: 2",
+      );
+      const option = (text: string) =>
+        [...container.querySelectorAll(".wiring-check")]
+          .find((label) => label.textContent === text)
+          ?.querySelector("input");
+      expect(option("This bar")?.disabled).toBe(true);
+      expect(option("A fill or one-off")?.checked).toBe(true);
+      await act(async () => option("Trends")!.click());
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        monitorContext: ["current", "trends"],
+      });
+      await click(container, "Every bar");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        monitorCadence: "every-bar",
+      });
+      event.listeners[0]!.listener = {
+        ...listener,
+        monitorContext: ["current", "trends"],
+        monitorCadence: "every-bar",
+      };
+      await render();
+      expect(option("Trends")?.checked).toBe(true);
+      expect(option("A fill or one-off")).toBeUndefined();
+      expect(container.textContent).toContain("No automatic turn");
+      expect(container.textContent).toContain("model credits");
+      expect(
+        container.querySelector(".wiring-wires .line.next"),
+      ).not.toBeNull();
+      await click(container, "Start a turn now");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        responseMode: "automatic",
+      });
+      event.listeners[0]!.listener.responseMode = "automatic";
+      await render();
+      expect(container.querySelector(".wiring-wires .line.next")).toBeNull();
+      await click(container, "Selected changes");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        monitorCadence: "changes",
+      });
+      inspect.mockResolvedValue({});
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(container.textContent).not.toContain("pass:12");
+      expect(container.textContent).toContain("Waiting for a completed bar");
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      window.desktop = previous;
+    }
+  });
+
+  it("routes shared monitor wires, live edits and permission changes by decision ID and revision", async () => {
+    const previous = window.desktop;
+    const decision = vi.fn<DesktopApi["events"]["decision"]>();
+    window.desktop = {
+      ...desktopApi(),
+      events: { ...desktopApi().events, decision },
+      monitors: {
+        ...desktopApi().monitors,
+        inspect: vi.fn().mockResolvedValue({}),
+        refresh: vi.fn().mockResolvedValue(undefined),
+      },
+    };
+    const trackId = "00000000-0000-4000-8000-000000000002";
+    const clipId = "00000000-0000-4000-8000-000000000003";
+    const sourceId = "00000000-0000-4000-8000-000000000004";
+    const eventId = `live-event.${sourceId}`;
+    const monitor = {
+      listenerId: "lead",
+      deviceReference: "lead-device",
+      trackReference: sourceId,
+      displayName: "Synth",
+      ready: true,
+      connected: true,
+      armed: true,
+      pending: false,
+      state: null,
+      periodBars: null,
+      lastBar: null,
+    };
+    const state = rendererState();
+    state.snapshot = {
+      liveSetId: "live-set-1",
+      liveSetName: "Project",
+      tempo: 120,
+      timeSignature: "4/4",
+      tracks: [
+        {
+          id: trackId,
+          index: 2,
+          kind: "midi",
+          name: "Drums",
+          color: "",
+          pan: 0,
+          volume: 1,
+          muted: false,
+          devices: [],
+          clips: [
+            {
+              id: clipId,
+              name: "Sparse",
+              sceneIndex: 4,
+              lengthBeats: 4,
+              status: "stopped",
+            },
+          ],
+        },
+      ],
+    };
+    state.events = {
+      events: [
+        {
+          definition: {
+            id: eventId,
+            kind: "track.playing_clip_changed",
+            name: "Bass clip",
+            enabled: true,
+          },
+          resolution: { status: "unresolved" },
+          listeners: [],
+          history: [],
+        } as unknown as DesktopLiveEventState,
+      ],
+      monitors: { available: true, status: "armed", listeners: [monitor] },
+    };
+    const render = async () =>
+      act(async () =>
+        root.render(
+          <WiringView
+            state={{ ...state }}
+            dispatch={vi.fn()}
+            onModeChange={vi.fn()}
+            agentColor={() => "orange"}
+            renderEventDetails={() => null}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+    const initial = {
+      agentId: "00000000-0000-4000-8000-000000000005",
+      status: "waiting" as const,
+      version: 1,
+      granted: false,
+      playing: null,
+      queued: null,
+      skippedBars: 0,
+      decisions: [],
+    };
+    try {
+      await render();
+      await click(container, "Add decision agent…");
+      await replaceText(
+        container.querySelector<HTMLInputElement>(".decision-panel input")!,
+        "Pulse",
+      );
+      await choose(container, "Monitor", "lead");
+      await choose(container, "Target track", trackId);
+      await choose(container, "Add clip", clipId);
+      await choose(container, "Source 2", "pattern");
+      await choose(container, "Format 2", "change");
+      await click(container, "Add measurement");
+      await choose(container, "Source 3", "statistics");
+      expect(
+        container.querySelector<HTMLSelectElement>('[aria-label="Format 3"]')
+          ?.disabled,
+      ).toBe(true);
+      await choose(container, "History (bars)", "8");
+      await click(container, "Add measurement");
+      await choose(container, "Source 4", "deviations");
+      await click(container, "Add measurement");
+      await choose(container, "Source 5", "trends");
+      await act(async () => {
+        const label = [
+          ...container.querySelectorAll(".decision-panel label"),
+        ].find((item) => item.textContent?.includes("Bass clip"));
+        label!.querySelector("input")!.click();
+      });
+      await replaceText(
+        container.querySelector<HTMLInputElement>('[aria-label="Role 1"]')!,
+        "sparse",
+      );
+      decision.mockImplementationOnce(async (_id, op) => {
+        if (op.action !== "create-decision-agent")
+          throw new Error("Not created");
+        const agent = { ...initial, configuration: op.configuration };
+        return { agents: [agent], availableEvents: [] };
+      });
+      await click(container, "Create decision agent");
+      expect(decision).toHaveBeenCalledTimes(1);
+      expect(decision.mock.calls[0]).toMatchObject([
+        agentId,
+        {
+          action: "create-decision-agent",
+          configuration: {
+            name: "Pulse",
+            listenerId: "lead",
+            sourceDeviceReference: "lead-device",
+            sourceTrackReference: sourceId,
+            track: {
+              expectedReference: trackId,
+              expectedName: "Drums",
+              index: 2,
+            },
+            clips: [
+              {
+                role: "sparse",
+                sceneIndex: 4,
+                expectedClipReference: clipId,
+              },
+            ],
+          },
+        },
+      ]);
+      const create = decision.mock.calls[0]![1];
+      if (create.action !== "create-decision-agent")
+        throw new Error("Not created");
+      const saved = create.configuration;
+      expect(saved.policy).toMatchObject({
+        choices: ["sparse"],
+        liveEventIds: [eventId],
+        historyBars: 8,
+        inputs: [
+          { source: "current" },
+          { source: "pattern", format: "change" },
+          { source: "statistics", format: "mean" },
+          { source: "deviations", format: "mean" },
+          { source: "trends", format: "mean" },
+        ],
+      });
+      await replaceText(container.querySelector("textarea")!, "Local edit");
+      const configuration = { ...saved, name: "Pocket" };
+      const agent: DecisionView = {
+        ...initial,
+        configuration,
+        version: 2,
+        granted: true,
+        status: "listening",
+        skippedBars: 3,
+        decisions: [
+          {
+            bar: 8,
+            snapshotId: "pass:8",
+            version: 2,
+            targetBeat: 40,
+            input: "Quiet passage",
+            choice: "sparse",
+            outcome: "queued",
+            elapsedMs: 100,
+          },
+        ],
+        queued: "Sparse",
+      };
+      const sibling = {
+        ...initial,
+        agentId: "00000000-0000-4000-8000-000000000006",
+        configuration: { ...saved, name: "Bass" },
+      };
+      state.events = {
+        ...state.events,
+        decisions: [
+          { agentInstanceId: agentId, agent: sibling },
+          { agentInstanceId: agentId, agent },
+        ],
+      };
+      await render();
+      expect(button(container, "Save changes").disabled).toBe(true);
+      await click(container, "Reload configuration");
+      await clickAria(container, "Edit connection Synth to Bass");
+      expect(container.textContent).toContain("Permission: Shadow");
+      expect(container.textContent).toContain("Waiting for input");
+      await clickAria(container, "Edit Pocket");
+      expect(container.textContent).toContain("Playing: — · Queued: Sparse");
+      expect(container.textContent).toContain("Skipped bars: 3");
+      expect(container.textContent).toContain(
+        "Last input: bar 8 · sparse · queued",
+      );
+      expect(
+        container.querySelector(
+          '[aria-label="Edit connection Bass clip to Pocket"]',
+        ),
+      ).not.toBeNull();
+      expect(
+        container.querySelector(
+          '[aria-label="Edit connection Synth to Pocket"]',
+        ),
+      ).not.toBeNull();
+      await replaceText(
+        container.querySelector("textarea")!,
+        "Leave more space",
+      );
+      decision.mockResolvedValueOnce({
+        agents: [{ ...agent, version: 3 }],
+        availableEvents: [],
+      });
+      await click(container, "Save changes");
+      expect(decision).toHaveBeenLastCalledWith(agentId, {
+        action: "update-decision-agent",
+        agentId: agent.agentId,
+        expectedVersion: 2,
+        changes: {
+          policy: { ...saved.policy, instructions: "Leave more space" },
+        },
+      });
+      decision.mockResolvedValueOnce({
+        agents: [{ ...agent, version: 4, granted: false }],
+        availableEvents: [],
+      });
+      await click(container, "Revoke permission");
+      expect(decision).toHaveBeenLastCalledWith(agentId, {
+        action: "revoke-decision-agent-actions",
+        agentId: agent.agentId,
+        expectedVersion: 3,
+      });
+      decision.mockResolvedValueOnce({
+        agents: [{ ...agent, version: 4, granted: false }],
+        availableEvents: [],
+      });
+      await click(container, "Authorize launches…");
+      expect(decision).toHaveBeenLastCalledWith(agentId, {
+        action: "grant-decision-agent-actions",
+        agentId: agent.agentId,
+        expectedVersion: 4,
+      });
+      state.events.monitors.listeners = [
+        { ...monitor, listenerId: "sibling", deviceReference: "other-device" },
+      ];
+      await render();
+      expect(button(container, "Authorize launches…").disabled).toBe(true);
+      expect(
+        container.querySelector(
+          '[aria-label="Edit connection Synth to Pocket"]',
+        ),
+      ).toBeNull();
+      decision.mockResolvedValueOnce({ agents: [], availableEvents: [] });
+      await click(container, "Delete decision agent");
+      expect(decision).toHaveBeenLastCalledWith(agentId, {
+        action: "delete-decision-agent",
+        agentId: agent.agentId,
+        expectedVersion: 4,
+      });
+      await click(container, "Add decision agent…");
+      expect(button(container, "Create decision agent").disabled).toBe(true);
+    } finally {
+      window.desktop = previous;
+    }
   });
 
   it("creates one pattern event when a monitor is dropped again mid-connect", async () => {
@@ -647,6 +1121,7 @@ describe("desktop component interactions", () => {
         listeners: [
           {
             listenerId: "listener-1",
+            deviceReference: "device-1",
             trackReference: "track-1",
             displayName: "Drums",
             ready: true,
@@ -713,6 +1188,9 @@ describe("desktop component interactions", () => {
 
       expect(requestSnapshot).toHaveBeenCalledOnce();
       expect(create).toHaveBeenCalledOnce();
+      expect(create.mock.calls[0]?.[0]).toMatchObject({
+        target: { listenerId: "listener-1", deviceReference: "device-1" },
+      });
       expect(container.querySelector(".wiring-wires .pending")).toBeNull();
       expect(assignListener).toHaveBeenCalledExactlyOnceWith(
         agentId,
@@ -740,6 +1218,7 @@ describe("desktop component interactions", () => {
     };
     const monitor = {
       listenerId: "listener-1",
+      deviceReference: "device-1",
       trackReference: "track-1",
       displayName: "Drums",
       ready: true,
@@ -3319,6 +3798,7 @@ describe("desktop component interactions", () => {
         listeners: [
           {
             listenerId: "listener-1",
+            deviceReference: "device-1",
             trackReference: "track-1",
             displayName: "Machine Listening",
             ready: true,

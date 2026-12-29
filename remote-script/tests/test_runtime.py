@@ -3186,6 +3186,55 @@ class ExecutorTests(unittest.TestCase):
         self.assertEqual(responses[4]["result"]["before"], responses[4]["result"]["after"])
         self.assertEqual(track.clip_slots[0].fire_calls, 1)
 
+    def test_jam_launch_requires_live_window_and_never_recovers_by_firing(self):
+        from AbletonAgent.system_commands import launch_session_clip
+        context = FakeContext()
+        song = context.song
+        track = song.tracks[0]
+        slot = track.clip_slots[0]
+        slot.create_clip(4.0)
+        slot.clip.name = "Sparse"
+        slot.clip.legato = False
+        slot.clip.launch_mode = 0
+        slot.clip.is_recording = False
+        track.playing_slot_index = track.fired_slot_index = -1
+        song.record_mode = song.session_record = song.overdub = False
+        song.session_automation_record = True
+        song.clip_trigger_quantization = 4
+        target = {
+            "index": 0, "expectedName": "Drums", "sceneIndex": 0,
+            "expectedReference": str(uuid.uuid4()), "expectedClipReference": str(uuid.uuid4()),
+            "jam": {"tempo": song.tempo, "targetBeat": 8, "playing": None, "clipName": "Sparse",
+                    "playingSlotIndex": -1, "liveSetId": build_live_identity(song)["liveSetId"]},
+        }
+        context._track_references = [(track, target["expectedReference"])]
+        context._clip_references = [(slot.clip, target["expectedClipReference"])]
+        with mock.patch("AbletonAgent.session_listening_source._clip_launch_quantization", return_value=0):
+            for obj, name, value in (
+                (song, "is_playing", False), (song, "current_song_time", 7.9),
+                (song, "session_record", True), (track, "fired_slot_index", 1),
+                (song, "clip_trigger_quantization", 0),
+            ):
+                pending = launch_session_clip(context, target)
+                with mock.patch.object(obj, name, value):
+                    errors = []
+                    pending.start(self.fail, errors.append)
+                    self.assertEqual(len(errors), 1)
+                    self.assertEqual(slot.fire_calls, 0)
+            track.playing_slot_index = -2
+            target["jam"]["playingSlotIndex"] = -2
+            with mock.patch.object(track, "arrangement_clips", [object()]):
+                with self.assertRaises(ProtocolFailure):
+                    launch_session_clip(context, target)
+            pending = launch_session_clip(context, target)
+            with mock.patch.object(track, "arrangement_clips", [object()]):
+                errors = []
+                pending.start(self.fail, errors.append)
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(slot.fire_calls, 0)
+            launch_session_clip(context, target).start(lambda result: None, self.fail)
+            self.assertEqual(slot.fire_calls, 1)
+
     def test_session_clip_launch_fires_clip_left_playing_after_stop(self):
         scheduled = []
         responses = []

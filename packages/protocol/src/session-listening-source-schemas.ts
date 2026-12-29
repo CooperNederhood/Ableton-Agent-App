@@ -30,6 +30,7 @@ const state = z.strictObject({
   targetTriggered: z.boolean().nullable(),
   targetRecording: z.boolean().nullable(),
   playingSlotIndex: slot,
+  arrangementEmpty: z.boolean().optional(),
   firedSlotIndex: slot,
   selectedClipReference: z.string().uuid().nullable(),
 });

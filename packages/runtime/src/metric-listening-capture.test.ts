@@ -854,7 +854,7 @@ describe("real version5 ListenerService orchestration", () => {
     ).toBe(true);
   });
 
-  it("prepares every independent Arrangement binding before arming any listener", async () => {
+  async function launchPair(isTransportStopped?: () => Promise<boolean>) {
     const a = new Service(),
       b = new Service();
     b.descriptor.producer = {
@@ -898,6 +898,7 @@ describe("real version5 ListenerService orchestration", () => {
     };
     const prepared = await prepareMetricListenerStream(service, {
       ...a.input,
+      ...(isTransportStopped ? { isTransportStopped } : {}),
       bindings: [a, b].map((s) => s.binding()),
     });
     expect(order).toEqual([
@@ -909,6 +910,98 @@ describe("real version5 ListenerService orchestration", () => {
     a.launch();
     b.launch();
     await prepared.nativeLaunch;
+    return { a, b, prepared, order };
+  }
+
+  it.each(["metric_source_transport_stopped", "metric_source_transport_jump"])(
+    "lets both listeners report %s without sending a stale cancel",
+    async (reason) => {
+      const { a, b, prepared, order } = await launchPair();
+      const stopped = {
+        status: "failed",
+        reason,
+      } as const;
+      const result = expect(prepared.result).rejects.toMatchObject({
+        code: "listener-result-failed",
+      });
+      a.emit(a.event(stopped));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      b.emit(b.event(stopped));
+      await result;
+      await prepared.disarm();
+      expect(order.filter((entry) => entry.endsWith(":cancel"))).toEqual([]);
+      expect([a.descriptor.phase, b.descriptor.phase]).toEqual([
+        "idle",
+        "idle",
+      ]);
+    },
+  );
+
+  it("disarms during Stop without sending cancel into either retiring generation", async () => {
+    const { a, b, prepared, order } = await launchPair(async () => true);
+    const result = expect(prepared.result).rejects.toMatchObject({
+      code: "cancelled",
+    });
+    const disarmed = prepared.disarm();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    for (const peer of [a, b])
+      peer.emit(
+        peer.event({
+          status: "failed",
+          reason: "metric_source_transport_stopped",
+        }),
+      );
+    await disarmed;
+    await result;
+    expect(order.filter((entry) => entry.endsWith(":cancel"))).toEqual([]);
+  });
+
+  it("still cancels a peer that does not report the transport stop", async () => {
+    const { a, prepared, order } = await launchPair();
+    a.emit(
+      a.event({ status: "failed", reason: "metric_source_transport_stopped" }),
+    );
+    await expect(prepared.result).rejects.toMatchObject({
+      code: "listener-result-failed",
+    });
+
+    await prepared.disarm();
+    expect(order.filter((entry) => entry.endsWith(":cancel"))).toEqual([
+      "metric-b:cancel",
+    ]);
+  });
+
+  it("does not treat failed physical cleanup as a recoverable transport stop", async () => {
+    const peer = new Service();
+    const prepared = await prepareMetricListenerStream(peer, peer.input);
+    peer.launch();
+    await prepared.nativeLaunch;
+    const reason = "metric_source_transport_stopped";
+    peer.emit(
+      peer.event({
+        status: "failed",
+        reason,
+        nativeLifecycle: peer.lifecycle({
+          phase: "capture",
+          stage: "failed",
+          reason,
+          facts: [
+            {
+              field: "capture.cleanup",
+              actual: { state: "observed", value: "failed" },
+            },
+          ],
+        }),
+      }),
+    );
+    await expect(prepared.result).rejects.toMatchObject({
+      code: "metric-capture-cleanup-uncertain",
+    });
+    await expect(prepared.disarm()).rejects.toThrow();
+  });
+
+  it("prepares every independent Arrangement binding before arming any listener", async () => {
+    const { a, b, prepared } = await launchPair();
     a.complete();
     b.complete();
     expect(await prepared.result).toHaveLength(2);
@@ -1274,9 +1367,15 @@ describe("real version5 ListenerService orchestration", () => {
   });
 
   for (const mode of ["arrangement", "session"] as const)
-    for (const outcome of ["completion", "cancellation", "ingress-rejection"])
+    for (const outcome of [
+      "completion",
+      "cancellation",
+      "mid-chunk cancellation",
+      "ingress-rejection",
+    ])
       it(`executes ${mode} ${outcome} over opt-in TCP ListenerService with coalesced ingress`, async () => {
         const cancel = outcome === "cancellation";
+        const midChunk = outcome === "mid-chunk cancellation";
         const rejectIngress = outcome === "ingress-rejection";
         const data = seed(mode, mode === "arrangement");
         let stream: SyntheticMetricRecordStreamFixture | undefined;
@@ -1405,6 +1504,20 @@ describe("real version5 ListenerService orchestration", () => {
                 });
               const preReady =
                 control.action === "prepare" ? progress() : undefined;
+              // The producer may already have sent the admission when cancel crosses the wire.
+              if (cancel && control.action === "cancel")
+                write([
+                  listenerResultMetricSchema.parse({
+                    ...wire,
+                    type: "listener.result",
+                    requestId: randomUUID(),
+                    sequence: sequence++,
+                    status: "progress",
+                    metricStream: compactMetricRecordStreamDescriptor(
+                      stream.descriptor,
+                    ),
+                  }),
+                ]);
               const cancelled =
                 control.action === "cancel"
                   ? listenerResultMetricSchema.parse({
@@ -1460,7 +1573,7 @@ describe("real version5 ListenerService orchestration", () => {
                       ),
                     }),
                   );
-                  for await (const metricChunk of stream.chunks())
+                  for await (const metricChunk of stream.chunks()) {
                     delivery.push(
                       listenerResultMetricSchema.parse({
                         ...wire,
@@ -1471,19 +1584,22 @@ describe("real version5 ListenerService orchestration", () => {
                         metricChunk,
                       }),
                     );
-                  delivery.push(
-                    listenerResultMetricSchema.parse({
-                      ...wire,
-                      type: "listener.result",
-                      requestId: randomUUID(),
-                      sequence: sequence++,
-                      status:
-                        stream.manifest.outcome === "complete"
-                          ? "completed"
-                          : stream.manifest.outcome,
-                      metricManifest: stream.manifest,
-                    }),
-                  );
+                    if (midChunk) break;
+                  }
+                  if (!midChunk)
+                    delivery.push(
+                      listenerResultMetricSchema.parse({
+                        ...wire,
+                        type: "listener.result",
+                        requestId: randomUUID(),
+                        sequence: sequence++,
+                        status:
+                          stream.manifest.outcome === "complete"
+                            ? "completed"
+                            : stream.manifest.outcome,
+                        metricManifest: stream.manifest,
+                      }),
+                    );
                 }
                 write([reply, launch, ...delivery]);
               }
@@ -1551,7 +1667,9 @@ describe("real version5 ListenerService orchestration", () => {
               resultTimeoutMs: 2000,
               streamSink: {
                 begin: vi.fn(async () => {}),
-                append: vi.fn(async () => {}),
+                append: vi.fn(async () => {
+                  if (midChunk) abort.abort();
+                }),
                 finalize: vi.fn(async () => {}),
                 abort: vi.fn(async () => {}),
               },
@@ -1593,8 +1711,8 @@ describe("real version5 ListenerService orchestration", () => {
           }
           const prepared = await preparing;
           await Promise.race([prepared.nativeLaunch, fault]);
-          if (cancel) {
-            abort.abort();
+          if (cancel || midChunk) {
+            if (cancel) abort.abort();
             await expect(
               Promise.race([prepared.result, fault]),
             ).rejects.toMatchObject({
@@ -1607,6 +1725,7 @@ describe("real version5 ListenerService orchestration", () => {
             );
           }
           await prepared.disarm();
+          expect(server.inspectListeners()[0]?.phase).toBe("idle");
         } finally {
           socket.destroy();
           await server.stop();

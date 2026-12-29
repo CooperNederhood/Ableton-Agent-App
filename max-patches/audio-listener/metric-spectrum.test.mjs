@@ -290,8 +290,8 @@ function executedFixture(
 ) {
   const source = retainedNativeSpectrumSource({ stereo: true });
   const model = genModel(
-    `${source.code}\nout41 = sourceClock;`,
-    41,
+    `${source.code}\nout${source.outputs + 1} = sourceClock;`,
+    source.outputs + 1,
     sampleRate,
   );
   const frames = new Map(),
@@ -382,7 +382,7 @@ function executedFixture(
     );
     if (bin === 2047) references.push(reference(index));
     counter++;
-    sourceCounter = row[40];
+    sourceCounter = row.at(-1);
     page = row.slice(11, 40);
     return row;
   }

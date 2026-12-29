@@ -3216,6 +3216,102 @@ describe("CopilotAgentService managed sessions", () => {
     await service.stop();
   });
 
+  it("binds a decision grant to the exact agent, revision and one SDK invocation", async () => {
+    const configs: SessionConfig[] = [];
+    const args = {
+      action: "grant-decision-agent-actions" as const,
+      agentId: trackAReference,
+      expectedVersion: 2,
+    };
+    const approve = vi.fn<
+      NonNullable<CopilotAgentServiceOptions["requestToolApproval"]>
+    >(async () => true);
+    const execute = vi.fn<
+      NonNullable<CopilotAgentServiceOptions["executeListeningOperation"]>
+    >(async () => ({
+      action: args.action,
+      agents: [],
+      availableEvents: [],
+    }));
+    const service = new CopilotAgentService(
+      baseOptions({
+        getAbletonStatus: async () => ({
+          state: "connected",
+          liveVersion: "11.3.43",
+          remoteScriptVersion: "0.4.0",
+          liveSetId: "set",
+          liveSetName: "Test",
+          saved: true,
+        }),
+        resolveListeningOperation: async (input) => input,
+        executeListeningOperation: execute,
+        requestToolApproval: approve,
+        waitForListeningPass: async () => {
+          throw new Error("Decision agents are not capture jobs");
+        },
+        clientFactory: () => ({
+          createSession: async (config: SessionConfig) => {
+            configs.push(config);
+            return createFakeSession(`decision-${configs.length}`);
+          },
+          resumeSession: async () => {
+            throw new Error("Unexpected resume");
+          },
+          stop: async () => undefined,
+        }),
+      }),
+    );
+    try {
+      await service.start();
+      const toolName = "ableton_decision_agents";
+      await service.createManagedAgent(
+        configuration("controller", { resolvedTools: [toolName] }),
+      );
+      const config = configs[1]!;
+      const handler = config.tools?.find((t) => t.name === toolName)?.handler;
+      if (!handler || !config.onPermissionRequest)
+        throw new Error("Missing decision agent boundary");
+      const sessionId = "decision-2";
+      for (const [toolCallId, input] of [
+        ["changed-agent", { ...args, agentId: trackBReference }],
+        ["changed-version", { ...args, expectedVersion: 3 }],
+        ["exact", args],
+        ["denied", args],
+      ] as const) {
+        if (toolCallId === "denied") approve.mockResolvedValueOnce(false);
+        await expect(
+          config.onPermissionRequest(
+            {
+              kind: "custom-tool",
+              toolName,
+              toolDescription: "Grant decision agent actions",
+              toolCallId,
+              args,
+            },
+            { sessionId },
+          ),
+        ).resolves.toMatchObject({
+          kind: toolCallId === "denied" ? "reject" : "approve-once",
+        });
+        expect(approve.mock.calls.at(-1)![0].arguments).toStrictEqual(args);
+        const call = { sessionId, toolName, toolCallId, arguments: input };
+        expect(await handler(input, call)).toMatchObject(
+          toolCallId === "exact"
+            ? { action: args.action, agents: [], availableEvents: [] }
+            : { resultType: "failure" },
+        );
+        expect(await handler(args, { ...call, arguments: args })).toMatchObject(
+          { resultType: "failure" },
+        );
+      }
+      expect(execute).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]![0]).toStrictEqual(args);
+    } finally {
+      await service.stop();
+    }
+    expect(execute.mock.calls[0]![1].sessionSignal?.aborted).toBe(true);
+  });
+
   it.each(
     (
       ["play-session-and-listen", "play-arrangement-and-listen"] as const
@@ -5822,10 +5918,14 @@ describe("CopilotAgentService managed sessions", () => {
     expect(service.getManagedAgentSessionId("managed")).toBe("managed-session");
 
     const pendingTurn = service.sendToManagedAgent("managed", "hold");
+    const busy = service.pendingAgentTurns("managed");
+    expect(busy).toBeDefined();
     await new Promise((resolve) => setImmediate(resolve));
     await expect(service.cancelManagedAgent("managed")).resolves.toBe(true);
     await expect(service.cancel()).resolves.toBe(false);
     await expect(pendingTurn).rejects.toThrow("without an assistant response");
+    await busy;
+    expect(service.pendingAgentTurns("managed")).toBeUndefined();
 
     const automatic = {
       deliveryId: "delivery-1",

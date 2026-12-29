@@ -3,8 +3,8 @@ import { sanitizePersistedText } from "@ableton-agent/observability";
 import {
   acceptMetricRecordChunk,
   createMetricRecordStreamState,
-  metricRecordChunkSchema,
-  metricRecordStreamDescriptorSchema,
+  prepareMetricRecordChunk,
+  prepareMetricRecordStreamDescriptor,
   metricRecordStreamAccountedEndSample,
   metricRecordStreamAlignment,
   verifyMetricRecordStreamManifest,
@@ -122,7 +122,7 @@ export class MetricRecordIngestion {
     try {
       if (this.#descriptor !== undefined)
         throw new Error("metric-stream-descriptor-replaced");
-      const descriptor = metricRecordStreamDescriptorSchema.parse(raw);
+      const descriptor = prepareMetricRecordStreamDescriptor(raw);
       for (const key of [
         "ownership",
         "source",
@@ -151,7 +151,7 @@ export class MetricRecordIngestion {
     try {
       if (!this.#descriptor || !this.#state)
         throw new Error("metric-stream-descriptor-required");
-      const chunk = metricRecordChunkSchema.parse(raw);
+      const chunk = prepareMetricRecordChunk(raw);
       const next = await acceptMetricRecordChunk(
         this.#descriptor,
         this.#state,

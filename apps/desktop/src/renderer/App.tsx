@@ -1537,21 +1537,28 @@ function editableDraft(
   throttleMs: number,
 ): LiveEventDefinitionDraft {
   const definition = event.definition;
+  const common = { name, enabled: definition.enabled };
   if (definition.kind === "parameter.value_changed") {
     return {
+      ...common,
       kind: definition.kind,
       classification: definition.classification,
-      name,
-      enabled: definition.enabled,
       target: definition.target,
       observationPolicy: { minimumNormalizedDelta, throttleMs },
     };
   }
+  if (definition.kind === "track.pattern_changed") {
+    return {
+      ...common,
+      kind: definition.kind,
+      classification: definition.classification,
+      target: definition.target,
+    };
+  }
   return {
+    ...common,
     kind: definition.kind,
     classification: definition.classification,
-    name,
-    enabled: definition.enabled,
     target: definition.target,
   };
 }
@@ -6735,8 +6742,11 @@ export function TriggerCard({
   return (
     <details className={`trigger trigger-${trigger.status}`}>
       <summary>
-        <span aria-hidden="true">{icon}</span> Listening Event ·{" "}
-        {trigger.sourceTrack}
+        <span aria-hidden="true">{icon}</span>{" "}
+        {trigger.state.kind === "monitor.bar"
+          ? `Bar ${trigger.state.state.bar}`
+          : "Listening Event"}{" "}
+        · {trigger.sourceTrack}
         <small>{trigger.status}</small>
       </summary>
       <p>{trigger.summary}</p>

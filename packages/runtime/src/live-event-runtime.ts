@@ -7,6 +7,8 @@ import type {
   PreparedContextProvider,
 } from "@ableton-agent/application";
 import {
+  DEFAULT_MONITOR_CONTEXT,
+  MONITOR_CONTEXT_KEYS,
   MAX_LIVE_EVENT_HISTORY_LENGTH,
   liveEventOccurrenceSchema,
   type AgentEventListener,
@@ -14,7 +16,7 @@ import {
   type LiveEventInitialState,
   type LiveEventOccurrence,
   type LiveEventResolution,
-} from "@ableton-agent/agent-config";
+} from "@ableton-agent/agent-config/schemas";
 import type {
   AbletonLiveEvent,
   LiveEventReconciliationSignal,
@@ -40,6 +42,7 @@ import {
 } from "@ableton-agent/signal-routing";
 import { noopLogger, type Logger } from "@ableton-agent/shared";
 import type { MonitoringUpdate } from "./monitoring-controller.js";
+import type { MonitoringBarReport } from "./monitoring-stream.js";
 import type { PreparedContextCacheStatus } from "./prepared-context.js";
 
 export interface LiveEventBridge {
@@ -68,6 +71,7 @@ export interface AgentLiveEventListener {
 }
 
 export interface LiveEventRuntimeState {
+  readonly monitorSkippedBars?: Readonly<Record<string, number>>;
   readonly definition: LiveEventDefinition;
   readonly resolution: LiveEventResolution;
   readonly latestState?: LiveEventInitialState;
@@ -113,11 +117,13 @@ export interface LiveEventRuntime extends LiveEventContextProvider {
     listener?: AgentEventListener,
   ): PreparedContextCacheStatus;
   subscribe(listener: (event: LiveEventRuntimeEvent) => void): () => void;
-  /** Delivers a Machine Listening monitor episode to `track.pattern_changed` events on its track. */
+  /** Delivers episodes only to events bound to the reporting device. */
   recordMonitorUpdate(update: MonitoringUpdate): void;
+  recordMonitorBar(report: MonitoringBarReport): void;
 }
 
 interface MutableState {
+  monitorSkippedBars?: Readonly<Record<string, number>>;
   definition: LiveEventDefinition;
   resolution: LiveEventResolution;
   latestState?: LiveEventInitialState;
@@ -187,7 +193,7 @@ function statusResolution(
 
 function deliveryId(
   listener: AgentEventListener,
-  occurrence: LiveEventOccurrence,
+  occurrence: PendingLiveEventContext["occurrence"],
 ): string {
   return `live-event-delivery.${listener.id}.${occurrence.occurrenceId}`;
 }
@@ -204,7 +210,55 @@ function listenerSignature(
     listener.messagePrefix ?? null,
     listener.preparedContext ?? null,
     listener.when ?? null,
+    listener.monitorCadence ?? null,
+    listener.monitorContext ?? null,
   ]);
+}
+
+const descriptors = [
+  "level-grid/v1",
+  "attack-activity-grid/v1",
+  "centroid-grid/v1",
+  "pitch-grid/v1",
+];
+
+function compactDescriptors(value: Readonly<Record<string, unknown>>) {
+  return Object.fromEntries(
+    descriptors.map((key) => [key, value[key] ?? null]),
+  );
+}
+
+function monitorEvidence(
+  report: MonitoringBarReport,
+  listener: AgentEventListener,
+) {
+  const { id: snapshotId, passId, projection } = report.snapshot;
+  const selected = new Set(listener.monitorContext ?? DEFAULT_MONITOR_CONTEXT);
+  const fields: Record<string, unknown> = {};
+  for (const key of MONITOR_CONTEXT_KEYS) {
+    if (!selected.has(key)) continue;
+    if (key === "pattern") fields[key] = projection.pattern;
+    else if (key === "history") {
+      fields[key] = projection.history.slice(-4).map(({ bar, current }) => ({
+        bar,
+        current: compactDescriptors(current),
+      }));
+    } else if (key === "statistics" || key === "deviations") {
+      fields[key] = Object.fromEntries(
+        descriptors.map((type) => [
+          type,
+          key === "statistics"
+            ? { 4: projection.statistics[type]?.[4] ?? null }
+            : {
+                previous: projection.deviations[type]?.[1] ?? null,
+                prior4: projection.deviations[type]?.[4] ?? null,
+                expected: projection.expectedDelta[type] ?? null,
+              },
+        ]),
+      );
+    } else fields[key] = compactDescriptors(projection[key]);
+  }
+  return { snapshotId, passId, bar: report.bar, projection: fields };
 }
 
 type PatternState = Extract<
@@ -353,6 +407,7 @@ export class DefaultLiveEventRuntime
 
   public async stop(): Promise<void> {
     this.#started = false;
+    this.#pruneDeliveries([], []);
     this.#unsubscribeEvents?.();
     this.#unsubscribeEvents = undefined;
     this.#unsubscribeReconciliation?.();
@@ -380,6 +435,12 @@ export class DefaultLiveEventRuntime
   }
 
   public setActiveAgentInstances(agentInstanceIds: readonly string[]): void {
+    this.#retainDeliveries(
+      ({ agentInstanceId, occurrence }) =>
+        occurrence.kind !== "monitor.bar" ||
+        agentInstanceIds.includes(agentInstanceId),
+      "inactive-agent",
+    );
     this.#activeAgentInstanceIds.clear();
     for (const agentInstanceId of agentInstanceIds) {
       this.#activeAgentInstanceIds.add(agentInstanceId);
@@ -399,7 +460,14 @@ export class DefaultLiveEventRuntime
       }
     }
     for (const definition of definitions) {
-      const existing = this.#states.get(definition.id);
+      const previous = this.#states.get(definition.id);
+      const existing =
+        previous?.definition.kind === "track.pattern_changed" &&
+        (previous.definition.projectId !== definition.projectId ||
+          JSON.stringify(previous.definition.target) !==
+            JSON.stringify(definition.target))
+          ? undefined
+          : previous;
       if (
         existing !== undefined &&
         existing.definition.updatedAt !== definition.updatedAt
@@ -409,6 +477,9 @@ export class DefaultLiveEventRuntime
       if (!definition.enabled) this.#clearSubscriptionRetry(definition.id);
       this.#states.set(definition.id, {
         definition,
+        ...(existing?.monitorSkippedBars && {
+          monitorSkippedBars: existing.monitorSkippedBars,
+        }),
         resolution:
           existing?.resolution ?? definition.resolution ?? unresolved(),
         ...(existing?.latestState === undefined
@@ -623,6 +694,12 @@ export class DefaultLiveEventRuntime
         state.resolution = unresolved(
           error instanceof Error ? error.message : String(error),
         );
+        if (state.definition.kind === "track.pattern_changed") {
+          this.#retainDeliveries(
+            ({ occurrence }) => occurrence.eventId !== state.definition.id,
+            "unresolved",
+          );
+        }
         this.#emitState(state);
         recordSignalTelemetry(this.#telemetry, {
           name: "live-event.subscription.unresolved",
@@ -761,17 +838,88 @@ export class DefaultLiveEventRuntime
     });
   }
 
-  recordMonitorUpdate(update: MonitoringUpdate): void {
-    if (update.trackReference === null) return;
-    const observedAt = this.#now().toISOString();
+  *#monitorTargets(
+    source: Pick<
+      MonitoringUpdate,
+      "listenerId" | "trackReference" | "deviceReference"
+    >,
+    liveSetId?: string,
+  ) {
+    if (!this.#started) return;
     for (const state of this.#states.values()) {
       if (
         state.definition.kind !== "track.pattern_changed" ||
         !state.definition.enabled ||
+        (liveSetId !== undefined && state.definition.projectId !== liveSetId) ||
+        state.definition.target.listenerId !== source.listenerId ||
+        state.definition.target.deviceReference !== source.deviceReference ||
         state.resolution.status !== "resolved" ||
-        state.resolution.trackReference !== update.trackReference
+        state.resolution.trackReference !== source.trackReference
       ) {
         continue;
+      }
+      yield {
+        state,
+        target: {
+          listenerId: source.listenerId,
+          deviceReference: state.definition.target.deviceReference,
+          trackReference: state.resolution.trackReference,
+          track: state.resolution.track,
+        },
+      };
+    }
+  }
+
+  recordMonitorBar(report: MonitoringBarReport): void {
+    if (report.snapshot.state === "uncertain") return;
+    const { snapshot, bar } = report;
+    const observedAt = this.#now().toISOString();
+    for (const { state, target } of this.#monitorTargets(
+      snapshot,
+      snapshot.liveSetId,
+    )) {
+      if (
+        !this.#listenersByEvent
+          .get(state.definition.id)
+          ?.some(({ listener }) => listener.monitorCadence === "every-bar")
+      )
+        continue;
+      const occurrenceId = randomUUID();
+      this.#dispatch(
+        state,
+        {
+          kind: "monitor.bar",
+          occurrenceId,
+          eventId: state.definition.id,
+          sequence: snapshot.sequence,
+          observedAt,
+          target,
+          summary: `Bar ${bar} on '${target.track.name}'`,
+          current: { bar, snapshotId: snapshot.id, passId: snapshot.passId },
+        },
+        occurrenceId,
+        observedAt,
+        report,
+      );
+    }
+  }
+
+  recordMonitorUpdate(update: MonitoringUpdate): void {
+    const observedAt = this.#now().toISOString();
+    for (const { state, target } of this.#monitorTargets(
+      update,
+      update.report?.snapshot.liveSetId,
+    )) {
+      if (
+        update.episode.kind === "uncertain" ||
+        update.episode.kind === "closed"
+      ) {
+        this.#retainDeliveries(
+          ({ occurrence }) =>
+            occurrence.kind !== "monitor.bar" ||
+            occurrence.eventId !== state.definition.id,
+          update.episode.reason,
+        );
       }
       const current = patternState(update);
       const previous =
@@ -783,11 +931,8 @@ export class DefaultLiveEventRuntime
         eventId: state.definition.id,
         sequence: update.sequence,
         observedAt,
-        target: {
-          trackReference: state.resolution.trackReference,
-          track: state.resolution.track,
-        },
-        summary: patternSummary(state.resolution.track.name, current),
+        target,
+        summary: patternSummary(target.track.name, current),
         kind: "track.pattern_changed",
         ...(previous === undefined ? {} : { previous }),
         current,
@@ -797,6 +942,7 @@ export class DefaultLiveEventRuntime
         occurrence,
         occurrence.occurrenceId,
         observedAt,
+        update.report,
       );
     }
   }
@@ -885,6 +1031,12 @@ export class DefaultLiveEventRuntime
     }
     if (event.event === "live_event.invalidated") {
       this.#subscriptionFingerprints.delete(event.payload.eventId);
+      if (state.definition.kind === "track.pattern_changed") {
+        this.#retainDeliveries(
+          ({ occurrence }) => occurrence.eventId !== state.definition.id,
+          "invalidated",
+        );
+      }
       state.resolution = {
         status: "invalidated",
         reason: event.payload.reason,
@@ -937,6 +1089,7 @@ export class DefaultLiveEventRuntime
     occurrence: LiveEventOccurrence,
     traceId: string,
     receivedAt: string,
+    report?: MonitoringBarReport,
   ): void {
     state.latestState = occurrenceState(occurrence);
     state.history.push(occurrence);
@@ -976,9 +1129,30 @@ export class DefaultLiveEventRuntime
       );
       return;
     }
+    this.#dispatch(state, occurrence, traceId, receivedAt, report);
+  }
+
+  #dispatch(
+    state: MutableState,
+    occurrence: PendingLiveEventContext["occurrence"],
+    traceId: string,
+    receivedAt: string,
+    report?: MonitoringBarReport,
+  ): void {
     const bindings = this.#listenersByEvent.get(occurrence.eventId) ?? [];
+    const classification =
+      occurrence.kind === "monitor.bar"
+        ? "continuous"
+        : state.definition.classification;
     let activeListeners = 0;
     for (const binding of bindings) {
+      if (
+        (occurrence.kind === "monitor.bar" ||
+          occurrence.kind === "track.pattern_changed") &&
+        (occurrence.kind === "monitor.bar") !==
+          (binding.listener.monitorCadence === "every-bar")
+      )
+        continue;
       if (
         occurrence.kind === "track.pattern_changed" &&
         binding.listener.when !== undefined &&
@@ -1013,6 +1187,9 @@ export class DefaultLiveEventRuntime
         agentInstanceId: binding.agentInstanceId,
         listener: binding.listener,
         occurrence,
+        ...(report && {
+          monitorEvidence: monitorEvidence(report, binding.listener),
+        }),
         ...(this.#preparedContextProvider === undefined
           ? {}
           : {
@@ -1023,9 +1200,9 @@ export class DefaultLiveEventRuntime
             }),
       };
       if (binding.listener.responseMode === "next-prompt") {
-        this.#enqueueNextPrompt(pending, state.definition.classification);
+        this.#enqueueNextPrompt(pending, classification);
       } else {
-        this.#enqueueAutomatic(pending, state.definition.classification);
+        this.#enqueueAutomatic(pending, classification);
       }
     }
     recordSignalTelemetry(this.#telemetry, {
@@ -1051,6 +1228,29 @@ export class DefaultLiveEventRuntime
     });
   }
 
+  #coalesce(
+    displaced: PendingLiveEventContext,
+    replacement: PendingLiveEventContext,
+  ): void {
+    this.#recordDelivery("live-event.queue.coalesced", displaced, {
+      outcome: "cancelled",
+      attributes: {
+        replacementDeliveryId: replacement.deliveryId,
+        ...(replacement.monitorEvidence && {
+          replacementSnapshotId: replacement.monitorEvidence.snapshotId,
+        }),
+      },
+    });
+    if (displaced.occurrence.kind !== "monitor.bar") return;
+    const state = this.#states.get(displaced.occurrence.eventId);
+    if (!state) return;
+    const id = displaced.listener.id;
+    state.monitorSkippedBars = {
+      ...state.monitorSkippedBars,
+      [id]: (state.monitorSkippedBars?.[id] ?? 0) + 1,
+    };
+  }
+
   #enqueueNextPrompt(
     pending: PendingLiveEventContext,
     classification: LiveEventDefinition["classification"],
@@ -1061,10 +1261,7 @@ export class DefaultLiveEventRuntime
         ({ listener }) => listener.id === pending.listener.id,
       );
       if (displaced !== undefined) {
-        this.#recordDelivery("live-event.queue.coalesced", displaced, {
-          outcome: "cancelled",
-          attributes: { replacementDeliveryId: pending.deliveryId },
-        });
+        this.#coalesce(displaced, pending);
       }
     }
     const next =
@@ -1076,16 +1273,12 @@ export class DefaultLiveEventRuntime
             pending,
           ]
         : [...entries, pending];
-    const continuous = next.filter(
-      ({ occurrence }) =>
-        this.#states.get(occurrence.eventId)?.definition.classification ===
-        "continuous",
-    );
-    const allDiscrete = next.filter(
-      ({ occurrence }) =>
-        this.#states.get(occurrence.eventId)?.definition.classification ===
-        "discrete",
-    );
+    const isContinuous = ({ occurrence }: PendingLiveEventContext) =>
+      occurrence.kind === "monitor.bar" ||
+      this.#states.get(occurrence.eventId)?.definition.classification ===
+        "continuous";
+    const continuous = next.filter(isContinuous);
+    const allDiscrete = next.filter((entry) => !isContinuous(entry));
     const dropped = allDiscrete.slice(
       0,
       Math.max(0, allDiscrete.length - this.#nextPromptDiscreteLimit),
@@ -1097,13 +1290,7 @@ export class DefaultLiveEventRuntime
         attributes: { reason: "next-prompt-queue-bound" },
       });
     }
-    const discrete = allDiscrete
-      .filter(
-        ({ occurrence }) =>
-          this.#states.get(occurrence.eventId)?.definition.classification ===
-          "discrete",
-      )
-      .slice(-this.#nextPromptDiscreteLimit);
+    const discrete = allDiscrete.slice(-this.#nextPromptDiscreteLimit);
     this.#nextPrompt.set(pending.agentInstanceId, [...discrete, ...continuous]);
     this.#recordDelivery("live-event.queue.enqueued", pending, {
       attributes: {
@@ -1160,12 +1347,20 @@ export class DefaultLiveEventRuntime
     }
     const displaced = queue.continuous.get(pending.listener.id);
     if (displaced !== undefined) {
-      this.#recordDelivery("live-event.queue.coalesced", displaced, {
-        outcome: "cancelled",
-        attributes: { replacementDeliveryId: pending.deliveryId },
-      });
+      this.#coalesce(displaced, pending);
     }
     queue.continuous.set(pending.listener.id, pending);
+    if (pending.occurrence.kind === "monitor.bar") {
+      this.#recordDelivery("live-event.queue.enqueued", pending, {
+        attributes: {
+          queue: "automatic",
+          classification,
+          queueSize: queue.continuous.size,
+        },
+      });
+      this.#drainAutomatic(pending.agentInstanceId);
+      return;
+    }
     const timerKey = `${pending.agentInstanceId}:${pending.listener.id}`;
     const previous = this.#settleTimers.get(timerKey);
     if (previous !== undefined) clearTimeout(previous);
@@ -1217,15 +1412,25 @@ export class DefaultLiveEventRuntime
     void (async () => {
       try {
         while (this.#activeAgentInstanceIds.has(agentInstanceId)) {
-          const next =
-            queue.discrete.shift() ??
-            (() => {
-              const entry = queue.continuous.entries().next().value;
-              if (entry === undefined) return undefined;
-              queue.continuous.delete(entry[0]);
-              return entry[1];
-            })();
-          if (next === undefined) break;
+          let next = queue.discrete.shift();
+          if (!next) {
+            next = [...queue.continuous.values()].find(
+              (entry) =>
+                !this.#settleTimers.has(
+                  `${agentInstanceId}:${entry.listener.id}`,
+                ),
+            );
+            if (!next) break;
+            // Keep the bar replaceable until user and other agent turns finish.
+            if (next.occurrence.kind === "monitor.bar") {
+              const busy = service.pendingAgentTurns?.(agentInstanceId);
+              if (busy) {
+                await busy;
+                continue;
+              }
+            }
+            queue.continuous.delete(next.listener.id);
+          }
           const startedAt = this.#now().getTime();
           this.#recordDelivery("live-event.dispatch.requested", next);
           try {
@@ -1257,9 +1462,6 @@ export class DefaultLiveEventRuntime
         }
       } finally {
         queue.draining = false;
-        if (queue.discrete.length > 0 || queue.continuous.size > 0) {
-          this.#drainAutomatic(agentInstanceId);
-        }
       }
     })();
   }
@@ -1408,46 +1610,29 @@ export class DefaultLiveEventRuntime
     const isCurrent = ({
       agentInstanceId,
       listener,
-    }: PendingLiveEventContext): boolean =>
-      enabledListeners.get(listener.id) ===
-      listenerSignature(agentInstanceId, listener);
-    for (const [agentId, entries] of this.#nextPrompt) {
-      const retained = entries.filter(isCurrent);
-      for (const pending of entries) {
-        if (!retained.includes(pending)) {
-          this.#recordDelivery("live-event.delivery.skipped", pending, {
-            outcome: "cancelled",
-            attributes: { reason: "configuration-changed" },
-          });
-        }
-      }
-      this.#nextPrompt.set(agentId, retained);
-    }
-    for (const queue of this.#automatic.values()) {
-      const removedDiscrete = queue.discrete.filter(
-        (pending) => !isCurrent(pending),
+      occurrence,
+    }: PendingLiveEventContext): boolean => {
+      if (
+        enabledListeners.get(listener.id) !==
+        listenerSignature(agentInstanceId, listener)
+      )
+        return false;
+      if (
+        occurrence.kind !== "monitor.bar" &&
+        occurrence.kind !== "track.pattern_changed"
+      )
+        return true;
+      const state = this.#states.get(listener.eventId);
+      return (
+        state?.definition.kind === "track.pattern_changed" &&
+        state.definition.target.deviceReference ===
+          occurrence.target.deviceReference &&
+        state.definition.target.listenerId === occurrence.target.listenerId &&
+        state.resolution.status === "resolved" &&
+        state.resolution.trackReference === occurrence.target.trackReference
       );
-      for (const pending of removedDiscrete) {
-        this.#recordDelivery("live-event.delivery.skipped", pending, {
-          outcome: "cancelled",
-          attributes: { reason: "configuration-changed" },
-        });
-      }
-      queue.discrete.splice(
-        0,
-        queue.discrete.length,
-        ...queue.discrete.filter(isCurrent),
-      );
-      for (const [listenerId, pending] of queue.continuous) {
-        if (!isCurrent(pending)) {
-          this.#recordDelivery("live-event.delivery.skipped", pending, {
-            outcome: "cancelled",
-            attributes: { reason: "configuration-changed" },
-          });
-          queue.continuous.delete(listenerId);
-        }
-      }
-    }
+    };
+    this.#retainDeliveries(isCurrent, "configuration-changed");
     for (const [timerKey, timer] of this.#settleTimers) {
       const separator = timerKey.lastIndexOf(":");
       const agentInstanceId = timerKey.slice(0, separator);
@@ -1464,6 +1649,33 @@ export class DefaultLiveEventRuntime
       ) {
         clearTimeout(timer);
         this.#settleTimers.delete(timerKey);
+      }
+    }
+  }
+
+  #retainDeliveries(
+    retain: (pending: PendingLiveEventContext) => boolean,
+    reason: string,
+  ): void {
+    const keep = (pending: PendingLiveEventContext) => {
+      if (retain(pending)) return true;
+      this.#recordDelivery("live-event.delivery.skipped", pending, {
+        outcome: "cancelled",
+        attributes: { reason },
+      });
+      return false;
+    };
+    for (const [agentId, entries] of this.#nextPrompt) {
+      this.#nextPrompt.set(agentId, entries.filter(keep));
+    }
+    for (const queue of this.#automatic.values()) {
+      queue.discrete.splice(
+        0,
+        queue.discrete.length,
+        ...queue.discrete.filter(keep),
+      );
+      for (const [listenerId, pending] of queue.continuous) {
+        if (!keep(pending)) queue.continuous.delete(listenerId);
       }
     }
   }
@@ -1519,6 +1731,10 @@ export class DefaultLiveEventRuntime
         agentInstanceId: context.agentInstanceId,
         responseMode: context.listener.responseMode,
         sequence: context.occurrence.sequence,
+        ...(context.monitorEvidence && {
+          snapshotId: context.monitorEvidence.snapshotId,
+          passId: context.monitorEvidence.passId,
+        }),
         ...(options.attributes ?? {}),
       },
     });

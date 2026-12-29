@@ -1867,7 +1867,9 @@ describe("Ableton tools", () => {
       abletonToolMetadata
         .filter(
           ({ name }) =>
-            name !== "ableton_listening" && name !== "ableton_context",
+            name !== "ableton_listening" &&
+            name !== "ableton_decision_agents" &&
+            name !== "ableton_context",
         )
         .map((metadata) => metadata.name),
     );
@@ -1983,10 +1985,13 @@ describe("Ableton tools", () => {
     ]);
   });
 
-  it("registers optional listening and context tools only for configured services", () => {
+  it("registers optional listening, decision and context tools only for configured services", () => {
     const base = services();
     const defaults = createAbletonTools(base);
     expect(defaults.availableTools).not.toContain("custom:ableton_listening");
+    expect(defaults.availableTools).not.toContain(
+      "custom:ableton_decision_agents",
+    );
     expect(defaults.availableTools).not.toContain("custom:ableton_context");
 
     const listening = createAbletonTools({
@@ -1995,6 +2000,9 @@ describe("Ableton tools", () => {
         vi.fn<NonNullable<AbletonToolServices["executeListeningOperation"]>>(),
     });
     expect(listening.availableTools).toContain("custom:ableton_listening");
+    expect(listening.availableTools).toContain(
+      "custom:ableton_decision_agents",
+    );
     expect(listening.availableTools).not.toContain("custom:ableton_context");
 
     const configured = createAbletonTools({
@@ -2014,6 +2022,45 @@ describe("Ableton tools", () => {
             ),
         ),
     ).toEqual(abletonToolMetadata.map(({ name }) => name));
+  });
+
+  it("keeps decision and listening actions disjoint when sharing an executor", async () => {
+    const executeListeningOperation =
+      vi.fn<NonNullable<AbletonToolServices["executeListeningOperation"]>>();
+    const set = createAbletonTools({
+      ...services(),
+      executeListeningOperation,
+    });
+    const [decisions] = scopeAbletonTools(set, {
+      allowedToolNames: ["ableton_decision_agents"],
+    });
+    const listening = toolByName(set, "ableton_listening");
+    const list = { action: "list-decision-agents" as const };
+    const inspect = { action: "inspect-listeners" };
+    for (const [tool, input] of [
+      [decisions!, inspect],
+      [listening, list],
+    ] as const) {
+      expect(
+        await tool.handler?.(input, {
+          sessionId: "sdk",
+          toolName: tool.name,
+          toolCallId: "wrong-tool",
+          arguments: input,
+        }),
+      ).toMatchObject({ resultType: "failure" });
+    }
+    expect(executeListeningOperation).not.toHaveBeenCalled();
+    const result = { ...list, agents: [], availableEvents: [] };
+    executeListeningOperation.mockResolvedValueOnce(result);
+    const call = {
+      sessionId: "sdk",
+      toolName: "ableton_decision_agents",
+      toolCallId: "list",
+      arguments: list,
+    };
+    expect(await decisions!.handler?.(list, call)).toStrictEqual(result);
+    expect(executeListeningOperation).toHaveBeenCalledWith(list, call);
   });
 
   it("prunes grouped tool actions by operation allowlist and capabilities", () => {

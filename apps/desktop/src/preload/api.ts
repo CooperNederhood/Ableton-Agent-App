@@ -350,6 +350,8 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
     },
     events: {
       list: () => invoke("events:list", {}),
+      decision: (agentInstanceId, operation) =>
+        invoke("events:decision", { agentInstanceId, operation }),
       inspectSelection: () => invoke("events:inspect-selection", {}),
       create: (definition) => invoke("events:create", { definition }),
       update: (eventId, definition) =>
@@ -387,6 +389,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
       },
     },
     monitors: {
+      inspect: (target) => invoke("monitors:inspect", target),
       refresh: () => invoke("monitors:refresh", {}),
       arm: (listenerIds) =>
         invoke(

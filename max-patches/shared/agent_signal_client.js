@@ -1549,12 +1549,16 @@ class AgentSignalClient {
     const phase = this.metricPhase;
     let message, ready, armed, launched;
     try {
-      control = parseMetricData(codec.listenerControlMetricSchema, control);
+      // handleListenerControl owns the deeply frozen prepare. Copies still
+      // require full validation and comparison against the admitted control.
+      if (!job || control !== job)
+        control = parseMetricData(codec.listenerControlMetricSchema, control);
       const admitted = this.metricControls.get(control.requestId);
       const owned =
         sameListenerOwner(control, job) &&
         admitted !== undefined &&
-        JSON.stringify(admitted) === JSON.stringify(control);
+        (admitted === control ||
+          JSON.stringify(admitted) === JSON.stringify(control));
       const detachedFailure =
         !releaseJob &&
         type === "listener.reply" &&
@@ -1807,7 +1811,8 @@ class AgentSignalClient {
       return false;
     }
     try {
-      assertMetricData(control);
+      if (!this.listenerJob || control !== this.listenerJob)
+        assertMetricData(control);
       assertMetricData(payload);
     } catch {
       this.listenerFailure("invalid_metric_listener_payload");

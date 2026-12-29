@@ -96,7 +96,7 @@ describe("bounded independent Arrangement read contract", () => {
                 pitch: 60,
                 startTime: 1,
                 duration: 0.25,
-                velocity: 100,
+                velocity: 100.5,
                 mute: false,
               },
             ],

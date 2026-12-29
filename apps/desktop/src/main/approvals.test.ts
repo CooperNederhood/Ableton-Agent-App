@@ -29,6 +29,28 @@ function requestFor(agentInstanceId?: string): ToolApprovalRequest {
 }
 
 describe("ApprovalPolicyController", () => {
+  it("requires explicit launch permission even when broad approvals change", async () => {
+    const approvals = new ApprovalCoordinator();
+    const publish = vi.fn<(request: ApprovalRequest) => boolean>(() => true);
+    approvals.setPublisher(publish);
+    const policy = new ApprovalPolicyController("approve-all", approvals);
+    const args = {
+      action: "grant-decision-agent-actions",
+      agentId: crypto.randomUUID(),
+      expectedVersion: 1,
+    };
+    const pending = policy.request({
+      metadata: resolveAbletonToolMetadata("ableton_decision_agents", args)!,
+      arguments: args,
+      agentInstanceId: "drummer",
+    });
+    policy.setPolicy("risky");
+    policy.setAutoApprovedAgentInstanceIds(new Set(["drummer"]));
+    policy.setPolicy("approve-all");
+    expect(approvals.pendingCount).toBe(1);
+    approvals.resolve(publish.mock.calls[0]![0].id, "deny");
+    await expect(pending).resolves.toBe(false);
+  });
   it.each(["always", "risky"] as const)(
     "auto-approves attributed YOLO agents under %s",
     async (policy) => {

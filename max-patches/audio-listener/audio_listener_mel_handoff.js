@@ -587,6 +587,8 @@ function createMelBandHandoff({
         "mel_frame_support_or_sequence_mismatch",
       );
       receivedFrames++;
+      // In-flight frames still belong to the physical drain, not the cancelled stream.
+      if (cancelled) return;
       const expectedLength = producerAbi === 3 ? 73 : 59;
       // The shared header is already validated. Malformed family values are a
       // local gap; later healthy frames and sibling families remain useful.
@@ -751,11 +753,14 @@ function createMelBandHandoff({
         send("stop", [epoch]);
       }
     },
+    cancelPublication() {
+      cancelled = true;
+    },
     stop(isCancelled = false) {
       if (!armed) return true;
       if (cleanupStarted === null) {
         cleanupStarted = now();
-        cancelled = isCancelled;
+        cancelled ||= isCancelled;
         if (!terminal && !stopRequested) {
           stopRequested = true;
           send("stop", [epoch]);

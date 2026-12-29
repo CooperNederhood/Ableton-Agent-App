@@ -1,18 +1,19 @@
 /**
- * Per-track monitoring observer. Pure bar-level state machine: it receives one
+ * Per-listener monitoring observer. Pure bar-level state machine: it receives one
  * complete bar at a time and decides whether the bar repeats the established
  * pattern, is a short fill, or starts a new pattern. No Live, no I/O.
  *
  * Memory is bounded. The working buffer holds bars still being judged (at most
  * twice the longest period). State memory holds the current pattern's bars and
- * the previous pattern's bars (at most one longest period each), so whatever
- * a bar carries is kept only while it belongs to one of those.
+ * the previous pattern's bars, plus the last eight observations and the
+ * template bar used for the latest comparison.
  */
 
 export type MonitoringObserverState =
   "armed" | "acquiring" | "tracking" | "deviating" | "uncertain" | "closed";
 
 export type MonitoringUncertainReason =
+  | "capture-failed"
   | "transport-stopped"
   | "transport-jump"
   | "tempo-changed"
@@ -60,6 +61,19 @@ export interface MonitoringBar<T> {
   readonly features: T;
 }
 
+export interface MonitoringMemory<T> {
+  /** Oldest first, including the just-completed bar. */
+  readonly recent: readonly MonitoringBar<T>[];
+  /** The established phase before matching, drift correction or a change. */
+  readonly reference: {
+    readonly phase: number;
+    readonly periodBars: number;
+    readonly patternVersion: number;
+    readonly expected: MonitoringBar<T>;
+    readonly distance: number;
+  } | null;
+}
+
 export interface MonitoringObserverOptions<T> {
   /** Non-negative distance; lower is closer. Infinity means "clearly different". */
   readonly distance: (left: T, right: T) => number;
@@ -90,6 +104,8 @@ export class MonitoringObserver<T> {
   readonly #changeBars: number;
   #state: MonitoringObserverState = "armed";
   #history: MonitoringBar<T>[] = [];
+  #recent: MonitoringBar<T>[] = [];
+  #reference: MonitoringMemory<T>["reference"] = null;
   #template: MonitoringBar<T>[] = [];
   #previous: MonitoringBar<T>[] = [];
   #anchorBar = 0;
@@ -98,6 +114,13 @@ export class MonitoringObserver<T> {
   #barsObserved = 0;
   #lastBar: number | null = null;
   #lastDistance: number | null = null;
+  #confirmedAt: number | null = null;
+
+  get barsSinceChange(): number | null {
+    return this.#confirmedAt === null || this.#lastBar === null
+      ? null
+      : this.#lastBar - this.#confirmedAt;
+  }
 
   constructor(options: MonitoringObserverOptions<T>) {
     if (!Number.isInteger(options.maxWindowBars) || options.maxWindowBars < 1)
@@ -141,30 +164,48 @@ export class MonitoringObserver<T> {
     return [...this.#previous];
   }
 
+  get memory(): MonitoringMemory<T> {
+    return { recent: [...this.#recent], reference: this.#reference };
+  }
+
   /** Bars held in the working buffer and state memory together. */
   get heldBars(): number {
-    return (
-      this.#history.length +
-      this.#pending.length +
-      this.#template.length +
-      this.#previous.length
-    );
+    return new Set([
+      ...this.#history,
+      ...this.#pending.map(({ bar }) => bar),
+      ...this.#template,
+      ...this.#previous,
+      ...this.#recent,
+      ...(this.#reference ? [this.#reference.expected] : []),
+    ]).size;
   }
 
   observeBar(input: MonitoringBar<T>): MonitoringEpisode[] {
     if (this.#state === "closed") return [];
     this.#barsObserved++;
     this.#lastBar = input.bar;
+    this.#recent.push(input);
+    if (this.#recent.length > 8) this.#recent.shift();
+    this.#reference = null;
     if (this.#state === "armed" || this.#state === "uncertain")
       this.#state = "acquiring";
     if (this.#state === "acquiring") return this.#acquire(input);
-    const distance = this.#measure(input);
+    const phase = this.#phase(input.bar);
+    const expected = this.#template[phase]!;
+    const distance = this.#distance(input.features, expected.features);
+    this.#reference = {
+      phase: phase + 1,
+      periodBars: this.#template.length,
+      patternVersion: this.#patternVersion,
+      expected,
+      distance,
+    };
     this.#lastDistance = distance;
     const matched = distance <= this.#floor;
     // A matching bar becomes the template for its phase, so slow drift (bar
     // slicing against the analysis frame grid) is followed while an abrupt
     // change still stands out.
-    if (matched) this.#template[this.#phase(input.bar)] = input;
+    if (matched) this.#template[phase] = input;
     if (this.#state === "tracking") {
       if (matched) return [];
       this.#pending = [{ bar: input, distance }];
@@ -196,10 +237,8 @@ export class MonitoringObserver<T> {
     bar: number | null = this.#lastBar,
   ): MonitoringEpisode[] {
     if (this.#state === "closed") return [];
-    this.#history = [];
-    this.#pending = [];
-    this.#template = [];
-    this.#previous = [];
+    this.#forget();
+    this.#lastBar = null;
     if (this.#state === "uncertain" || this.#state === "armed") {
       this.#state = "uncertain";
       return [];
@@ -211,23 +250,24 @@ export class MonitoringObserver<T> {
   close(reason: string): MonitoringEpisode[] {
     if (this.#state === "closed") return [];
     this.#state = "closed";
+    this.#forget();
+    return [{ kind: "closed", bar: this.#lastBar, reason }];
+  }
+
+  #forget() {
+    this.#confirmedAt = null;
+    this.#recent = [];
+    this.#reference = null;
+    this.#lastDistance = null;
     this.#history = [];
     this.#pending = [];
     this.#template = [];
     this.#previous = [];
-    return [{ kind: "closed", bar: this.#lastBar, reason }];
   }
 
   #phase(bar: number): number {
     const period = this.#template.length;
     return (((bar - this.#anchorBar) % period) + period) % period;
-  }
-
-  #measure(input: MonitoringBar<T>): number {
-    return this.#distance(
-      input.features,
-      this.#template[this.#phase(input.bar)]!.features,
-    );
   }
 
   #acquire(input: MonitoringBar<T>): MonitoringEpisode[] {
@@ -265,6 +305,7 @@ export class MonitoringObserver<T> {
   }
 
   #change(): MonitoringEpisode[] {
+    this.#confirmedAt = this.#lastBar;
     const pending = this.#pending;
     const first = pending[0]!.bar;
     this.#pending = [];

@@ -78,6 +78,8 @@ import {
 import {
   agentContextOperationParamsSchema,
   contextOperationResultSchema,
+  decisionOperationSchema,
+  decisionOperationResultSchema,
   listeningOperationParamsSchema,
   listeningOperationResultSchema,
 } from "./listening-tools.js";
@@ -407,6 +409,55 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
           targetReferences: normalizeReferences(
             collectExpectedReferences(input),
           ),
+        }),
+      } satisfies AbletonOperationDescriptor;
+    }),
+    ...decisionOperationSchema.options.map((inputSchema) => {
+      const action = inputSchema.shape.action.value;
+      const read =
+        action === "list-decision-agents" ||
+        action === "inspect-decision-agent";
+      return {
+        operationId: `decision_agents.${action.replaceAll("-", "_")}`,
+        action,
+        toolName: "ableton_decision_agents",
+        title: {
+          "list-decision-agents": "List decision agents",
+          "inspect-decision-agent": "Inspect decision agent",
+          "create-decision-agent": "Create decision agent in shadow",
+          "update-decision-agent": "Update decision agent",
+          "delete-decision-agent": "Delete decision agent",
+          "grant-decision-agent-actions":
+            "Allow decision agent to launch MIDI Session clips",
+          "revoke-decision-agent-actions":
+            "Revoke decision agent launch permission",
+        }[action],
+        inputSchema,
+        resultSchema: decisionOperationResultSchema,
+        risk: read
+          ? "read"
+          : action === "delete-decision-agent"
+            ? "destructive"
+            : "reversible",
+        duration: "short",
+        mutationTarget: read ? "read" : "session",
+        editScope: read ? "none" : "session",
+        requiredCapability: "application.listening",
+        handlerBinding: "executeListeningOperation",
+        lifecycleEvents: operationLifecycleEvents,
+        affectedTrackReferences: (input: unknown) =>
+          normalizeReferences(collectTrackReferences(input)),
+        lifecycleIdentity: (input: unknown) => ({
+          domain: "decision_agents",
+          action,
+          targetKind: "decision-agent",
+          targetReferences:
+            input &&
+            typeof input === "object" &&
+            "agentId" in input &&
+            typeof input.agentId === "string"
+              ? [input.agentId]
+              : normalizeReferences(collectExpectedReferences(input)),
         }),
       } satisfies AbletonOperationDescriptor;
     }),

@@ -200,6 +200,7 @@ function createMetricRuntime({
     }
     controller = createController({
       codec: protocol,
+      isAdmittedPrepare: (control) => control === client?.listenerJob,
       spectrumEnabled: true,
       melEnabled: true,
       analyzerReadiness,
@@ -239,6 +240,14 @@ function createMetricRuntime({
         )
           return;
         const snapshot = controller.snapshot();
+        // The SDK admits only terminal messages once cancel owns the socket.
+        if (snapshot.cancelling) {
+          output(
+            "diagnostic",
+            event.nativeLifecycle.reason || "native_failure_during_cancel",
+          );
+          return;
+        }
         const fields = ["inputFailureReason", "cleanup"];
         for (const field of [
           "inputFailureDetail",
@@ -508,6 +517,7 @@ function createMetricRuntime({
                   (control.config.geometry.totalSamples /
                     control.config.geometry.sampleRate) *
                     1000,
+                  control.config.launchWaitMs ?? 0,
                 ]
               : []),
           );

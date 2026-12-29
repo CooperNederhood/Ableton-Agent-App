@@ -13,6 +13,105 @@ export * from "./listening-feature-arithmetic.js";
 export * from "./listening-feature-segmentation.js";
 export type { ListeningFeatureSource } from "./listening-feature-source.js";
 
+type Columns = readonly (number | null)[];
+type ListeningRow = Readonly<Record<string, Columns>>;
+
+/** One mean per native column, never averaging channels or filling missing cells. */
+export function listeningColumnMeans(feature: ListeningFeature): Columns {
+  const width = listeningFeatureDefinition(feature.type).dimensions;
+  const values = feature.values;
+  return Array.from({ length: width }, (_, column) => {
+    if (!values?.length) return null;
+    let sum = 0;
+    for (let i = column; i < values.length; i += width) {
+      const value = values[i];
+      if (value == null) return null;
+      sum += value;
+    }
+    return sum / (values.length / width);
+  });
+}
+
+export function listeningRow(
+  features: readonly ListeningFeature[],
+): ListeningRow {
+  return Object.fromEntries(
+    features.map((f) => [f.type, listeningColumnMeans(f)]),
+  );
+}
+
+function distribution(values: Columns) {
+  const valid = values.filter((v): v is number => v !== null);
+  const count = valid.length;
+  if (!count)
+    return { count, mean: null, min: null, max: null, variance: null };
+  const mean = valid.reduce((sum, v) => sum + v, 0) / count;
+  return {
+    count,
+    mean,
+    min: Math.min(...valid),
+    max: Math.max(...valid),
+    variance: valid.reduce((sum, v) => sum + (v - mean) ** 2, 0) / count,
+  };
+}
+
+/** Ordered comparable segments. Trailing statistics include this segment;
+ * baselines exclude it and require a complete window. */
+export function listeningWindows(
+  current: ListeningRow,
+  preceding: readonly ListeningRow[],
+  expected?: ListeningRow,
+) {
+  const statistics: Record<
+    string,
+    Record<number, ReturnType<typeof distribution>[]>
+  > = {};
+  const deviations: Record<string, Record<number, (number | null)[]>> = {};
+  const trends: Record<string, { delta: number | null; run: number }[]> = {};
+  const expectedDelta: Record<string, (number | null)[]> = {};
+  const prior = preceding.slice(-8);
+  for (const [type, columns] of Object.entries(current)) {
+    const history = columns.map((_, i) =>
+      prior.map((row) => row[type]?.[i] ?? null),
+    );
+    const stats: (typeof statistics)[string] = {};
+    const differences: (typeof deviations)[string] = {};
+    for (const size of [1, 2, 4, 8]) {
+      stats[size] = columns.map((v, i) =>
+        distribution([...history[i]!, v].slice(-size)),
+      );
+      differences[size] = columns.map((v, i) => {
+        const baseline = distribution(history[i]!.slice(-size));
+        return v === null || baseline.count !== size || baseline.mean === null
+          ? null
+          : v - baseline.mean;
+      });
+    }
+    statistics[type] = stats;
+    deviations[type] = differences;
+    trends[type] = differences[1]!.map((delta, i) => {
+      let run = 0;
+      if (delta !== null && delta !== 0) {
+        const values = history[i]!;
+        run = 1;
+        for (let j = values.length - 1; j > 0; j--) {
+          const a = values[j - 1],
+            b = values[j];
+          if (a == null || b == null || Math.sign(b - a) !== Math.sign(delta))
+            break;
+          run++;
+        }
+      }
+      return { delta, run };
+    });
+    expectedDelta[type] = columns.map((v, i) => {
+      const baseline = expected?.[type]?.[i];
+      return v === null || baseline == null ? null : v - baseline;
+    });
+  }
+  return { statistics, deviations, trends, expectedDelta };
+}
+
 export function extractPeakFeature(
   observation: ListeningFeatureSource,
 ): ListeningFeature {

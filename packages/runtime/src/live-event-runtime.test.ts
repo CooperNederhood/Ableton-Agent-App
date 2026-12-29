@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MonitoringUpdate } from "./monitoring-controller.js";
+import {
+  createMonitoringSnapshot,
+  type MonitoringBarReport,
+} from "./monitoring-stream.js";
+import {
+  constructNextPromptLiveEventContext,
+  formatAutomaticLiveEventPrompt,
+  type LiveEventTurnRequest,
+} from "@ableton-agent/application";
 import type {
   AgentEventListener,
   LiveEventDefinition,
@@ -78,6 +87,70 @@ function definition(
         classification: "discrete",
         target: { track: { name: "Keys", occurrence: 0 } },
       };
+}
+
+function monitorDefinition(): LiveEventDefinition {
+  return {
+    ...definition(),
+    kind: "track.pattern_changed",
+    classification: "discrete",
+    target: {
+      track: { name: "Keys", occurrence: 0 },
+      listenerId: "L1",
+      deviceReference,
+    },
+    initialState: undefined,
+  };
+}
+
+function report(bar: number, source = deviceReference): MonitoringBarReport {
+  const songBeat = (bar - 1) * 4;
+  return {
+    bar,
+    songBeat,
+    listenerId: "L1",
+    episodes: [],
+    memory: { recent: [], reference: null },
+    snapshot: createMonitoringSnapshot(
+      {
+        state: "tracking",
+        periodBars: 1,
+        patternVersion: 1,
+        barsObserved: bar,
+        lastBar: bar,
+        lastDistance: 0,
+        threshold: 0.25,
+      },
+      {
+        passId: "pass",
+        sequence: bar,
+        listenerId: "L1",
+        trackReference,
+        deviceReference: source,
+        features: [],
+        segment: {
+          order: bar,
+          kind: "bar",
+          coordinate: "transport-beats",
+          sampleRate: 48000,
+          startBeat: songBeat,
+          endBeat: songBeat + 4,
+          startSample: (bar - 1) * 96000,
+          endSample: bar * 96000,
+          alignmentReason: null,
+          alignment: {
+            version: 1,
+            coordinate: "transport-beats",
+            meter: { numerator: 4, denominator: 4 },
+            barOriginBeat: 0,
+            tempoBpm: 120,
+            tempoEvidence: "message-rate-monitored-constant",
+            provenance: "capture-snapshot/v1",
+          },
+        },
+      },
+    ),
+  };
 }
 
 function listener(
@@ -398,16 +471,197 @@ describe("DefaultLiveEventRuntime", () => {
     vi.useRealTimers();
   });
 
-  it("routes monitor episodes to pattern events on that track, filtered by when", async () => {
+  it("keeps only the latest bar per wire alongside ordered confirmation evidence until acknowledged", async () => {
+    const runtime = new DefaultLiveEventRuntime({
+      bridge: new FakeBridge(),
+      nextPromptDiscreteLimit: 2,
+    });
+    const automatic = vi
+      .fn<(request: LiveEventTurnRequest) => Promise<string>>()
+      .mockResolvedValue("ok");
+    runtime.setDeliveryService({ enqueueLiveEventTurn: automatic });
+    runtime.setConfiguration(
+      [monitorDefinition()],
+      [
+        binding("agent", {
+          ...listener(listenerOne, eventOne, "next-prompt"),
+          monitorCadence: "every-bar",
+          monitorContext: ["pattern"],
+        }),
+        binding("agent", {
+          ...listener(listenerTwo, eventOne, "next-prompt"),
+          when: ["pattern-established"],
+        }),
+        binding(
+          "eager",
+          listener(
+            "event-listener.00000000-0000-4000-8000-000000000003",
+            eventOne,
+            "automatic",
+          ),
+        ),
+      ],
+    );
+    runtime.setActiveAgentInstances(["agent", "eager"]);
+    await runtime.start();
+    for (const bar of [1, 2]) {
+      const sealed = report(bar);
+      runtime.recordMonitorUpdate({
+        sequence: bar,
+        listenerId: "L1",
+        trackReference,
+        deviceReference,
+        track: {} as MonitoringUpdate["track"],
+        report: sealed,
+        episode: {
+          kind: "pattern-established",
+          bar,
+          songBeat: sealed.songBeat,
+          patternVersion: bar,
+          periodBars: 1,
+          maxDistance: 0,
+        },
+      });
+      runtime.recordMonitorBar(sealed);
+    }
+    await vi.waitFor(() => expect(automatic).toHaveBeenCalledTimes(2));
+    expect(
+      automatic.mock.calls.map(([entry]) => entry.monitorEvidence?.bar),
+    ).toEqual([1, 2]);
+    expect(runtime.getState(eventOne)?.history).toHaveLength(2);
+    expect(runtime.getState(eventOne)?.history[1]?.previous).toMatchObject({
+      bar: 1,
+    });
+    const pending = await runtime.getPendingLiveEventContexts("agent");
+    expect(pending.map((entry) => entry.monitorEvidence?.bar)).toEqual([
+      1, 2, 2,
+    ]);
+    expect(Object.keys(pending[2]!.monitorEvidence!.projection)).toEqual([
+      "pattern",
+    ]);
+    const prompt = constructNextPromptLiveEventContext(pending);
+    expect(prompt.additionalContext).toContain(
+      "Evidence at change confirmation:",
+    );
+    expect(prompt.additionalContext).toContain("Latest monitored bar:");
+    runtime.recordMonitorBar(report(3));
+    runtime.recordMonitorBar(report(4, parameterReference));
+    await runtime.markLiveEventContextsDelivered("agent", prompt.deliveryIds);
+    expect(await runtime.getPendingLiveEventContexts("agent")).toMatchObject([
+      { occurrence: { kind: "monitor.bar", current: { bar: 3 } } },
+    ]);
+    expect(runtime.getState(eventOne)?.monitorSkippedBars?.[listenerOne]).toBe(
+      2,
+    );
+    expect(runtime.getState(eventOne)?.latestState).toMatchObject({
+      state: { bar: 2 },
+    });
+    await runtime.stop();
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+  });
+
+  it("waits behind a user turn, coalesces during automatic turns and drops invalidated bars", async () => {
+    const runtime = new DefaultLiveEventRuntime({ bridge: new FakeBridge() });
+    const user = deferred<void>();
+    const first = deferred<string>();
+    const automatic = vi
+      .fn<(request: LiveEventTurnRequest) => Promise<string>>()
+      .mockResolvedValue("ok")
+      .mockReturnValueOnce(first.promise);
+    runtime.setDeliveryService({
+      pendingAgentTurns: vi.fn().mockReturnValueOnce(user.promise),
+      enqueueLiveEventTurn: automatic,
+    });
+    const wire = binding("agent", {
+      ...listener(listenerOne, eventOne, "automatic", "Comment"),
+      monitorCadence: "every-bar",
+    });
+    runtime.setConfiguration([monitorDefinition()], [wire]);
+    runtime.setActiveAgentInstances(["agent"]);
+    await runtime.start();
+    runtime.recordMonitorBar(report(1));
+    runtime.recordMonitorBar(report(2));
+    expect(automatic).not.toHaveBeenCalled();
+    user.resolve();
+    await vi.waitFor(() => expect(automatic).toHaveBeenCalledTimes(1));
+    expect(
+      formatAutomaticLiveEventPrompt(automatic.mock.calls[0]![0]),
+    ).toContain("Comment\nLatest monitored bar:");
+    runtime.recordMonitorBar(report(3));
+    runtime.recordMonitorBar(report(4));
+    first.resolve("ok");
+    await vi.waitFor(() => expect(automatic).toHaveBeenCalledTimes(2));
+    expect(
+      automatic.mock.calls.map(([entry]) => entry.monitorEvidence?.bar),
+    ).toEqual([2, 4]);
+    expect(runtime.getState(eventOne)?.history).toEqual([]);
+    const blocked = deferred<void>();
+    runtime.setDeliveryService({
+      pendingAgentTurns: vi.fn().mockReturnValueOnce(blocked.promise),
+      enqueueLiveEventTurn: automatic,
+    });
+    runtime.recordMonitorBar(report(5));
+    runtime.setConfiguration(
+      [monitorDefinition()],
+      [binding("agent", { ...wire.listener, monitorCadence: "changes" })],
+    );
+    blocked.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(automatic).toHaveBeenCalledTimes(2);
+    await runtime.stop();
+  });
+
+  it("does not replay bars from a previous Set, inactive agent or missing monitor source", async () => {
     const bridge = new FakeBridge();
     const runtime = new DefaultLiveEventRuntime({ bridge });
-    const pattern: LiveEventDefinition = {
-      ...definition(),
-      kind: "track.pattern_changed",
-      classification: "discrete",
-      target: { track: { name: "Keys", occurrence: 0 } },
-      initialState: undefined,
-    };
+    runtime.setConfiguration(
+      [monitorDefinition()],
+      [
+        binding("agent", {
+          ...listener(listenerOne, eventOne, "next-prompt"),
+          monitorCadence: "every-bar",
+        }),
+      ],
+    );
+    runtime.setActiveAgentInstances(["agent"]);
+    await runtime.start();
+    const previous = report(1);
+    runtime.recordMonitorBar({
+      ...previous,
+      snapshot: { ...previous.snapshot, liveSetId: "previous" },
+    });
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+    runtime.recordMonitorBar(report(2));
+    runtime.setActiveAgentInstances([]);
+    runtime.recordMonitorBar(report(3));
+    runtime.setActiveAgentInstances(["agent"]);
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+    runtime.recordMonitorBar(report(4));
+    expect(await runtime.getPendingLiveEventContexts("agent")).toHaveLength(1);
+    runtime.recordMonitorUpdate({
+      sequence: 5,
+      listenerId: "L1",
+      trackReference,
+      deviceReference,
+      track: {} as MonitoringUpdate["track"],
+      episode: { kind: "uncertain", bar: null, reason: "transport-stopped" },
+    });
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+    runtime.recordMonitorBar(report(1));
+    expect(await runtime.getPendingLiveEventContexts("agent")).toHaveLength(1);
+    bridge.includeTargetTrack = false;
+    bridge.emitReconnect();
+    await vi.waitFor(() =>
+      expect(runtime.getState(eventOne)?.resolution.status).toBe("unresolved"),
+    );
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+    await runtime.stop();
+  });
+
+  it("routes monitor episodes only to the same device, filtered by when", async () => {
+    const bridge = new FakeBridge();
+    const runtime = new DefaultLiveEventRuntime({ bridge });
+    const pattern = monitorDefinition();
     runtime.setConfiguration(
       [pattern],
       [
@@ -432,6 +686,7 @@ describe("DefaultLiveEventRuntime", () => {
     ): MonitoringUpdate => ({
       sequence,
       listenerId: "L1",
+      deviceReference,
       trackReference: track,
       episode,
       track: {} as MonitoringUpdate["track"],
@@ -487,6 +742,16 @@ describe("DefaultLiveEventRuntime", () => {
       ),
     );
 
+    const closed = update(3, { kind: "closed", bar: 12, reason: "stopped" });
+    runtime.recordMonitorUpdate({ ...closed, listenerId: "L2" });
+    runtime.recordMonitorUpdate({
+      ...closed,
+      deviceReference: parameterReference,
+    });
+    expect(runtime.getState(eventOne)?.history[0]?.target).toMatchObject({
+      listenerId: "L1",
+      deviceReference,
+    });
     expect(runtime.getState(eventOne)?.latestState).toEqual({
       kind: "track.pattern_changed",
       state: { episode: "pattern-changed", bar: 11, patternVersion: 1, listen },
@@ -516,7 +781,11 @@ describe("DefaultLiveEventRuntime", () => {
           ...definition(),
           kind: "track.pattern_changed",
           classification: "discrete",
-          target: { track: { name: "Keys", occurrence: 0 } },
+          target: {
+            track: { name: "Keys", occurrence: 0 },
+            listenerId: "L1",
+            deviceReference,
+          },
           initialState: undefined,
         },
       ],

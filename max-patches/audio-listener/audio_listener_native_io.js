@@ -5,6 +5,7 @@
 
 var SPECTRUM_WIDTH = 15;
 var SPECTRUM_ROW_WIDTH = SPECTRUM_WIDTH + 14;
+var SPECTRUM_LOOKAHEAD_WIDTH = SPECTRUM_WIDTH + 6;
 
 // Only the aggregate descriptors and FIFO bookends belong to diagnostic
 // snapshots and cleanup receipts. The reader validates the entire slot.
@@ -786,7 +787,7 @@ NativeMessageIO.prototype.coherentSpectrumHeader = function (values, epoch) {
   }
   return coherent;
 };
-NativeMessageIO.prototype.readSpectrumRow = function (values) {
+NativeMessageIO.prototype.readSpectrumRow = function (values, lookahead) {
   var reader = this.retentionReader;
   if (!this.generation || !reader || this.stopping) return false;
   var width = SPECTRUM_WIDTH;
@@ -811,7 +812,7 @@ NativeMessageIO.prototype.readSpectrumRow = function (values) {
   this.retentionMetricInvalid =
     coherent && !this.validNumbers(values, SPECTRUM_ROW_WIDTH);
   try {
-    result = reader.poll(values);
+    result = reader.poll(values, lookahead);
   } finally {
     this.retentionPolling = wasPolling;
     this.retentionMetricInvalid = wasMetricInvalid;
@@ -1092,7 +1093,8 @@ NativeMessageIO.prototype.spectrumCleanupEvidence = function (
 NativeMessageIO.prototype.retainedSpectrumFrame = function (
   generation,
   epoch,
-  values
+  values,
+  lookahead
 ) {
   if (!this.spectrumOwner(generation, epoch)) return false;
   var state = this.spectrumCleanupState;
@@ -1192,7 +1194,7 @@ NativeMessageIO.prototype.retainedSpectrumFrame = function (
     this.spectrumAcquisition = acquisition;
     var accepted;
     try {
-      accepted = this.readSpectrumRow(row);
+      accepted = this.readSpectrumRow(row, lookahead);
     } finally {
       if (this.spectrumAcquisition === acquisition)
         this.spectrumAcquisition = null;
@@ -1783,10 +1785,13 @@ function fft_info() {
 
 function spectrum_measurement_frame() {
   var generation = nativeIO.generation;
+  var bank = arrayfromargs(arguments);
+  var lookahead = bank.splice(SPECTRUM_ROW_WIDTH + 1, SPECTRUM_LOOKAHEAD_WIDTH);
   var accepted = nativeIO.retainedSpectrumFrame(
     nativeIO.generation,
     nativeIO.retentionEpoch,
-    arrayfromargs(arguments)
+    bank,
+    lookahead
   );
   if (
     nativeIO.spectrumGuardRelease &&

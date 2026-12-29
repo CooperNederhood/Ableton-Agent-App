@@ -140,6 +140,10 @@ export const liveEventOccurrenceSchema = z
     z.object({
       ...liveEventOccurrenceBase,
       kind: z.literal("track.pattern_changed"),
+      target: liveEventOccurrenceBase.target.extend({
+        listenerId: z.string().min(1).max(256),
+        deviceReference: z.string().uuid(),
+      }),
       previous: patternStateSchema.optional(),
       current: patternStateSchema,
     }),
@@ -1855,7 +1859,18 @@ export const sessionClipLaunchStateSchema = z.object({
   targetIsTriggered: z.boolean(),
 });
 
-export const launchSessionClipParamsSchema = sessionClipTargetSchema;
+export const launchSessionClipParamsSchema = sessionClipTargetSchema.extend({
+  jam: z
+    .strictObject({
+      targetBeat: z.number().positive().multipleOf(4),
+      liveSetId: z.string().min(1),
+      playingSlotIndex: z.number().int().min(-2).max(255),
+      tempo: z.number().positive(),
+      playing: z.string().uuid().nullable(),
+      clipName: z.string().min(1),
+    })
+    .optional(),
+});
 
 export const launchSessionClipResultSchema = z.object({
   clip: sessionViewClipSummarySchema,
@@ -1961,7 +1976,12 @@ export const inspectArrangementMidiNotesParamsSchema = trackTargetSchema.extend(
 
 export const inspectArrangementMidiNotesResultSchema = z.object({
   clip: arrangementClipSummarySchema,
-  notes: z.array(midiNoteSchema).max(2048),
+  // Live preserves fractional velocities from the Arrangement editor.
+  notes: z
+    .array(
+      midiNoteSchema.extend({ velocity: z.number().finite().min(0).max(127) }),
+    )
+    .max(2048),
   totalNotes: z.number().int().nonnegative(),
   offset: z.number().int().nonnegative(),
   limit: z.number().int().positive().max(2048),

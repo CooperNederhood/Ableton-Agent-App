@@ -18,6 +18,7 @@ import {
   analysisRangeSchema,
   listeningFeatureTypeSchema,
   listeningChannelIndices,
+  listeningColumnMeans,
   listeningSummaryContentSchema,
   listeningFeatureComparisonSchema,
   LISTENING_FEATURE_DEFINITIONS,
@@ -292,6 +293,10 @@ export const analysisTimelineItemSchema = z
       .optional(),
     featureType: listeningFeatureTypeSchema.optional(),
     featureRecord: z.lazy(() => contextFeatureMetadataSchema).optional(),
+    segmentColumnMeans: z
+      .array(z.number().finite().nullable())
+      .max(48)
+      .optional(),
     definition: listeningFeatureDefinitionSchema.optional(),
     featureStatus: listeningFeatureSchema.shape.status.optional(),
     reason: z.string().max(512).nullable().optional(),
@@ -887,6 +892,11 @@ export function projectListeningTimeline(
     details.push({
       ...detailBase,
       kind: "feature-metadata",
+      ...(!target ||
+      (segment.startBeat >= target.range.startBeat &&
+        segment.endBeat <= target.range.endBeat)
+        ? { segmentColumnMeans: [...listeningColumnMeans(feature)] }
+        : {}),
       featureRecord: projectListeningFeatureRecord(record),
       definition,
       profileKey: feature.profileKey,

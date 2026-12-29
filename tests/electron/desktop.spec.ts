@@ -2365,7 +2365,8 @@ test("renders plan.md in the Inspector and routes composer approval through IPC"
       name: "Context budget",
     });
     await expect(contextBudget.locator(".context-budget-total")).toHaveText(
-      "300 / 800 tokens used",
+      "Estimated usage\n300 / 800 tokens used",
+      { useInnerText: true },
     );
     const meter = contextBudget.getByRole("meter", {
       name: "Context window usage",

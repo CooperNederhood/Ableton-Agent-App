@@ -98,6 +98,7 @@ function sampleFromSchema(schema) {
 
 function sampleCommandParams(name, schema) {
   const sample = sampleFromSchema(z.toJSONSchema(schema));
+  if (name === "clips.launch") sample.jam.targetBeat = 4;
   if (name === "devices.inspect") sample.includeInstrumentTree = true;
   if (name === "listening.inspect_arrangement_source") sample.range.endBeat = 1;
   if (name === "special_devices.set_simpler_markers") {

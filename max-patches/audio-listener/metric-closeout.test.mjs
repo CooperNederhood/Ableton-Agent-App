@@ -343,6 +343,49 @@ test("native budget rejection consumes no epoch or source lease and keeps its ex
   await f.runtime.stop();
 });
 
+test("Monitoring passes its bounded launch wait to the independent Max guard", async () => {
+  const f = fixture();
+  f.start();
+  f.clients[0].config.onListenerControl({
+    action: "prepare",
+    generation: "generation-1",
+    traceId: "trace-1",
+    correlationId: "correlation-1",
+    causationId: "cause-1",
+    config: {
+      launchWaitMs: 600000,
+      geometry: {
+        captureMode: "finite-metric-stream",
+        totalSamples: 128 * 48000,
+        sampleRate: 48000,
+      },
+    },
+  });
+  assert.deepEqual(f.outputs.at(-2).slice(5), [128000, 600000]);
+  await f.runtime.stop();
+});
+
+test("a failure during cancel keeps the socket open for the terminal result", async () => {
+  const f = fixture({
+    controller: {
+      snapshot: () => ({
+        state: "cancelled",
+        cancelling: true,
+        cleanup: "completed",
+      }),
+    },
+  });
+  f.start();
+  f.clients[0].sendListenerDiagnostic = () => false;
+  f.controllerOptions.onEvent({
+    control: { generation: "generation-1" },
+    nativeLifecycle: { stage: "failed", reason: "native_spectrum_failed" },
+  });
+  assert(!f.calls.some(([name]) => name === "stop"));
+  assert(f.outputs.some((row) => row.includes("native_spectrum_failed")));
+  await f.runtime.stop();
+});
+
 test("metric generation lease propagates attribution, deadline and monotonic epochs through cancel/cleanup", async () => {
   const f = fixture();
   f.start();

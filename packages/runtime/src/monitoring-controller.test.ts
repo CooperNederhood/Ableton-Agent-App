@@ -46,6 +46,7 @@ function harness(passBeats = 64, launchWaitMs?: number) {
   const planned: string[][] = [];
   const budgets: (number | undefined)[] = [];
   const waits: number[] = [];
+  const devices = new Map<string, string>();
   const controller = createMonitoringController({
     pollMs: 1,
     ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
@@ -62,6 +63,7 @@ function harness(passBeats = 64, launchWaitMs?: number) {
         tracks: listenerIds.map((listenerId) => ({
           listenerId,
           trackReference: `T-${listenerId}`,
+          deviceReference: devices.get(listenerId) ?? `D-${listenerId}`,
         })),
       };
     },
@@ -85,7 +87,7 @@ function harness(passBeats = 64, launchWaitMs?: number) {
       } satisfies MonitoringPassHandle;
     },
   });
-  return { controller, passes, plans, planned, budgets, waits };
+  return { controller, passes, plans, planned, budgets, waits, devices };
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -97,6 +99,138 @@ const appContext = {
 };
 
 describe("monitoring controller", () => {
+  it("shares bounded publication across owners and clears it at Stop", async () => {
+    const { controller, passes } = harness();
+    const fixture = await createSyntheticMetricRecordStreamFixture({
+      seconds: 24,
+      requestedMetrics: ["mel-bands"],
+    });
+    const id = fixture.descriptor.ownership.listenerId;
+    for (const consumerId of ["a", "b"])
+      await controller.arm({ listenerIds: [id], consumerId }, context);
+    expect(passes).toHaveLength(1);
+    const { sink, launch, result } = passes[0]!;
+    launch.resolve();
+    await sink.begin(fixture.descriptor);
+    for await (const chunk of fixture.chunks()) await sink.append(chunk);
+    const recent = controller.recent(id);
+    expect(recent).toHaveLength(8);
+    expect(new Set(recent.map((r) => r.snapshot.id)).size).toBe(8);
+    expect(controller.snapshot().tracks[0]?.latest?.id).toBe(
+      recent.at(-1)!.snapshot.id,
+    );
+    result.reject(new Error("metric_source_transport_stopped"));
+    await vi.waitFor(() => expect(controller.recent(id)).toHaveLength(0));
+    await controller.shutdown();
+  });
+  it("serializes an immediate rearm behind the old native cleanup", async () => {
+    const { controller, passes } = harness();
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    const old = passes[0]!;
+    old.launch.resolve();
+    await settle();
+    const cleanup = deferred<void>();
+    old.disarm.mockImplementation(async () => {
+      await cleanup.promise;
+      old.result.reject(new Error("cancelled"));
+    });
+    const stopping = controller.disarm(undefined, context);
+    const arming = controller.arm({ listenerIds: ["L1"] }, context);
+    expect(passes).toHaveLength(1);
+    cleanup.resolve();
+    await stopping;
+    expect(await arming).toMatchObject({ status: "armed" });
+    expect(passes).toHaveLength(2);
+    await controller.shutdown();
+  });
+
+  it("ignores late launch from a retired pass after an explicit disarm and rearm", async () => {
+    const { controller, passes } = harness();
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    await controller.disarm(undefined, context);
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    passes[0]!.launch.resolve();
+    await settle();
+    expect(controller.snapshot().status).toBe("armed");
+    passes[1]!.launch.resolve();
+    await settle();
+    expect(controller.snapshot().status).toBe("monitoring");
+    await controller.shutdown();
+  });
+
+  it("does not report off after an unconfirmed disarm during playback", async () => {
+    const { controller, passes } = harness();
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    const pass = passes[0]!;
+    pass.launch.resolve();
+    await settle();
+    pass.disarm.mockImplementation(async () => {
+      const failure = Object.assign(new Error("native cleanup uncertain"), {
+        code: "metric-capture-cleanup-uncertain",
+      });
+      pass.result.reject(failure);
+      throw failure;
+    });
+    expect(await controller.disarm(undefined, context)).toMatchObject({
+      status: "failed",
+      error: "native cleanup uncertain",
+    });
+    expect(passes).toHaveLength(1);
+  });
+
+  it("does not rearm a corrupted native counter as a user seek", async () => {
+    const { controller, passes } = harness();
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    passes[0]!.result.reject(new Error("metric_source_clock_regressed"));
+    await settle();
+    expect(controller.snapshot()).toMatchObject({
+      status: "failed",
+      error: "metric_source_clock_regressed",
+    });
+    expect(passes).toHaveLength(1);
+  });
+
+  it("waits visibly at a pass limit and resumes the same source after stop", async () => {
+    const { controller, passes, plans } = harness(16);
+    plans.push(128.75, "playing");
+    await controller.arm({ listenerIds: ["L1"] }, context);
+    passes[0]!.launch.resolve();
+    await settle();
+    plans.push(...Array<"playing">(100).fill("playing"));
+    passes[0]!.result.resolve(undefined);
+    await settle();
+    expect(controller.snapshot()).toMatchObject({
+      status: "waiting",
+      error: "pass-limit",
+      startBeat: null,
+    });
+    plans.splice(0, plans.length, 0);
+    await vi.waitFor(() => expect(passes).toHaveLength(2));
+    passes[1]!.launch.resolve();
+    await settle();
+    expect(controller.snapshot().status).toBe("monitoring");
+    expect(controller.snapshot().error).toBeUndefined();
+    await controller.shutdown();
+  });
+
+  it("does not carry an observer over to a sibling that took its device slot", async () => {
+    const { controller, passes, devices } = harness();
+    await controller.arm({ listenerIds: ["L1", "L2"] }, context);
+    devices.set("L1", "replacement");
+    passes[0]!.result.resolve(undefined);
+    await vi.waitFor(() => expect(passes).toHaveLength(2));
+    expect(passes[1]!.plan.tracks.map(({ listenerId }) => listenerId)).toEqual([
+      "L2",
+    ]);
+    expect(controller.snapshot().episodes).toMatchObject([
+      {
+        listenerId: "L1",
+        deviceReference: "D-L1",
+        episode: { kind: "closed", reason: "device-replaced" },
+      },
+    ]);
+    await controller.disarm(undefined, context);
+  });
   it("re-arms from the new stopped playhead after playback stops", async () => {
     const { controller, passes, plans } = harness();
     plans.push(8, "playing", 32);
@@ -156,6 +290,25 @@ describe("monitoring controller", () => {
     await controller.disarm(undefined, context);
   });
 
+  it("expires a finite request without closing a decision wire on the same device", async () => {
+    const { controller, passes } = harness();
+    const fixture = await createSyntheticMetricRecordStreamFixture({
+      seconds: 12,
+      requestedMetrics: ["mel-bands"],
+    });
+    const listenerIds = [fixture.descriptor.ownership.listenerId];
+    await controller.arm({ listenerIds, consumerId: "wire" }, context);
+    await controller.arm({ listenerIds, maxBars: 2 }, context);
+    const pass = passes[0]!;
+    pass.launch.resolve();
+    await pass.sink.begin(fixture.descriptor);
+    for await (const chunk of fixture.chunks()) await pass.sink.append(chunk);
+    expect(controller.snapshot().tracks[0]?.lastBar).toBeGreaterThan(2);
+    expect(pass.disarm).not.toHaveBeenCalled();
+    expect((await controller.disarm(listenerIds, context, "wire")).status).toBe(
+      "off",
+    );
+  });
   it("closes a monitor after maxBars and ends monitoring", async () => {
     const { controller, passes, budgets } = harness();
     const fixture = await createSyntheticMetricRecordStreamFixture({
@@ -184,28 +337,33 @@ describe("monitoring controller", () => {
     expect(disarm).not.toHaveBeenCalled();
   });
 
-  it("reports a pass that filled while playing as pass-limit, not a stop", async () => {
-    const { controller, passes } = harness(8);
-    const fixture = await createSyntheticMetricRecordStreamFixture({
-      seconds: 12,
-      requestedMetrics: ["mel-bands"],
-    });
-    await controller.arm(
-      { listenerIds: [fixture.descriptor.ownership.listenerId] },
-      context,
-    );
-    const { sink, launch, result } = passes[0]!;
-    launch.resolve();
-    await sink.begin(fixture.descriptor);
-    for await (const chunk of fixture.chunks()) await sink.append(chunk);
-    result.resolve(undefined);
-    await settle();
+  it.each(["pass-limit", "capture-failed"] as const)(
+    "reports %s without inferring transport stopped",
+    async (reason) => {
+      const { controller, passes } = harness(8);
+      const fixture = await createSyntheticMetricRecordStreamFixture({
+        seconds: 12,
+        requestedMetrics: ["mel-bands"],
+      });
+      await controller.arm(
+        { listenerIds: [fixture.descriptor.ownership.listenerId] },
+        context,
+      );
+      const { sink, launch, result } = passes[0]!;
+      launch.resolve();
+      await sink.begin(fixture.descriptor);
+      for await (const chunk of fixture.chunks()) await sink.append(chunk);
+      if (reason === "capture-failed")
+        result.reject(new Error("listener-result-failed"));
+      else result.resolve(undefined);
+      await settle();
 
-    const reasons = (await controller.read()).episodes.flatMap(({ episode }) =>
-      episode.kind === "uncertain" ? [episode.reason] : [],
-    );
-    expect(reasons).toEqual(["pass-limit"]);
-  });
+      const reasons = (await controller.read()).episodes.flatMap(
+        ({ episode }) => (episode.kind === "uncertain" ? [episode.reason] : []),
+      );
+      expect(reasons).toEqual([reason]);
+    },
+  );
 
   it("is shared: the app arms, an agent adds a track, and both are reported", async () => {
     const { controller, passes, planned } = harness();
@@ -225,10 +383,28 @@ describe("monitoring controller", () => {
       "L2",
     ]);
 
-    const off = await controller.disarm(undefined, appContext);
+    const manual = await controller.disarm(undefined, appContext);
+    expect(manual.tracks.map((t) => t.listenerId)).toEqual(["L2"]);
+    const off = await controller.disarm(undefined, context);
     expect(off.status).toBe("off");
     expect(off.tracks).toEqual([]);
     expect(updates).toEqual(["L1:closed", "L2:closed"]);
+  });
+
+  it("retains a listener until the manual arm and both decision wires release it", async () => {
+    const { controller, passes } = harness();
+    const listenerIds = ["L1"];
+    await controller.arm({ listenerIds }, appContext);
+    await controller.arm({ listenerIds, consumerId: "first" }, context);
+    await controller.arm({ listenerIds, consumerId: "second" }, context);
+    await controller.disarm(undefined, appContext);
+    await controller.disarm(listenerIds, context, "first");
+    expect(passes).toHaveLength(1);
+    expect(passes[0]!.disarm).not.toHaveBeenCalled();
+    expect(
+      (await controller.disarm(listenerIds, context, "second")).status,
+    ).toBe("off");
+    expect(passes[0]!.disarm).toHaveBeenCalledOnce();
   });
 
   it("arms a track while playing as pending until the next stop", async () => {

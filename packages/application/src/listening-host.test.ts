@@ -115,6 +115,20 @@ async function complete(f: ReturnType<typeof fixture>) {
 }
 
 describe("owned listening tool host", () => {
+  it("routes decision operations with the controller context and no capture pass", async () => {
+    const result = { agents: [], availableEvents: [] };
+    const decisions = vi.fn(async () => result);
+    const f = fixture({ decisions });
+    const input = { action: "list-decision-agents" } as const;
+    const resolved = await f.host.resolveListeningOperation(input, context);
+    expect(await f.host.executeListeningOperation(resolved, context)).toEqual({
+      ...input,
+      ...result,
+    });
+    expect(decisions).toHaveBeenCalledWith(input, context);
+    expect(f.services.prepare).not.toHaveBeenCalled();
+  });
+
   const track = {
     kind: "regular" as const,
     index: 0,

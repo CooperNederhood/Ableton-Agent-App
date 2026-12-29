@@ -40,6 +40,7 @@ export function createMetricCaptureBinding(input: {
     NativeMetricListeningConfig["requestedMetrics"]
   >;
   readonly launchWaitMs?: number;
+  readonly monitoringAlignment?: NativeMetricListeningConfig["monitoringAlignment"];
 }): MetricCaptureBinding {
   const descriptor = structuredClone(input.descriptor);
   const registration = descriptor.registration;
@@ -139,6 +140,9 @@ export function createMetricCaptureBinding(input: {
     geometry,
     timingPolicy: input.timingPolicy,
     sourceContext: input.source,
+    ...(input.monitoringAlignment
+      ? { monitoringAlignment: input.monitoringAlignment }
+      : {}),
     grid: {
       beats: 0.25,
       anchor: "global-beat-grid",

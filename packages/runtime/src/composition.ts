@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { createDecisionAgents } from "./decision-agents.js";
 
 import type { AbletonService } from "@ableton-agent/ableton-contracts";
 import {
@@ -71,6 +72,7 @@ import {
 } from "./live-set-save-runtime.js";
 import { PreparedProjectContextStore } from "./prepared-context.js";
 import type { MonitoringRegistry } from "./monitoring-controller.js";
+import type { MonitoringBarReport } from "./monitoring-stream.js";
 import { listeningHistoryResult } from "./listening-history.js";
 
 export const DEFAULT_ABLETON_PORT = 8765;
@@ -727,6 +729,7 @@ export interface AgentSettings {
 
 /** Shared monitors plus discovery of the Listener devices that can become one. */
 export interface ListeningMonitors {
+  readonly decisions?: ReturnType<typeof createDecisionAgents>;
   readonly registry: MonitoringRegistry;
   discover(
     context: ListeningExecutionContext,
@@ -734,6 +737,7 @@ export interface ListeningMonitors {
   add(
     trackReference: string,
     context: ListeningExecutionContext,
+    additional?: boolean,
   ): ReturnType<NonNullable<ListeningHostOptions["addListener"]>>;
 }
 
@@ -748,6 +752,8 @@ export interface ListeningRuntimeHost {
 }
 
 export interface ListeningRuntimeDependencies {
+  readonly onMonitoringBar?: (report: MonitoringBarReport) => void;
+  readonly liveEvents?: () => LiveEventRuntime;
   readonly ableton: AbletonService;
   readonly signals: SignalRuntime;
   readonly events: EventPublisher;
@@ -1171,6 +1177,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     typeof options.listening === "function"
       ? options.listening({
           ableton,
+          liveEvents: () => liveEvents,
+          onMonitoringBar: (report) => liveEvents.recordMonitorBar(report),
           signals,
           events,
           ...(options.telemetry === undefined

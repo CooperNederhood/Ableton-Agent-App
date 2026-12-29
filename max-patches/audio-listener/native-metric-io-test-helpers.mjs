@@ -15,8 +15,8 @@ export function spectrumFixture(options = {}) {
   const source = retainedNativeSpectrumSource({ stereo: true });
   // Test instrumentation of the executed counter; not a production graph tap.
   const model = genModel(
-    `${source.code}\nout41 = sourceClock;`,
-    41,
+    `${source.code}\nout${source.outputs + 1} = sourceClock;`,
+    source.outputs + 1,
     options.rate ?? 48000,
   );
   const packets = [],
@@ -65,7 +65,11 @@ export function spectrumFixture(options = {}) {
         Math.floor(counter / 1048576),
       );
     } while (!oneSample && (nextCounter - 1) % 2048 !== 2047);
-    frame = [output[40], ...output.slice(11, 40), output[40]];
+    frame = [
+      output.at(-1),
+      ...output.slice(11, options.fullBank ? -1 : 40),
+      output.at(-1),
+    ];
     return frame;
   }
   return {
@@ -104,7 +108,7 @@ export function classicFixture(
   args = [mode, "metric-v1"],
   options = {},
 ) {
-  const f = spectrumFixture();
+  const f = spectrumFixture({ fullBank: true });
   const packets = [],
     controls = [],
     controlDeliveryKinds = [],

@@ -511,25 +511,53 @@ function createMetricController(options) {
       requireValue(equal(row, previous), "metric_changed_clock_hold");
       return;
     }
-    requireValue(
-      !previous ||
-        (row[4] > previous[4] &&
-          (row[1] >= previous[1] ||
-            (p.armProof &&
-              codec.nativeMetricLiveChoosesStart(p.config) &&
-              previous[0] === 0 &&
-              row[0] === 1))),
-      "metric_source_clock_regressed",
-    );
+    if (previous && row[4] < previous[4]) {
+      p.failedClockReadback ??= row;
+      throw new Error("metric_source_clock_regressed");
+    }
+    const liveChosen = codec.nativeMetricLiveChoosesStart(p.config);
+    if (previous && row[1] !== previous[1]) {
+      if (liveChosen && previous[0] === 0 && row[0] === 0) {
+        // A stopped reposition is not a new DSP epoch. Never mix positions
+        // in an idle/arm/FFT proof; each needs its own coherent bracket.
+        p.clocks.length = 0;
+        p.clockHistory.length = 0;
+        if (!p.wantCleanup)
+          emit(
+            p,
+            p.armProof ? "launch" : "preflight",
+            "progress",
+            undefined,
+            "native_stopped_reposition",
+            undefined,
+            [
+              ["previousBeat", previous[1]],
+              ["beat", row[1]],
+              ["previousCounter", previous[4]],
+              ["counter", row[4]],
+            ].map(([field, value]) => ({
+              field: `clock.${field}`,
+              actual: { state: "observed", value },
+            })),
+          );
+      } else if (
+        row[1] < previous[1] &&
+        !(liveChosen && p.armProof && previous[0] === 0) &&
+        !(liveChosen && row[0] === 0)
+      ) {
+        p.failedClockReadback ??= row;
+        throw new Error(
+          liveChosen
+            ? "metric_source_transport_jump"
+            : "metric_source_clock_regressed",
+        );
+      }
+    }
     if (!p.armProof && row[0] !== 0)
       throw new Error("metric_transport_not_stopped");
     // Live-chosen starts do not depend on where the stopped transport sits.
     const expectedBeat = p.config.geometry.startBeat;
-    if (
-      !p.armProof &&
-      !codec.nativeMetricLiveChoosesStart(p.config) &&
-      row[1] !== expectedBeat
-    ) {
+    if (!p.armProof && !liveChosen && row[1] !== expectedBeat) {
       p.failedClockReadback = row;
       p.inputFailureDetail ??= JSON.stringify({
         check: "metric_source_position_mismatch",
@@ -1212,6 +1240,8 @@ function createMetricController(options) {
     }
   }
   function control(raw, action) {
+    if (action === "prepare" && raw && options.isAdmittedPrepare?.(raw))
+      return raw;
     const parsed = codec.listenerControlMetricSchema.parse(raw);
     requireValue(parsed.action === action, "metric_control_action");
     return copy(parsed);
@@ -1259,11 +1289,10 @@ function createMetricController(options) {
     );
     for (const key of [
       "createContinuousMetricListeningGeometry",
-      "metricRecordStreamDescriptorSchema",
+      "prepareMetricRecordStreamDescriptor",
       "compactMetricRecordStreamDescriptor",
       "createMetricRecordStreamState",
-      "metricRecordChunkSchema",
-      "metricRecordChunkDigest",
+      "createMetricRecordChunk",
       "acceptMetricRecordChunk",
       "metricRecordStreamTerminalProofSchema",
       "metricRecordStreamManifestSchema",
@@ -1431,6 +1460,11 @@ function createMetricController(options) {
     const p = pass;
     if (!p || p.done || !sameControl(p, command)) return false;
     p.cancelControl = command;
+    // Stop already ended observation, but the later cancel owns the reply.
+    // Keep the stop in inputFailureReason and still require physical cleanup.
+    if (p.failure === "metric_source_transport_stopped" && !p.cleanupFailed)
+      p.failure = null;
+    p.mel?.cancelPublication();
     p.streamProducer?.cancel();
     p.wantCleanup = true;
     return true;
@@ -1573,6 +1607,7 @@ function createMetricController(options) {
     p.streamProducer = createMetricRecordProducer({
       codec,
       descriptor,
+      monitoringAlignment: p.config.monitoringAlignment,
       onFailure: (reason) => abort(p, reason),
       send: (payload) => {
         if (!current(p) || p.failure || p.cancelControl || time() >= p.deadline)
@@ -1852,44 +1887,8 @@ function createMetricController(options) {
     p.finalized = true;
     p.mel?.settleStream();
     for (const [internal, item] of Object.entries(terminal.metrics)) {
-      if (item.lastSequence === item.expectedRecords) continue;
-      const metric = internal === "spectrum" ? "spectral-centroid" : internal;
-      const supportAt = (index) =>
-        internal === "level"
-          ? p.collector.grid[index]
-          : internal === "attacks"
-            ? {
-                startSample:
-                  checked.startSample +
-                  index * p.collector.envelope.attacks.windowSamples,
-                endSample: Math.min(
-                  checked.endSample,
-                  checked.startSample +
-                    (index + 1) * p.collector.envelope.attacks.windowSamples,
-                ),
-              }
-            : {
-                startSample:
-                  p.collector.envelope.spectrum.firstEndSample +
-                  (index - 1) * 2048,
-                endSample:
-                  p.collector.envelope.spectrum.firstEndSample + index * 2048,
-              };
-      requireValue(
-        p.streamProducer.gap(metric, {
-          firstIndex: item.lastSequence,
-          count: item.expectedRecords - item.lastSequence,
-          support: {
-            startSample: supportAt(item.lastSequence).startSample,
-            endSample: supportAt(item.expectedRecords - 1).endSample,
-          },
-          reason:
-            item.failure === "quota_overflow" ? "overflow" : "unavailable",
-          detail:
-            "Native family stopped before all declared supports were acquired.",
-        }),
-        "metric_stream_gap_rejected",
-      );
+      if (internal === "spectrum" && p.spectrum.gapSent) continue;
+      sendMissingTail(p, internal, item, checked.startSample);
     }
     const completion = p.sourceProof.completion;
     const nativeProof = {
@@ -2329,14 +2328,68 @@ function createMetricController(options) {
         abort(p, "metric_source_coverage_missing");
     }
   }
+  function sendMissingTail(p, internal, item, startSample) {
+    if (item.lastSequence === item.expectedRecords) return;
+    const { attacks, spectrum } = p.collector.envelope;
+    const supportAt = (index) =>
+      internal === "level"
+        ? p.collector.grid[index]
+        : internal === "attacks"
+          ? {
+              startSample: startSample + index * attacks.windowSamples,
+              endSample: Math.min(
+                p.coordinates.endSample,
+                startSample + (index + 1) * attacks.windowSamples,
+              ),
+            }
+          : {
+              startSample: spectrum.firstEndSample + (index - 1) * 2048,
+              endSample: spectrum.firstEndSample + index * 2048,
+            };
+    const metric = internal === "spectrum" ? "spectral-centroid" : internal;
+    requireValue(
+      p.streamProducer.gap(metric, {
+        firstIndex: item.lastSequence,
+        count: item.expectedRecords - item.lastSequence,
+        support: {
+          startSample: supportAt(item.lastSequence).startSample,
+          endSample: supportAt(item.expectedRecords - 1).endSample,
+        },
+        reason: item.failure === "quota_overflow" ? "overflow" : "unavailable",
+        detail:
+          "Native family stopped before all declared supports were acquired.",
+      }),
+      "metric_stream_gap_rejected",
+    );
+  }
   function tick() {
     const p = pass;
     if (!p || p.done || pumping) return false;
     pumping = true;
     try {
       drive(p);
-      if (p.streamProducer && !p.streamFinalizing && !p.wantCleanup)
+      if (p.streamProducer && !p.streamFinalizing && !p.wantCleanup) {
+        // A terminal FFT fault cannot produce any more frames. Don't leave
+        // healthy metrics blocked behind its frontier until the pass ends.
+        if (
+          p.spectrum.failure &&
+          p.spectrum.expectedCount &&
+          !p.spectrum.gapSent
+        ) {
+          const item = p.collector.progress().metrics.spectrum;
+          sendMissingTail(
+            p,
+            "spectrum",
+            {
+              ...item,
+              expectedRecords: p.spectrum.expectedCount,
+            },
+            p.coordinates.startSample,
+          );
+          p.spectrum.gapSent = true;
+        }
         p.streamProducer.tick(time());
+      }
       if (p.wantCleanup && !p.done && cleanup(p)) finish(p);
     } catch (error) {
       abort(
@@ -2358,6 +2411,7 @@ function createMetricController(options) {
     if (!pass) return freeze({ state: disposed ? "disposed" : "idle" });
     return freeze({
       state: pass.state,
+      cancelling: !!pass.cancelControl,
       generation: pass.control.generation,
       nativeEpoch: pass.epoch,
       admittedRecords: pass.admittedRecords,

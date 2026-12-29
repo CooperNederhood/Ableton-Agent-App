@@ -1,5 +1,7 @@
 import {
+  DEFAULT_MONITOR_CONTEXT,
   MAX_LIVE_EVENT_MESSAGE_PREFIX_LENGTH,
+  MONITOR_CONTEXT_KEYS,
   resolvePreparedContextConfiguration,
   type AgentEventListener,
   type PreparedContextConfiguration,
@@ -15,6 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  DecisionView,
   DesktopActiveAgent,
   DesktopAgentDefinition,
   DesktopLiveEventState,
@@ -26,9 +29,15 @@ import type {
 } from "../contracts";
 import { Icon } from "./Icon";
 import {
+  DecisionPanel,
+  decisionStatus,
+  MonitorEvidence,
+} from "./DecisionPanel";
+import {
   clipEventKinds,
   eventKindLabels,
   latestStateLabel,
+  monitorContextLabels,
   parameterDraftFromSnapshot,
   searchParameters,
   selectionTrack,
@@ -362,7 +371,21 @@ interface Wire {
   listener: AgentEventListener;
 }
 
+interface DecisionWire {
+  source: Source;
+  agentInstanceId: string;
+  agentId: string;
+  name: string;
+}
+
 type Selection =
+  | {
+      kind: "decision";
+      owner: string;
+      agentId?: string;
+      connect?: Source;
+      created?: { agent: DecisionView; events: DesktopState["events"] };
+    }
   | { kind: "add-agent" }
   | { kind: "add-listener" }
   | { kind: "add-event" }
@@ -388,16 +411,22 @@ function resolvedTrack(
 }
 
 /**
- * The pattern event that carries a monitor's updates: one resolved to the
- * monitor's track, or one still aimed at that track by name and occurrence.
+ * Prefer a resolved event over an unresolved draft for the same device.
  */
 export function monitorPatternEvent(
   events: readonly DesktopLiveEventState[],
-  trackReference: string | null,
+  monitor: Pick<
+    DesktopMonitor,
+    "listenerId" | "trackReference" | "deviceReference"
+  >,
   snapshot: DesktopLiveSetSnapshot | undefined,
 ): DesktopLiveEventState | undefined {
+  const { listenerId, deviceReference, trackReference } = monitor;
   const patterns = events.filter(
-    ({ definition }) => definition.kind === "track.pattern_changed",
+    ({ definition }) =>
+      definition.kind === "track.pattern_changed" &&
+      definition.target.listenerId === listenerId &&
+      definition.target.deviceReference === deviceReference,
   );
   const resolved = patterns.find(
     ({ resolution }) =>
@@ -419,20 +448,33 @@ export function monitorPatternEvent(
 function buildSources(state: DesktopState): Source[] {
   const events = state.events.events;
   const claimed = new Set<string>();
-  const monitors: Source[] = state.events.monitors.listeners.map((monitor) => {
+  const listeners = state.events.monitors.listeners;
+  const monitors: Source[] = listeners.map((monitor) => {
     const event = monitorPatternEvent(
       events.filter(({ definition }) => !claimed.has(definition.id)),
-      monitor.trackReference,
+      monitor,
       state.snapshot,
     );
     if (event) claimed.add(event.definition.id);
     const track = state.snapshot?.tracks.find(
       ({ id }) => id === monitor.trackReference,
     );
+    const name = track?.name ?? monitor.displayName;
+    const siblings = listeners.filter(
+      (item) => item.trackReference === monitor.trackReference,
+    );
+    const deviceIndex =
+      track?.devices?.findIndex(({ id }) => id === monitor.deviceReference) ??
+      -1;
     return {
       kind: "monitor",
       id: `monitor:${monitor.listenerId}`,
-      name: track?.name ?? monitor.displayName,
+      name:
+        siblings.length === 1
+          ? name
+          : deviceIndex >= 0
+            ? `${name} · Device ${deviceIndex + 1}`
+            : `${name} · Listener ${siblings.indexOf(monitor) + 1}`,
       monitor,
       event,
       track,
@@ -542,6 +584,26 @@ export function WiringView({
   const agents = session?.activeAgents ?? [];
   const sources = useMemo(() => buildSources(state), [state]);
   const wires = useMemo(() => buildWires(sources, agents), [sources, agents]);
+  const decisions = state.events.decisions ?? [];
+  const decisionWires: DecisionWire[] = decisions.flatMap(
+    ({ agentInstanceId, agent }) => {
+      const config = agent.configuration;
+      return sources
+        .filter((source) =>
+          source.kind === "monitor"
+            ? source.monitor.listenerId === config.listenerId &&
+              source.monitor.deviceReference === config.sourceDeviceReference &&
+              source.monitor.trackReference === config.sourceTrackReference
+            : config.policy.liveEventIds?.includes(source.event.definition.id),
+        )
+        .map((source) => ({
+          source,
+          agentInstanceId,
+          agentId: agent.agentId,
+          name: config.name,
+        }));
+    },
+  );
   const inactiveDefinitions = state.agentCatalog.definitions.filter(
     ({ name }) => !agents.some(({ definitionName }) => definitionName === name),
   );
@@ -575,7 +637,9 @@ export function WiringView({
     if (!sessionActive) setSelection(undefined);
   }, [sessionActive]);
 
-  const wiredSourceIds = new Set(wires.map(({ source }) => source.id));
+  const wiredSourceIds = new Set(
+    [...wires, ...decisionWires].map(({ source }) => source.id),
+  );
   const visibleSources = sources.filter((source) =>
     filter === "monitors"
       ? source.kind === "monitor"
@@ -602,6 +666,7 @@ export function WiringView({
       ({ id, event }) => `${id}:${event?.listeners.length}`,
     ),
     ...agents.map(({ id }) => id),
+    ...decisions.map(({ agent }) => `decision:${agent.agentId}`),
   ].join("|");
   useLayoutEffect(() => {
     const stage = stageRef.current;
@@ -650,6 +715,18 @@ export function WiringView({
     setConnecting(undefined);
     const source = sources.find(({ id }) => id === sourceId);
     if (!source || !sessionActive) return;
+    const decision = decisions.find(
+      ({ agent }) => `decision:${agent.agentId}` === agentId,
+    );
+    if (decision) {
+      setSelection({
+        kind: "decision",
+        owner: decision.agentInstanceId,
+        agentId: decision.agent.agentId,
+        connect: source,
+      });
+      return;
+    }
     if (
       wires.some(
         (wire) => wire.source.id === sourceId && wire.agent.id === agentId,
@@ -674,14 +751,16 @@ export function WiringView({
             "The monitor's track is not in the current Live set.",
           );
         eventId =
-          monitorPatternEvent(
-            state.events.events,
-            source.monitor.trackReference,
-            snapshot,
-          )?.definition.id ??
+          monitorPatternEvent(state.events.events, source.monitor, snapshot)
+            ?.definition.id ??
           (
             await window.desktop.events.create(
-              trackDraft(track, snapshot, "track.pattern_changed"),
+              trackDraft(
+                track,
+                snapshot,
+                "track.pattern_changed",
+                source.monitor,
+              ),
             )
           ).id;
       }
@@ -792,6 +871,30 @@ export function WiringView({
       : undefined;
   const isSelectedWire = (wire: Wire): boolean => wire === selectedWire;
 
+  const decisionLines = decisionWires.flatMap(
+    ({ source, agentInstanceId, agentId, name }) => {
+      const from = geometry.outs[source.id];
+      const to = geometry.ins[`decision:${agentId}`];
+      if (!from || !to || !visibleSources.includes(source)) return [];
+      return [
+        {
+          key: `${source.id}:${agentId}`,
+          from,
+          to,
+          source,
+          name,
+          selected:
+            selection?.kind === "decision" && selection.agentId === agentId,
+          open: () =>
+            setSelection({ kind: "decision", owner: agentInstanceId, agentId }),
+        },
+      ];
+    },
+  );
+  const availableOwner =
+    agents.find((agent) => agent.id === session?.selectedAgentInstanceId) ??
+    agents[0];
+
   return (
     <div className="wiring-view">
       <WiringBar mode="live" onModeChange={onModeChange}>
@@ -838,6 +941,17 @@ export function WiringView({
         >
           Add agent…
         </button>
+        {availableOwner && (
+          <button
+            type="button"
+            aria-expanded={selection?.kind === "decision" && !selection.agentId}
+            onClick={() =>
+              setSelection({ kind: "decision", owner: availableOwner.id })
+            }
+          >
+            Add decision agent…
+          </button>
+        )}
         {monitorsAvailable && (
           <button
             type="button"
@@ -881,6 +995,15 @@ export function WiringView({
             }}
           >
             <svg className="wiring-wires" aria-hidden="true">
+              {decisionLines.map(({ key, from, to, selected, open }) => (
+                <g key={key}>
+                  <path
+                    className={`line decision ${selected ? "selected" : ""}`}
+                    d={wirePath(from, to)}
+                  />
+                  <path className="hit" d={wirePath(from, to)} onClick={open} />
+                </g>
+              ))}
               {visibleWires.map((wire) => {
                 const from = geometry.outs[wire.source.id];
                 const to = geometry.ins[wire.agent.id];
@@ -969,6 +1092,68 @@ export function WiringView({
               )}
             </div>
             <div className="wiring-column agents">
+              {decisions.map(({ agentInstanceId, agent }) => {
+                const owner = agents.find(
+                  (agent) => agent.id === agentInstanceId,
+                );
+                const { name, track } = agent.configuration;
+                const selected =
+                  selection?.kind === "decision" &&
+                  selection.agentId === agent.agentId;
+                const id = `decision:${agent.agentId}`;
+                return (
+                  <div
+                    key={id}
+                    className={`wiring-node agent ${selected ? "selected" : ""} ${connecting ? "target" : ""}`}
+                    style={
+                      owner
+                        ? ({
+                            "--node-color": agentColor(owner.definitionName),
+                          } as CSSProperties)
+                        : undefined
+                    }
+                    data-agent-id={id}
+                  >
+                    <span className="wiring-port in" data-port-in={id} />
+                    <div className="wiring-type">
+                      <Icon name="agent" /> Type 1 · Decision
+                    </div>
+                    <button
+                      type="button"
+                      className="wiring-node-main"
+                      aria-pressed={selected}
+                      aria-label={`${connecting ? "Connect to" : "Edit"} ${name}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (connecting) void connect(connecting.sourceId, id);
+                        else
+                          setSelection({
+                            kind: "decision",
+                            owner: agentInstanceId,
+                            agentId: agent.agentId,
+                          });
+                      }}
+                    >
+                      <span className="wiring-node-name" title={name}>
+                        {name}
+                      </span>
+                      <span className="wiring-node-name" title={owner?.label}>
+                        via {owner?.label ?? "Inactive agent"}
+                      </span>
+                      <span
+                        className="wiring-node-name"
+                        title={track.expectedName}
+                      >
+                        Target: {track.expectedName}
+                      </span>
+                      <span>
+                        {decisionStatus(agent)} ·{" "}
+                        {agent.granted ? "Authorized" : "Shadow"}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })}
               <h3 className="wiring-colhead">Active agents</h3>
               {agents.length === 0 ? (
                 <p className="wiring-empty">
@@ -997,6 +1182,25 @@ export function WiringView({
                 ))
               )}
             </div>
+            {decisionLines.map(
+              ({ key, source, name, from, to, selected, open }) => (
+                <button
+                  type="button"
+                  key={key}
+                  className={`wiring-badge ${selected ? "selected" : ""}`}
+                  style={{
+                    // Keep labels past the midpoint where shared sources cross.
+                    left: from.x + (to.x - from.x) * 0.6,
+                    top: from.y + (to.y - from.y) * 0.69,
+                  }}
+                  aria-label={`Edit connection ${source.name} to ${name}`}
+                  aria-pressed={selected}
+                  onClick={open}
+                >
+                  {source.kind === "monitor" ? "Listen" : "Context"}
+                </button>
+              ),
+            )}
             {visibleWires.map((wire) => {
               const from = geometry.outs[wire.source.id];
               const to = geometry.ins[wire.agent.id];
@@ -1019,6 +1223,14 @@ export function WiringView({
             })}
           </div>
           <div className="wiring-legend" aria-hidden="true">
+            {decisions.length > 0 && (
+              <span>
+                <svg viewBox="0 0 28 8">
+                  <path d="M0 4 H28" className="line decision" />
+                </svg>
+                Feeds a decision
+              </span>
+            )}
             <span>
               <svg viewBox="0 0 28 8">
                 <path d="M0 4 H28" className="line" />
@@ -1047,6 +1259,7 @@ export function WiringView({
             selection={selection}
             sources={sources}
             wires={wires}
+            decisionWires={decisionWires}
             agents={agents}
             inactiveDefinitions={inactiveDefinitions}
             selectedWire={selectedWire}
@@ -1251,10 +1464,14 @@ function WireBadge({
         <span aria-hidden="true">↩</span>
       )}
       {listener.messagePrefix && <span aria-hidden="true">✎</span>}
-      {listener.when && (
-        <span className="tabular" aria-hidden="true">
-          {listener.when.length}/{ALL_EPISODES.length}
-        </span>
+      {listener.monitorCadence === "every-bar" ? (
+        <span>Every bar</span>
+      ) : (
+        listener.when && (
+          <span className="tabular" aria-hidden="true">
+            {listener.when.length}/{ALL_EPISODES.length}
+          </span>
+        )
       )}
       {!listener.enabled && <span aria-hidden="true">Paused</span>}
     </button>
@@ -1269,6 +1486,7 @@ function Inspector({
   selection,
   sources,
   wires,
+  decisionWires,
   agents,
   inactiveDefinitions,
   selectedWire,
@@ -1283,6 +1501,7 @@ function Inspector({
   selection: Selection | undefined;
   sources: readonly Source[];
   wires: readonly Wire[];
+  decisionWires: readonly DecisionWire[];
   agents: readonly DesktopActiveAgent[];
   inactiveDefinitions: readonly DesktopAgentDefinition[];
   selectedWire: Wire | undefined;
@@ -1294,6 +1513,36 @@ function Inspector({
 }): React.JSX.Element {
   const close = (): void => onSelect(undefined);
   switch (selection?.kind) {
+    case "decision":
+      return (
+        <div className="wiring-panel">
+          <PanelHead title="Type 1 · Decision agent" onClose={close} />
+          <DecisionPanel
+            key={`${state.activeSessionId}:${selection.agentId ?? "new"}`}
+            state={state}
+            owner={selection.owner}
+            agentId={selection.agentId}
+            connect={selection.connect}
+            created={
+              selection.created?.events === state.events
+                ? selection.created.agent
+                : undefined
+            }
+            onSelect={(owner, agent) =>
+              onSelect({
+                kind: "decision",
+                owner,
+                ...(agent && {
+                  agentId: agent.agentId,
+                  created: { agent, events: state.events },
+                }),
+              })
+            }
+            onClose={close}
+            onError={onError}
+          />
+        </div>
+      );
     case "add-agent":
       return (
         <AddAgentPanel
@@ -1318,7 +1567,6 @@ function Inspector({
       return (
         <AddListenerPanel
           snapshot={state.snapshot}
-          monitors={state.events.monitors.listeners}
           onClose={close}
           onError={onError}
         />
@@ -1342,6 +1590,7 @@ function Inspector({
           <WirePanel
             key={selectedWire.listener.id}
             wire={selectedWire}
+            sessionId={state.activeSessionId}
             snapshot={state.snapshot}
             agentColor={agentColor}
             sessionActive={sessionActive}
@@ -1359,7 +1608,11 @@ function Inspector({
         return (
           <SourcePanel
             source={source}
+            sessionId={state.activeSessionId}
             wires={wires.filter((wire) => wire.source === source)}
+            decisionWires={decisionWires.filter(
+              (wire) => wire.source === source,
+            )}
             agentColor={agentColor}
             renderEventDetails={renderEventDetails}
             onSelect={onSelect}
@@ -1394,8 +1647,8 @@ function Inspector({
         agent hears about each change.
       </p>
       <p className="wiring-help">
-        A <strong>monitor</strong> listens to a track's audio and reports when
-        its pattern settles or changes. A <strong>Live event</strong> watches a
+        A <strong>monitor</strong> listens to a track's audio and reports
+        pattern changes or every bar. A <strong>Live event</strong> watches a
         clip or knob.
       </p>
     </div>
@@ -1495,14 +1748,18 @@ function ConnectionList({
 
 function SourcePanel({
   source,
+  sessionId,
   wires,
+  decisionWires,
   agentColor,
   renderEventDetails,
   onSelect,
   onClose,
 }: {
   source: Source;
+  sessionId: string | undefined;
   wires: readonly Wire[];
+  decisionWires: readonly DecisionWire[];
   agentColor: (definitionName: string) => string;
   renderEventDetails: (event: DesktopLiveEventState) => ReactNode;
   onSelect: (selection: Selection) => void;
@@ -1519,28 +1776,45 @@ function SourcePanel({
         onClose={onClose}
       />
       {source.kind === "monitor" && (
-        <p className="wiring-help">
-          {monitorStateLabel(source.monitor)}
-          {source.monitor.periodBars !== null &&
-            ` · ${source.monitor.periodBars}-bar pattern`}
-        </p>
+        <>
+          <p className="wiring-help">
+            {monitorStateLabel(source.monitor)}
+            {source.monitor.periodBars !== null &&
+              ` · ${source.monitor.periodBars}-bar pattern`}
+          </p>
+          <MonitorEvidence monitor={source.monitor} sessionId={sessionId} />
+        </>
       )}
       <div>
         <div className="wiring-sub">Connected to</div>
-        <ConnectionList
-          wires={wires}
-          describe={(wire) => ({
-            name: wire.agent.label,
-            color: agentColor(wire.agent.definitionName),
-          })}
-          onSelect={(wire) =>
-            onSelect({
-              kind: "wire",
-              sourceId: source.id,
-              agentId: wire.agent.id,
-            })
-          }
-        />
+        {decisionWires.map(({ agentInstanceId, agentId, name }) => (
+          <button
+            type="button"
+            key={agentId}
+            className="wiring-item"
+            onClick={() =>
+              onSelect({ kind: "decision", owner: agentInstanceId, agentId })
+            }
+          >
+            Edit {name} · Type 1
+          </button>
+        ))}
+        {(wires.length > 0 || !decisionWires.length) && (
+          <ConnectionList
+            wires={wires}
+            describe={(wire) => ({
+              name: wire.agent.label,
+              color: agentColor(wire.agent.definitionName),
+            })}
+            onSelect={(wire) =>
+              onSelect({
+                kind: "wire",
+                sourceId: source.id,
+                agentId: wire.agent.id,
+              })
+            }
+          />
+        )}
       </div>
       {source.event && renderEventDetails(source.event)}
     </div>
@@ -1605,6 +1879,7 @@ function AgentPanel({
 
 function WirePanel({
   wire,
+  sessionId,
   snapshot,
   agentColor,
   sessionActive,
@@ -1613,6 +1888,7 @@ function WirePanel({
   onError,
 }: {
   wire: Wire;
+  sessionId: string | undefined;
   snapshot: DesktopLiveSetSnapshot | undefined;
   agentColor: (definitionName: string) => string;
   sessionActive: boolean;
@@ -1639,6 +1915,9 @@ function WirePanel({
   const disabled = !sessionActive || busy;
   const when = listener.when ?? ALL_EPISODES;
   const isPattern = event.definition.kind === "track.pattern_changed";
+  const everyBar = listener.monitorCadence === "every-bar";
+  const included: readonly (typeof MONITOR_CONTEXT_KEYS)[number][] =
+    listener.monitorContext ?? DEFAULT_MONITOR_CONTEXT;
   const context = resolvePreparedContextConfiguration(listener.preparedContext);
   const contextTracks =
     context.scope === "selected-tracks" ? context.tracks : [];
@@ -1669,9 +1948,98 @@ function WirePanel({
         color={agentColor(agent.definitionName)}
         name={agent.label}
       />
+      {source.kind === "monitor" && (
+        <MonitorEvidence
+          monitor={source.monitor}
+          sessionId={sessionId}
+          wire={listener}
+        />
+      )}
+      {isPattern && (
+        <>
+          <fieldset className="wiring-fieldset">
+            <legend className="wiring-sub">What to include</legend>
+            <div className="wiring-context-options">
+              {MONITOR_CONTEXT_KEYS.map((key) => {
+                const checked = included.includes(key);
+                return (
+                  <label key={key} className="wiring-check">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled || (checked && included.length === 1)}
+                      onChange={() =>
+                        update({
+                          monitorContext: MONITOR_CONTEXT_KEYS.filter((item) =>
+                            item === key ? !checked : included.includes(item),
+                          ),
+                        })
+                      }
+                    />
+                    {monitorContextLabels[key]}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+          <fieldset className="wiring-fieldset">
+            <legend className="wiring-sub">When to listen</legend>
+            <div className="wiring-seg">
+              <button
+                type="button"
+                disabled={disabled}
+                aria-pressed={!everyBar}
+                onClick={() => update({ monitorCadence: "changes" })}
+              >
+                Selected changes
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-pressed={everyBar}
+                onClick={() => update({ monitorCadence: "every-bar" })}
+              >
+                Every bar
+              </button>
+            </div>
+            {!everyBar &&
+              ALL_EPISODES.map((episode) => {
+                const checked = when.includes(episode);
+                return (
+                  <label key={episode} className="wiring-check">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={disabled || (checked && when.length === 1)}
+                      onChange={() => {
+                        const next = checked
+                          ? when.filter((value) => value !== episode)
+                          : ALL_EPISODES.filter(
+                              (value) =>
+                                value === episode || when.includes(value),
+                            );
+                        update({
+                          when:
+                            next.length === ALL_EPISODES.length ? null : next,
+                        });
+                      }}
+                    />
+                    {EPISODE_LABELS[episode]}
+                  </label>
+                );
+              })}
+          </fieldset>
+          {(everyBar || listener.responseMode === "automatic") && (
+            <p className="wiring-help">
+              Choosing both Every bar and Start a turn now can quickly use model
+              credits. Only the latest bar waits while the agent is busy.
+            </p>
+          )}
+        </>
+      )}
       <div>
         <div className="wiring-sub" id="wire-mode-label">
-          How to tell the agent
+          When to respond
         </div>
         <div
           className="wiring-seg"
@@ -1695,35 +2063,12 @@ function WirePanel({
             ↩ With my next message
           </button>
         </div>
+        {isPattern && everyBar && listener.responseMode === "next-prompt" && (
+          <p className="wiring-help">
+            Only the latest bar goes with your next message. No automatic turn.
+          </p>
+        )}
       </div>
-      {isPattern && (
-        <fieldset className="wiring-fieldset">
-          <legend className="wiring-sub">Tell it when</legend>
-          {ALL_EPISODES.map((episode) => {
-            const checked = when.includes(episode);
-            return (
-              <label key={episode} className="wiring-check">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={disabled || (checked && when.length === 1)}
-                  onChange={() => {
-                    const next = checked
-                      ? when.filter((value) => value !== episode)
-                      : ALL_EPISODES.filter(
-                          (value) => value === episode || when.includes(value),
-                        );
-                    update({
-                      when: next.length === ALL_EPISODES.length ? null : next,
-                    });
-                  }}
-                />
-                {EPISODE_LABELS[episode]}
-              </label>
-            );
-          })}
-        </fieldset>
-      )}
       <label className="wiring-field">
         <span className="wiring-sub">Appended prompt</span>
         <textarea
@@ -1970,13 +2315,11 @@ function TrackChips({
   tracks,
   chosen,
   liveTrackId,
-  disabledReason,
   onChoose,
 }: {
   tracks: readonly DesktopTrack[];
   chosen: string | undefined;
   liveTrackId: string | undefined;
-  disabledReason?: (track: DesktopTrack) => string | undefined;
   onChoose: (track: DesktopTrack) => void;
 }): React.JSX.Element {
   if (tracks.length === 0)
@@ -1984,7 +2327,6 @@ function TrackChips({
   return (
     <div className="wiring-tracks" role="group" aria-label="Track">
       {tracks.map((track) => {
-        const reason = disabledReason?.(track);
         return (
           <button
             key={track.id}
@@ -1992,11 +2334,9 @@ function TrackChips({
             className="wiring-track"
             style={{ "--c": track.color } as CSSProperties}
             aria-pressed={chosen === track.id}
-            disabled={reason !== undefined}
             onClick={() => onChoose(track)}
           >
             {track.name}
-            {reason && <span className="wiring-muted"> · {reason}</span>}
             {track.id === liveTrackId && (
               <span className="wiring-muted"> · ● in Live</span>
             )}
@@ -2009,26 +2349,19 @@ function TrackChips({
 
 function AddListenerPanel({
   snapshot,
-  monitors,
   onClose,
   onError,
 }: {
   snapshot: DesktopLiveSetSnapshot | undefined;
-  monitors: readonly DesktopMonitor[];
   onClose: () => void;
   onError: ReportError;
 }): React.JSX.Element {
   const liveSelection = useLiveSelection(onError);
   const liveTrack = selectionTrack(liveSelection, snapshot);
-  const taken = (track: DesktopTrack): string | undefined =>
-    monitors.some(({ trackReference }) => trackReference === track.id)
-      ? "has one"
-      : undefined;
   const [chosen, setChosen] = useState<string>();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (chosen === undefined && liveTrack && !taken(liveTrack))
-      setChosen(liveTrack.id);
+    if (chosen === undefined && liveTrack) setChosen(liveTrack.id);
     // Preselect the Live track once it is known.
   }, [liveTrack?.id]);
   return (
@@ -2043,7 +2376,6 @@ function AddListenerPanel({
         tracks={snapshot?.tracks ?? []}
         chosen={chosen}
         liveTrackId={liveTrack?.id}
-        disabledReason={taken}
         onChoose={(track) => setChosen(track.id)}
       />
       <details className="wiring-advanced">

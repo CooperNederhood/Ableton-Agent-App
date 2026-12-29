@@ -1,0 +1,367 @@
+import {
+  listeningColumnMeans,
+  listeningFeatureDefinition,
+  type ListeningFeature,
+} from "@ableton-agent/protocol";
+import type { DecisionConfiguration } from "@ableton-agent/agent-config/schemas";
+import type {
+  MonitoringBarFeatures,
+  MonitoringBarReport,
+} from "./monitoring-stream.js";
+
+type Policy = DecisionConfiguration["policy"];
+type Input = Policy["inputs"][number];
+type Values = readonly (number | null)[];
+export interface DecisionRequest {
+  model: DecisionConfiguration["model"];
+  state: string;
+  instructions: string;
+  criteria: Record<string, string>;
+}
+export interface DecisionProvider {
+  checkInstalled?(
+    model: DecisionConfiguration["model"],
+    signal: AbortSignal,
+  ): Promise<void>;
+  decide(
+    request: DecisionRequest,
+    signal: AbortSignal,
+  ): Promise<{
+    choice: string;
+    probabilities: Record<string, number>;
+  }>;
+}
+
+const ollama = "http://127.0.0.1:11439";
+export const ollamaDecisionProvider: DecisionProvider = {
+  async checkInstalled(model, signal) {
+    const response = await fetch(`${ollama}/api/tags`, {
+      signal,
+      redirect: "error",
+    });
+    if (!response.ok)
+      throw new Error(`Cannot list local Ollama models: ${response.status}`);
+    const tags: unknown = await response.json();
+    if (
+      !tags ||
+      typeof tags !== "object" ||
+      !("models" in tags) ||
+      !Array.isArray(tags.models) ||
+      !tags.models.some(
+        (item: unknown) =>
+          item !== null &&
+          typeof item === "object" &&
+          "name" in item &&
+          item.name === model,
+      )
+    )
+      throw new Error(`${model} is not installed on ${ollama}`);
+  },
+  async decide({ model, state, instructions, criteria }, signal) {
+    const response = await fetch(`${ollama}/v1/systemone`, {
+      method: "POST",
+      signal,
+      redirect: "error",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        state,
+        questions: { response: { type: "choice", instructions, criteria } },
+      }),
+    });
+    if (!response.ok)
+      throw new Error(
+        `Ollama ${model}: ${response.status} ${response.statusText}`,
+      );
+    const result: unknown = await response.json();
+    const field = (value: unknown, key: string): unknown =>
+      value && typeof value === "object" ? Reflect.get(value, key) : undefined;
+    const usage = field(result, "usage");
+    if (
+      ["truncated", "state_tokens_dropped", "collapsed_options"].some((key) =>
+        field(usage, key),
+      )
+    )
+      throw new Error(
+        "Ollama input too large: shorten the policy or select fewer measurements",
+      );
+    const answer = field(field(result, "answers"), "response");
+    const choice = field(answer, "choice");
+    if (typeof choice !== "string" || !Object.hasOwn(criteria, choice))
+      throw new Error("Ollama did not choose an offered response");
+    const probabilities: Record<string, number> = {};
+    for (const key of Object.keys(criteria)) {
+      const value = field(field(answer, "probabilities"), key);
+      if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        value < 0 ||
+        value > 1
+      )
+        throw new Error("Invalid Ollama choice probability");
+      probabilities[key] = value;
+    }
+    if (
+      Math.abs(Object.values(probabilities).reduce((a, b) => a + b, 0) - 1) >=
+      0.01
+    )
+      throw new Error("Invalid Ollama probability sum");
+    return { choice, probabilities };
+  },
+};
+
+function columns(input: Input) {
+  const { dimensions } = listeningFeatureDefinition(input.feature);
+  const indices = Array.from({ length: dimensions }, (_, i) => i);
+  if (input.channel === "all") return indices;
+  const side = input.channel === "left" ? 0 : 1;
+  if (input.feature === "stereo-bands-grid/v1")
+    return indices.filter((i) => i % 4 === side);
+  if (dimensions % 2 !== 0 || input.feature === "mid-side-grid/v1")
+    throw new Error(`${input.feature} requires channel all`);
+  return indices.filter((i) => Math.floor((2 * i) / dimensions) === side);
+}
+
+function projectionWindow(bars: number) {
+  if (bars === 1 || bars === 2 || bars === 4 || bars === 8) return bars;
+  throw new Error("Statistics and deviations require historyBars 1, 2, 4 or 8");
+}
+
+export function validatePolicy(scope: DecisionConfiguration, policy: Policy) {
+  const roles = new Set(scope.clips.map((c) => c.role));
+  if (
+    roles.size !== scope.clips.length ||
+    new Set(scope.clips.map((c) => c.sceneIndex)).size !== scope.clips.length ||
+    new Set(policy.choices).size !== policy.choices.length ||
+    policy.choices.some((role) => !roles.has(role))
+  )
+    throw new Error(
+      "Use distinct clip roles and slots, and only choices from the approved bank",
+    );
+  if (policy.trigger !== "bar" && !policy.events.length)
+    throw new Error("Select pattern events for this trigger");
+  if (
+    policy.trigger === "bar" &&
+    !policy.inputs.length &&
+    !policy.intensity &&
+    !policy.includePattern &&
+    !policy.liveEventIds?.length
+  )
+    throw new Error("Select bar measurements for a raw decision");
+  if (policy.intensity?.waitForPattern && policy.trigger === "bar")
+    throw new Error(
+      "Waiting for a pattern requires an event or combined trigger",
+    );
+  if (
+    policy.intensity?.bands.some((band) => !policy.choices.includes(band.role))
+  )
+    throw new Error(
+      "Intensity roles must be selected choices from the approved bank",
+    );
+  let values = 0;
+  for (const input of policy.inputs) {
+    const source = input.source ?? "history";
+    if (
+      source === "statistics" ||
+      source === "trends" ||
+      source === "deviations"
+    ) {
+      if (input.format !== "mean")
+        throw new Error(`Use format mean for ${source}`);
+      if (source !== "trends") projectionWindow(policy.historyBars);
+      values +=
+        columns(input).length *
+        (source === "statistics" ? 5 : source === "trends" ? 2 : 1);
+      continue;
+    }
+    const cells =
+      input.format === "values" &&
+      listeningFeatureDefinition(input.feature).grid
+        ? 16
+        : 1;
+    if (input.format === "change" && source === "current")
+      throw new Error("Select history or pattern to compare bars");
+    if (
+      input.format === "change" &&
+      source === "history" &&
+      policy.historyBars < 2
+    )
+      throw new Error("Change requires two bars");
+    values +=
+      columns(input).length *
+      cells *
+      (input.format !== "change" && source === "history"
+        ? policy.historyBars
+        : 1);
+  }
+  if (values > 128)
+    throw new Error(
+      "Select at most 128 numbers per decision; use means or a shorter window",
+    );
+}
+
+export function intensityCue(
+  intensity: NonNullable<Policy["intensity"]>,
+  features: readonly { type: string; values?: Values | null }[],
+) {
+  const attacks = features.find(
+    (f) => f.type === "attack-activity-grid/v1",
+  )?.values;
+  const levels = features.find((f) => f.type === "level-grid/v1")?.values;
+  const sum = (values: Values | null | undefined) =>
+    values?.length && !values.includes(null)
+      ? values.reduce<number>((total, value) => total + Number(value), 0)
+      : undefined;
+  const count = sum(attacks);
+  const total = sum(levels);
+  const level =
+    total !== undefined && levels ? total / levels.length : undefined;
+  const grid = attacks?.map((v) => (v === null ? "?" : v ? "X" : ".")).join("");
+  const role = intensity.bands.find(
+    (b) =>
+      (count !== undefined && count >= b.minAttacks) ||
+      (level !== undefined && level >= b.minLevel),
+  )?.role;
+  return `attacks ${count ?? "?"} ${grid ?? "?"}; mean RMS ${level === undefined ? "?" : Number(level.toPrecision(4))}; intensity match: ${role ?? "none"}`;
+}
+
+function project(input: Input, feature: ListeningFeature) {
+  const width = listeningFeatureDefinition(input.feature).dimensions;
+  const selected = columns(input);
+  if (input.format === "values")
+    return feature.values?.filter((_, i) => selected.includes(i % width));
+  const means = listeningColumnMeans(feature);
+  return selected.map((column) => means[column] ?? null);
+}
+
+function display(value: number | null | undefined) {
+  return value == null ? "?" : String(Number(value.toPrecision(4)));
+}
+
+export function decisionState(
+  policy: Policy,
+  latest: MonitoringBarReport,
+  playing: string | null,
+  dwell: number,
+  episodes: MonitoringBarReport["episodes"],
+) {
+  const { recent, reference } = latest.memory;
+  const state = [
+    `bar ${latest.bar}; current clip ${playing ?? "none"}; held ${dwell}; monitor ${latest.listenerId}; ? = unavailable`,
+  ];
+  if (
+    policy.trigger !== "bar" ||
+    policy.includePattern ||
+    policy.inputs.some((i) => i.source === "pattern")
+  ) {
+    const {
+      state: mode,
+      periodBars,
+      patternVersion,
+      lastDistance,
+    } = latest.snapshot;
+    const events = episodes.flatMap((event) =>
+      policy.events.some((e) => e === event.kind)
+        ? [
+            `${event.kind}@${event.kind === "fill" ? event.startBar : event.bar}`,
+          ]
+        : [],
+    );
+    state.push(
+      `${mode} period ${periodBars ?? "?"} version ${patternVersion} distance ${lastDistance?.toFixed(3) ?? "?"} ${events.join(" ")}`.trim(),
+    );
+    if (reference)
+      state.push(
+        `pattern reference v${reference.patternVersion} phase ${reference.phase}/${reference.periodBars} bar ${reference.expected.bar}`,
+      );
+  }
+  for (const input of policy.inputs) {
+    const source = input.source ?? "history";
+    const label = `${source} ${input.feature.split("/")[0]} ${input.channel}`;
+    const { units } = listeningFeatureDefinition(input.feature);
+    const { projection } = latest.snapshot;
+    if (source === "statistics") {
+      const window = projectionWindow(policy.historyBars);
+      const stats = projection.statistics[input.feature]?.[window];
+      const data = columns(input).map((i) => {
+        const s = stats?.[i];
+        return [s?.count, s?.mean, s?.min, s?.max, s?.variance]
+          .map(display)
+          .join(" ");
+      });
+      state.push(
+        `${label} ${window} bars (count mean min max variance; ${units}, variance ${units}²): ${data.join(" / ")}`,
+      );
+      continue;
+    }
+    if (source === "trends") {
+      const trends = projection.trends[input.feature];
+      const data = columns(input).map((i) => {
+        const trend = trends?.[i];
+        return `${display(trend?.delta)} ${display(trend?.run)}`;
+      });
+      state.push(`${label} (delta ${units}, run bars): ${data.join(" / ")}`);
+      continue;
+    }
+    if (source === "deviations") {
+      const window = projectionWindow(policy.historyBars);
+      const deviations = projection.deviations[input.feature]?.[window];
+      const data = columns(input).map((i) => display(deviations?.[i]));
+      state.push(
+        `${label} vs prior ${window}-bar mean ${units}: ${data.join(" ")}`,
+      );
+      continue;
+    }
+    const read = (bar?: MonitoringBarFeatures) => {
+      const feature = bar?.features.find((f) => f.type === input.feature);
+      return feature ? project(input, feature) : undefined;
+    };
+    let rows;
+    if (input.format === "change") {
+      const previous = read(
+        source === "pattern"
+          ? reference?.expected.features
+          : recent.at(-2)?.features,
+      );
+      rows = [
+        read(latest.measured)?.map((v, i) =>
+          v === null || previous?.[i] == null ? null : v - previous[i],
+        ),
+      ];
+    } else if (source === "history") {
+      rows = recent.slice(-policy.historyBars).map((bar) => read(bar.features));
+    } else {
+      rows = [
+        read(
+          source === "pattern" ? reference?.expected.features : latest.measured,
+        ),
+      ];
+    }
+    const data = rows
+      .map((row) => row?.map(display).join(" ") ?? "?")
+      .join(" / ");
+    state.push(`${label} ${input.format} ${units}: ${data}`);
+  }
+  if (policy.intensity)
+    state.push(intensityCue(policy.intensity, latest.measured?.features ?? []));
+  return state.join("\n");
+}
+
+export function decisionRequest(
+  scope: DecisionConfiguration,
+  policy: Policy,
+  state: string,
+): DecisionRequest {
+  const criteria: Record<string, string> = {
+    hold: "Stay silent or keep the current groove",
+  };
+  for (const clip of scope.clips)
+    if (policy.choices.includes(clip.role))
+      criteria[clip.role] = clip.description;
+  return {
+    model: scope.model,
+    instructions: policy.instructions,
+    criteria,
+    state,
+  };
+}

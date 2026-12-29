@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "protocolVersion": 15,
+  "protocolVersion": 16,
   "envelopes": {
     "message": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -8,7 +8,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 15 },
+            "protocolVersion": { "type": "number", "const": 16 },
             "kind": { "type": "string", "const": "request" },
             "requestId": {
               "type": "string",
@@ -39,7 +39,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 15 },
+            "protocolVersion": { "type": "number", "const": 16 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -72,7 +72,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 15 },
+            "protocolVersion": { "type": "number", "const": 16 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -122,7 +122,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 15 },
+            "protocolVersion": { "type": "number", "const": 16 },
             "kind": { "type": "string", "const": "event" },
             "event": { "type": "string", "minLength": 1 },
             "sequence": {
@@ -152,7 +152,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 15 },
+        "protocolVersion": { "type": "number", "const": 16 },
         "kind": { "type": "string", "const": "request" },
         "requestId": {
           "type": "string",
@@ -178,7 +178,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 15 },
+        "protocolVersion": { "type": "number", "const": 16 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -212,7 +212,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 15 },
+        "protocolVersion": { "type": "number", "const": 16 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -263,7 +263,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 15 },
+        "protocolVersion": { "type": "number", "const": 16 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "minLength": 1 },
         "sequence": {
@@ -285,7 +285,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 15 },
+        "protocolVersion": { "type": "number", "const": 16 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "const": "live_set.save_observed" },
         "sequence": {
@@ -402,7 +402,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "selectedProtocolVersion": { "type": "number", "const": 15 },
+          "selectedProtocolVersion": { "type": "number", "const": 16 },
           "liveVersion": { "type": "string", "minLength": 1 },
           "remoteScriptVersion": { "type": "string", "minLength": 1 },
           "liveSetId": { "type": "string", "minLength": 1 },
@@ -36185,6 +36185,43 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "jam": {
+            "type": "object",
+            "properties": {
+              "targetBeat": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "multipleOf": 4
+              },
+              "liveSetId": { "type": "string", "minLength": 1 },
+              "playingSlotIndex": {
+                "type": "integer",
+                "minimum": -2,
+                "maximum": 255
+              },
+              "tempo": { "type": "number", "exclusiveMinimum": 0 },
+              "playing": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  { "type": "null" }
+                ]
+              },
+              "clipName": { "type": "string", "minLength": 1 }
+            },
+            "required": [
+              "targetBeat",
+              "liveSetId",
+              "playingSlotIndex",
+              "tempo",
+              "playing",
+              "clipName"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -37059,7 +37096,7 @@
                 "pitch": { "type": "integer", "minimum": 0, "maximum": 127 },
                 "startTime": { "type": "number", "minimum": 0 },
                 "duration": { "type": "number", "exclusiveMinimum": 0 },
-                "velocity": { "type": "integer", "minimum": 1, "maximum": 127 },
+                "velocity": { "type": "number", "minimum": 0, "maximum": 127 },
                 "mute": { "default": false, "type": "boolean" }
               },
               "required": [
@@ -39826,8 +39863,8 @@
                             "exclusiveMinimum": 0
                           },
                           "velocity": {
-                            "type": "integer",
-                            "minimum": 1,
+                            "type": "number",
+                            "minimum": 0,
                             "maximum": 127
                           },
                           "mute": { "default": false, "type": "boolean" }
@@ -40073,6 +40110,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40143,6 +40181,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40504,6 +40543,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40704,6 +40744,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40904,6 +40945,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -41105,6 +41147,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },

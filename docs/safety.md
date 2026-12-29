@@ -68,6 +68,21 @@ If the sandbox is unavailable or the support check fails, the app fails closed:
 The support check is recorded as `agent.shell_sandbox.*` runtime events, and
 every shell decision records its policy stage and whether it was sandboxed.
 
+### Decision agents
+
+Live launches need explicit Desktop approval even with auto-approval enabled.
+The grant belongs to one decision agent and its controller in this session and Set.
+Only one agent can control a track. The grant covers the listed MIDI clips
+across transport stops and policy changes. Changing targets or adding clips
+requires fresh approval. Manual takeover, disconnection or revocation returns
+the agent to shadow: it can still decide, but cannot launch.
+Creating and editing clips uses normal edit approvals.
+The local model returns a role, never a tool call. The runtime maps that role
+back to an approved clip and Live checks playback, the target, recording,
+quantization and the beat window before firing. A late decision cannot restart
+stopped transport. Revoking in Wiring or deleting the agent does not recall
+an already accepted launch or stop a playing clip. Grants are not saved to disk.
+
 ## The checks, in order
 
 ```mermaid

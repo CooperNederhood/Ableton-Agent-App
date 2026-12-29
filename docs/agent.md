@@ -136,6 +136,22 @@ events or monitors an agent listens to; that is set per session in the
 **Wiring** view (see [live-events.md](live-events.md)). The schema is in
 `packages/agent-config/src/schemas.ts`.
 
+The main (Type 2) agent can also configure named local Type 1 decision agents in
+[Wiring](live-events.md#the-wiring-view). This is a constrained choice model,
+not a second chat session. Its controller sets standing instructions and a
+bank of named responses. Only the runtime can turn an offered response into
+an [authorized launch](safety.md#decision-agents).
+
+Each Monitor publishes one snapshot per bar. Two decision agents can read
+different [measurements](tools.md#decision-inputs) from that same snapshot without
+sharing launch permission. The trigger selects when to evaluate (every bar,
+selected pattern events, or both), not which measurements to send. A bar
+that also establishes a pattern triggers at most one evaluation per agent.
+While a model is busy, the newest pending bar replaces older evidence;
+selected events keep their original bar numbers. Inspect `snapshotId` on a
+decision to compare agents and `skippedBars` for missing or superseded bars
+since the last interruption.
+
 Key fields:
 
 - **`tools`** — tool names or operation IDs, with `*` wildcards

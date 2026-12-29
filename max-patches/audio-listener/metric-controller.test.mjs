@@ -96,7 +96,7 @@ async function controllerHarness({
   const launchBeat = session
     ? sessionLaunchBeat
     : (arrangementLaunchBeat ?? startBeat);
-  const stoppedBeat =
+  let stoppedBeat =
     observedStoppedBeat ??
     (session ? 2.059377861721612 : liveChosen ? 10.17 : startBeat);
   const endBeat = startBeat + (totalSamples * tempoBpm) / (sampleRate * 60);
@@ -127,6 +127,19 @@ async function controllerHarness({
       coordinates: "capture-local",
     },
     requestedMetrics,
+    ...(liveChosen
+      ? {
+          monitoringAlignment: {
+            version: 1,
+            coordinate: "transport-beats",
+            meter: { numerator: 4, denominator: 4 },
+            barOriginBeat: 0,
+            tempoBpm,
+            tempoEvidence: "message-rate-monitored-constant",
+            provenance: "capture-snapshot/v1",
+          },
+        }
+      : {}),
     ...(launchWaitMs === undefined ? {} : { launchWaitMs }),
     ...(requestedMetrics.includes("attacks")
       ? { attacks: { thresholdDb: 6, minSpacingSamples: 4800 } }
@@ -279,10 +292,11 @@ async function controllerHarness({
     sampleRate,
     24,
   ];
+  const spectrumSource = retainedNativeSpectrumSource({ stereo: true });
   const spectrumModel = spectrumEnabled
     ? genModel(
-        `${retainedNativeSpectrumSource({ stereo: true }).code}\nout41 = sourceClock;`,
-        41,
+        `${spectrumSource.code}\nout${spectrumSource.outputs + 1} = sourceClock;`,
+        spectrumSource.outputs + 1,
         sampleRate,
       )
     : null;
@@ -832,11 +846,16 @@ async function controllerHarness({
           unavailableSpectrum ? 0 : spectrumOutput[10],
         ]);
         for (let read = 0; read < spectrumReadsPerTick; read++)
-          spectrumIO.retainedSpectrumFrame(GENERATION, 7, [
-            spectrumOutput[40],
-            ...spectrumOutput.slice(11, 40),
-            spectrumOutput[40],
-          ]);
+          spectrumIO.retainedSpectrumFrame(
+            GENERATION,
+            7,
+            [
+              spectrumOutput.at(-1),
+              ...spectrumOutput.slice(11, 40),
+              spectrumOutput.at(-1),
+            ],
+            spectrumOutput.slice(40, -1),
+          );
       }
     }
     if (counter % 16 === 0 && polling) adapter.dispatch("metric_poll", []);
@@ -954,6 +973,13 @@ async function controllerHarness({
     launch,
     startPlayback() {
       playingOrigin = counter + 1;
+    },
+    seek(beat) {
+      stoppedBeat = beat;
+    },
+    cancelFromHost() {
+      bridgeClient.handleListenerControl(cancel);
+      controller.cancel(cancel);
     },
     stopPlayback({ atHeldVector = false } = {}) {
       if (atHeldVector) stopAtHeldVector = true;
@@ -2059,6 +2085,38 @@ const spectrumRetentionRejection = (code) => [
   ...emptyDiagnosticRow(-2),
 ];
 
+test("a failed FFT reader releases the remaining spectrum supports before playback ends", async () => {
+  const h = await controllerHarness({
+    spectrumEnabled: true,
+    runtimeBridge: true,
+    requestedMetrics: ["level", "spectral-centroid", "attacks"],
+    totalSamples: 48000 * 7,
+    deadlineMs: 20000,
+  });
+  h.launch();
+  await h.until(() => h.controller.snapshot().state === "capturing");
+  h.runtimeHarness.handlers.native_spectrum(
+    "native",
+    GENERATION,
+    ...spectrumRetentionRejection(5),
+  );
+  await untilAsync(
+    h,
+    () =>
+      h.results.some(
+        ({ payload }) =>
+          payload.metricChunk?.metric === "spectral-centroid" &&
+          payload.metricChunk.gaps.length,
+      ),
+    128,
+  );
+  assert.equal(h.controller.snapshot().state, "capturing");
+  await assertSpectrumOnlyFailed(
+    h,
+    "retention-rejection: upstream_invalid_owner_reset",
+  );
+});
+
 test("the first spectral reader rejection remains attributable after the routine progress budget is exhausted", async () => {
   const h = await controllerHarness({
     spectrumEnabled: true,
@@ -2298,6 +2356,102 @@ test("launch waits for a native clock at or beyond the observed DSP origin", asy
   assert.equal(stream.metric("level").status, "complete");
 });
 
+for (const observedStoppedBeat of [128.75, 423.5])
+  test(`stopped monitoring rewind from ${observedStoppedBeat} waits for a fresh Play`, async () => {
+    const h = await controllerHarness({
+      observedStoppedBeat,
+      arrangementLaunchBeat: 0,
+      liveChosen: true,
+    });
+    await h.until(() => h.replies.some((r) => r.payload.status === "ready"));
+    h.controller.arm(h.arm);
+    await h.until(() => h.replies.some((r) => r.payload.status === "armed"));
+    h.seek(0);
+    const at = h.counter;
+    await h.until(() => h.counter > at + 4800);
+    const evidence = h.results.find(
+      ({ payload }) =>
+        payload.nativeLifecycle?.reason === "native_stopped_reposition",
+    ).payload.nativeLifecycle.facts;
+    const values = evidence.map(({ actual }) => actual.value);
+    assert.deepEqual(values.slice(0, 2), [observedStoppedBeat, 0]);
+    assert.ok(values[3] > values[2]);
+    assert.equal(h.controller.snapshot().reason, null);
+    assert.equal(h.controller.snapshot().state, "armed");
+    h.startPlayback();
+    await h.until(() => h.controller.snapshot().state === "completed");
+    assert.equal(h.controller.snapshot().cleanup, "completed");
+    const stream = h.results.find(({ payload }) => payload.metricStream);
+    assert.equal(
+      h.codec.expandMetricRecordStreamAdmission(stream.payload.metricStream)
+        .geometry.startBeat,
+      0,
+    );
+  });
+
+for (const fault of ["counter", "playing seek"])
+  test(`monitoring rejects a regressed ${fault} and confirms cleanup`, async () => {
+    const h = await controllerHarness({
+      liveChosen: true,
+      totalSamples: 48000,
+    });
+    h.launch();
+    await h.until(() => h.results.some(({ payload }) => payload.nativeLaunch));
+    const row = [...h.controller.snapshot().launchClock];
+    row[4] = row[6] = fault === "counter" ? row[4] - 64 : h.counter + 64;
+    if (fault === "playing seek") row[1] = row[8] = 0;
+    assert.equal(
+      h.controller.receiveNative("clock", [
+        "native",
+        GENERATION,
+        "clock",
+        ...row,
+      ]),
+      false,
+    );
+    await h.until(() => h.controller.snapshot().state === "failed");
+    const snapshot = h.controller.snapshot();
+    assert.equal(snapshot.cleanup, "completed");
+    assert.equal(
+      snapshot.reason,
+      fault === "counter"
+        ? "metric_source_clock_regressed"
+        : "metric_source_transport_jump",
+    );
+    assert.deepEqual(snapshot.clockReadback, row);
+  });
+
+test("disarming an active monitoring stream confirms native cleanup before the cancel reply", async () => {
+  const h = await controllerHarness({
+    liveChosen: true,
+    melEnabled: true,
+    analyzerEnabled: true,
+    spectrumEnabled: true,
+    requestedMetrics: [
+      "level",
+      "spectral-centroid",
+      "attacks",
+      "mel-bands",
+      "pitch",
+      "spectral-shape",
+    ],
+    totalSamples: 48000,
+    sdkStreamBridge: true,
+    runtimeBridge: true,
+    streamSend: () => true,
+  });
+  h.launch();
+  await h.until(() => h.counter > 16000);
+  h.cancelFromHost();
+  await h.until(() =>
+    ["failed", "cancelled"].includes(h.controller.snapshot().state),
+  );
+  assert.equal(h.controller.snapshot().reason, null);
+  assert.equal(h.controller.snapshot().cleanup, "completed");
+  assert.equal(h.replies.at(-1).payload.status, "cancelled");
+  assert.equal(h.diagnosticWrites.at(-1).status, "cancelled");
+});
+
 test("an armed monitoring pass waits past 10 seconds for play", async () => {
   const h = await controllerHarness({ deadlineMs: 60000, launchWaitMs: 30000 });
   await h.until(() => h.replies.some((r) => r.payload.status === "ready"));
@@ -2344,6 +2498,30 @@ for (const [melEnabled, lateStopEvidenceSamples] of [
         ["metric_source_transport_stopped", "completed"],
       );
     });
+
+test("last subscriber leaving during transport Stop gets a cancel reply after cleanup", async () => {
+  const h = await controllerHarness({
+    lateStopEvidenceSamples: 4800,
+    melEnabled: true,
+    analyzerEnabled: true,
+    totalSamples: 48000,
+    requestedMetrics: ["level", "mel-bands", "pitch", "spectral-shape"],
+  });
+  h.launch();
+  await h.until(() => h.counter > 12000);
+  h.stopPlayback();
+  await h.until(
+    () => h.controller.snapshot().reason === "metric_source_transport_stopped",
+  );
+  assert.equal(h.controller.cancel(h.cancel), true);
+  await h.until(() =>
+    ["cancelled", "failed"].includes(h.controller.snapshot().state),
+  );
+  assert.equal(h.controller.snapshot().cleanup, "completed");
+  assert.equal(h.results.at(-1).payload.status, "cancelled");
+  assert.equal(h.replies.at(-1).payload.status, "cancelled");
+  assert.equal(h.replies.at(-1).control.requestId, h.cancel.requestId);
+});
 
 // Live run: a stop after 3207 mel frames sent source-identity evidence past
 // the old 30-second frame bound; cleanup never confirmed and the device
@@ -3557,6 +3735,28 @@ for (const [stoppedBeat, launchBeat] of [
     assert.ok(h.results.some(({ payload }) => payload.status === "completed"));
   });
 
+test("monitoring flushes before cleanup at the observed launch's first complete bar", async () => {
+  // Planned beat 10 has no full 4/4 bar in this pass. Live starts at beat 4.
+  const h = await controllerHarness({
+    arrangementLaunchBeat: 4,
+    liveChosen: true,
+    totalSamples: 120000,
+  });
+  h.launch();
+  const chunks = () =>
+    h.results.map(({ payload }) => payload.metricChunk).filter(Boolean);
+  await h.until(() => chunks().length >= 2);
+  assert.equal(h.controller.snapshot().state, "capturing");
+  assert.deepEqual(
+    chunks().map((chunk) => [chunk.metric, chunk.records.length]),
+    [
+      ["level", 17],
+      ["attacks", 20],
+    ],
+  );
+  await h.until(() => h.controller.snapshot().state === "completed");
+});
+
 for (const launchBeat of [4, 8])
   test(`Live-chosen Arrangement start at beat ${launchBeat} streams the beats Live actually played`, async () => {
     let descriptor,
@@ -3809,7 +4009,10 @@ for (const outcome of ["complete", "failed", "cancelled"]) {
   test(`controller transport prerequisite: FFT ${outcome} cleanup retains ownership until genuine disabled receipt`, () => {
     const source = retainedNativeSpectrumSource({ stereo: true });
     // Test-only tap of the executed counter; not a descriptor endpoint or JS clock.
-    const model = genModel(`${source.code}\nout41 = sourceClock;`, 41);
+    const model = genModel(
+      `${source.code}\nout${source.outputs + 1} = sourceClock;`,
+      source.outputs + 1,
+    );
     const packets = [];
     const controls = [];
     let counter = 65536;
@@ -3843,7 +4046,7 @@ for (const outcome of ["complete", "failed", "cancelled"]) {
       );
       counter++;
       page = output.slice(11, 40);
-      bank = [output[40], ...page, output[40]];
+      bank = [output.at(-1), ...page, output.at(-1)];
       return output;
     }
 

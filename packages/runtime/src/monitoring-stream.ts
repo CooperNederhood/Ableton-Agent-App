@@ -4,7 +4,9 @@ import {
   compareListeningFeatures,
   extractListeningFeatures,
   projectMetricFeatureSource,
-  segmentListeningObservation,
+  iterateListeningSegments,
+  listeningRow,
+  listeningWindows,
   type ListeningFeature,
   type ListeningFeatureSegment,
   type ListeningMusicalAlignment,
@@ -15,6 +17,7 @@ import {
   type MetricRecordStreamMetric,
   type MonitoringBar,
   type MonitoringEpisode,
+  type MonitoringMemory,
   type MonitoringObserver,
   type MonitoringObserverSnapshot,
   type PatternListen,
@@ -25,18 +28,6 @@ import type { MetricRecordStagedSink } from "./metric-record-ingestion.js";
 /** Monitoring compares bars by their normalized mel spectrum on a 16th grid. */
 export const MONITORING_FEATURE = "mel-grid/v1" as const;
 const MONITORING_FEATURE_METRIC = "mel-bands";
-
-/**
- * What a monitor measures: the metric families an explicit listen summarizes.
- * Pitch and spectral shape need the analyzer-timeline capability and are not
- * part of the summary, so monitors leave them out.
- */
-export const MONITORING_METRICS = [
-  "level",
-  "spectral-centroid",
-  "attacks",
-  "mel-bands",
-] as const satisfies readonly MetricRecordStreamMetric[];
 
 /** Every feature of one sealed bar, derived once when the bar seals. */
 export interface MonitoringBarFeatures {
@@ -122,28 +113,165 @@ export function summarizeMonitoringPattern(
 }
 
 /**
- * Bars in one armed pass: capped by the continuous listening window and by the
- * feature grid, which segments the whole pass into 16th cells up front. One
- * bar is reserved for a playhead that starts between grid lines.
+ * Reserve a segment for a playhead that starts between grid lines.
  */
-export function monitoringPassBars(tempoBpm: number, barBeats: number): number {
+export function monitoringPassBars(
+  tempoBpm: number,
+  barBeats: number,
+  requestedBars?: number,
+): number {
   const byTime = Math.floor(
     (MAX_CONTINUOUS_METRIC_LISTENING_SECONDS * tempoBpm) / 60 / barBeats,
   );
-  const byGrid =
-    Math.floor(LISTENING_FEATURE_LIMITS.cells / (barBeats * 4)) - 1;
-  return Math.max(1, Math.min(byTime, byGrid));
+  // The sink releases each sealed bar, so a full pass need not fit one grid.
+  return Math.max(
+    1,
+    Math.min(
+      byTime,
+      LISTENING_FEATURE_LIMITS.segments - 1,
+      requestedBars === undefined ? byTime : requestedBars + 1,
+    ),
+  );
 }
 
+type Row = ReturnType<typeof listeningRow>;
+const rows = new WeakMap<readonly ListeningFeature[], Row>();
+function row(features: readonly ListeningFeature[]) {
+  const cached = rows.get(features);
+  if (cached) return cached;
+  const result = listeningRow(features);
+  rows.set(features, result);
+  return result;
+}
+
+function freezeEvidence<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeEvidence(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+interface SnapshotInput extends MonitoringBarFeatures {
+  passId: string;
+  listenerId: string;
+  sequence: number;
+  bar?: number;
+  trackReference: string;
+  deviceReference: string;
+  sessionId?: string;
+  liveSetId?: string;
+  sealedAt?: number;
+  familyAt?: Record<string, number>;
+  gaps?: readonly string[];
+  prior?: readonly MonitoringBar<MonitoringBarFeatures>[];
+  reference?: MonitoringMemory<MonitoringBarFeatures>["reference"];
+  barsSinceChange?: number | null;
+  previousPattern?: readonly number[];
+}
+
+export function createMonitoringSnapshot(
+  state: MonitoringObserverSnapshot,
+  input: SnapshotInput,
+) {
+  const {
+    segment,
+    features,
+    reference,
+    prior = [],
+    familyAt = {},
+    sealedAt = performance.now(),
+  } = input;
+  const current = row(features);
+  const history = prior
+    .slice(-7)
+    .map((b) => ({ bar: b.bar, current: row(b.features.features) }));
+  const expected = reference
+    ? row(reference.expected.features.features)
+    : undefined;
+  const windows = listeningWindows(
+    current,
+    prior.map((b) => row(b.features.features)),
+    expected,
+  );
+  const quality = Object.fromEntries(
+    features.map((f) => [
+      f.type,
+      {
+        units: f.units,
+        status: f.status,
+        reason: f.reason,
+        channelReasons: f.channelReasons,
+        coveredSamples: f.coveredSamples,
+        expectedSamples: f.expectedSamples,
+        validValues: f.values?.filter((v) => v !== null).length ?? 0,
+      },
+    ]),
+  );
+  const projection = freezeEvidence({
+    current,
+    history: [...history, { bar: input.bar ?? state.lastBar, current }],
+    quality,
+    ...windows,
+    pattern: {
+      ...state,
+      phase: reference?.phase ?? null,
+      expectedBar: reference?.expected.bar ?? null,
+      referenceVersion: reference?.patternVersion ?? null,
+      distance: reference?.distance ?? null,
+      previousPattern: input.previousPattern ?? [],
+      barsSinceChange: input.barsSinceChange ?? null,
+    },
+  });
+  const slowest = Object.entries(familyAt).sort((a, b) => b[1] - a[1])[0];
+  return freezeEvidence({
+    ...state,
+    id: `${input.passId}:${input.listenerId}:${input.sequence}`,
+    passId: input.passId,
+    sequence: input.sequence,
+    listenerId: input.listenerId,
+    sessionId: input.sessionId,
+    liveSetId: input.liveSetId,
+    trackReference: input.trackReference,
+    deviceReference: input.deviceReference,
+    resolution: "bar" as const,
+    startBeat: segment.startBeat,
+    endBeat: segment.endBeat,
+    startSample: segment.startSample,
+    endSample: segment.endSample,
+    sampleRate: segment.sampleRate,
+    tempoBpm: segment.alignment?.tempoBpm,
+    meter: segment.alignment ? { ...segment.alignment.meter } : null,
+    familyAt,
+    slowestFamily: slowest?.[0] ?? null,
+    lastChunkAt: slowest?.[1] ?? null,
+    sealedAt,
+    gaps: input.gaps ?? [],
+    projection,
+    publishedAt: performance.now(),
+    publishedAtMs: Date.now(),
+  });
+}
+
+export type MonitoringSnapshot = ReturnType<typeof createMonitoringSnapshot>;
+
 export interface MonitoringBarReport {
+  readonly memory: MonitoringMemory<MonitoringBarFeatures>;
+  readonly measured?: MonitoringBarFeatures;
   readonly listenerId: string;
   readonly bar: number;
   readonly songBeat: number;
   readonly episodes: readonly MonitoringEpisode[];
-  readonly snapshot: MonitoringObserverSnapshot;
+  readonly snapshot: MonitoringSnapshot;
 }
 
 export interface MonitoringStreamSinkOptions {
+  readonly source: (listenerId: string) => {
+    trackReference: string;
+    deviceReference: string;
+    sessionId: string;
+    liveSetId?: string;
+  };
   readonly alignment: ListeningMusicalAlignment;
   readonly observer: (
     listenerId: string,
@@ -155,11 +283,16 @@ export interface MonitoringStreamSinkOptions {
 
 interface ListenerStream {
   readonly reference: MetricRecordStreamContextReference;
-  readonly bars: readonly ListeningFeatureSegment[];
-  next: number;
+  readonly bars: Generator<ListeningFeatureSegment>;
+  next: IteratorResult<ListeningFeatureSegment, void>;
   chunks: MetricRecordChunk[];
   /** How far each requested metric has arrived; a bar seals once all have. */
   readonly frontiers: Map<MetricRecordStreamMetric, number>;
+  readonly arrivals: Map<
+    MetricRecordStreamMetric,
+    { end: number; at: number }[]
+  >;
+  sequence: number;
 }
 
 /**
@@ -177,13 +310,24 @@ export function createMonitoringStreamSink(
 
   const seal = (listenerId: string, stream: ListenerStream, all: boolean) => {
     const observer = options.observer(listenerId);
-    while (stream.next < stream.bars.length) {
-      const segment = stream.bars[stream.next]!;
+    while (!stream.next.done) {
+      const segment = stream.next.value;
+      if (segment.kind !== "bar") {
+        stream.next = stream.bars.next();
+        continue;
+      }
       if (!all && Math.min(...stream.frontiers.values()) < segment.endSample)
         break;
-      stream.next++;
+      stream.next = stream.bars.next();
       const bar = Math.floor(segment.startBeat / barBeats + 1e-9) + 1;
       if (!observer) continue;
+      const sealedAt = performance.now();
+      const familyAt: Record<string, number> = {};
+      for (const [metric, arrivals] of stream.arrivals) {
+        while (arrivals.length && arrivals[0]!.end < segment.endSample)
+          arrivals.shift();
+        if (arrivals.length) familyAt[metric] = arrivals[0]!.at;
+      }
       const range = {
         startSample: segment.startSample,
         endSample: segment.endSample,
@@ -195,42 +339,72 @@ export function createMonitoringStreamSink(
         ].some(
           (support) =>
             support.startSample < range.endSample &&
-            support.endSample > range.startSample,
+            // An attack at the previous window's endpoint belongs to this bar.
+            support.endSample >= range.startSample,
         ),
       );
       // Bars are compared by mel bands, so only a mel gap breaks the pattern;
       // a gap in another metric leaves just that feature unavailable.
-      const gapped = relevant.some(
-        (chunk) =>
-          chunk.metric === MONITORING_FEATURE_METRIC &&
-          chunk.gaps.some(
-            (gap) =>
-              gap.support.startSample < range.endSample &&
-              gap.support.endSample > range.startSample,
+      const gaps = [
+        ...new Set(
+          relevant.flatMap((chunk) =>
+            chunk.gaps
+              .filter(
+                (gap) =>
+                  gap.support.startSample < range.endSample &&
+                  gap.support.endSample > range.startSample,
+              )
+              .map((gap) => `${chunk.metric}:${gap.reason}`),
           ),
+        ),
+      ];
+      const features = extractListeningFeatures(
+        projectMetricFeatureSource(stream.reference, relevant, range),
+        segment,
       );
-      const episodes = gapped
-        ? observer.interrupt("gap", bar)
-        : observer.observeBar({
+      const mel = features.find((f) => f.type === MONITORING_FEATURE);
+      const gapped =
+        gaps.some((g) => g.startsWith(`${MONITORING_FEATURE_METRIC}:`)) ||
+        (!mel?.values && mel?.reason !== "zero-norm");
+      const prior = gapped ? [] : observer.memory.recent;
+      const measured = gapped ? undefined : { segment, features };
+      const episodes = measured
+        ? observer.observeBar({
             bar,
             songBeat: segment.startBeat,
-            features: {
-              segment,
-              features: extractListeningFeatures(
-                projectMetricFeatureSource(stream.reference, relevant, range),
-                segment,
-              ),
-            },
-          });
-      options.onBar({
-        listenerId,
+            features: measured,
+          })
+        : observer.interrupt("gap", bar);
+      const memory = observer.memory;
+      const snapshot = createMonitoringSnapshot(observer.snapshot(), {
+        ...options.source(listenerId),
         bar,
-        songBeat: segment.startBeat,
-        episodes,
-        snapshot: observer.snapshot(),
+        listenerId,
+        passId: stream.reference.captureId,
+        sequence: ++stream.sequence,
+        segment,
+        features,
+        sealedAt,
+        familyAt,
+        gaps,
+        prior,
+        reference: memory.reference,
+        barsSinceChange: observer.barsSinceChange,
+        previousPattern: observer.previousPattern.map((b) => b.bar),
       });
+      options.onBar(
+        freezeEvidence({
+          memory,
+          ...(measured ? { measured } : {}),
+          listenerId,
+          bar,
+          songBeat: segment.startBeat,
+          episodes,
+          snapshot,
+        }),
+      );
     }
-    const keepFrom = stream.bars[stream.next]?.startSample;
+    const keepFrom = stream.next.value?.startSample;
     stream.chunks =
       keepFrom === undefined
         ? []
@@ -238,7 +412,7 @@ export function createMonitoringStreamSink(
             [
               ...chunk.records.map((record) => record.support.endSample),
               ...chunk.gaps.map((gap) => gap.support.endSample),
-            ].some((end) => end > keepFrom),
+            ].some((end) => end >= keepFrom),
           );
   };
 
@@ -252,14 +426,17 @@ export function createMonitoringStreamSink(
         descriptorDigest: "",
         descriptor: { ...descriptor, geometry },
       };
+      const bars = iterateListeningSegments(
+        projectMetricFeatureSource(reference, []),
+        options.alignment,
+      );
       streams.set(descriptor.ownership.listenerId, {
         reference,
-        bars: segmentListeningObservation(
-          projectMetricFeatureSource(reference, []),
-          options.alignment,
-        ).filter((segment) => segment.kind === "bar"),
-        next: 0,
+        bars,
+        next: bars.next(),
         chunks: [],
+        arrivals: new Map(),
+        sequence: 0,
         // A metric Live cannot measure never arrives; bars must not wait on it.
         frontiers: new Map(
           descriptor.algorithms
@@ -287,6 +464,9 @@ export function createMonitoringStreamSink(
       for (const gap of chunk.gaps)
         frontier = Math.max(frontier, gap.support.endSample);
       stream.frontiers.set(chunk.metric, frontier);
+      const arrivals = stream.arrivals.get(chunk.metric) ?? [];
+      arrivals.push({ end: frontier, at: performance.now() });
+      stream.arrivals.set(chunk.metric, arrivals);
       seal(listenerId, stream, false);
     },
     async finalize(manifest: MetricRecordStreamManifest) {

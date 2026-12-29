@@ -1154,6 +1154,11 @@ describe("desktop component interactions", () => {
       const agent = container.querySelector<HTMLElement>(
         `[data-agent-id="${agentId}"]`,
       )!;
+      const input = agent.querySelector(".wiring-port.in");
+      Object.defineProperty(document, "elementFromPoint", {
+        configurable: true,
+        value: () => input,
+      });
       const drop = async () => {
         await act(async () => {
           port.dispatchEvent(
@@ -1164,10 +1169,16 @@ describe("desktop component interactions", () => {
           );
         });
         await act(async () =>
-          agent.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+          port.dispatchEvent(
+            new MouseEvent("pointerup", { bubbles: true, clientX: 50 }),
+          ),
         );
       };
       await drop();
+      expect(requestSnapshot).toHaveBeenCalledOnce();
+      expect(requestSnapshot).toHaveBeenCalledWith("wiring");
+      expect(container.querySelector(".wiring-wires .pending")).not.toBeNull();
+      expect(container.textContent).toContain("Connecting…");
       await drop();
       await act(async () =>
         finishSnapshot({
@@ -1180,12 +1191,14 @@ describe("desktop component interactions", () => {
       expect(create.mock.calls[0]?.[0]).toMatchObject({
         target: { listenerId: "listener-1", deviceReference: "device-1" },
       });
+      expect(container.querySelector(".wiring-wires .pending")).toBeNull();
       expect(assignListener).toHaveBeenCalledExactlyOnceWith(
         agentId,
         "event-1",
         { enabled: true, responseMode: "next-prompt" },
       );
     } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
       window.desktop = previous;
     }
   });
@@ -3767,6 +3780,58 @@ describe("desktop component interactions", () => {
     });
     await render();
     expect(currentValue).toBe("line one\nline two");
+  });
+
+  it("adds Wiring beside Context without replacing it", async () => {
+    const state = rendererState();
+    state.sessions[0]!.activeAgents = [
+      activeAgent({ sdkSessionId: "sdk-current" }),
+    ];
+    state.snapshot = {
+      tracks: [{ id: "track-1", name: "Analog synth" }],
+    } as unknown as DesktopLiveSetSnapshot;
+    state.events = {
+      ...state.events,
+      monitors: {
+        ...state.events.monitors,
+        available: true,
+        listeners: [
+          {
+            listenerId: "listener-1",
+            deviceReference: "device-1",
+            trackReference: "track-1",
+            displayName: "Machine Listening",
+            ready: true,
+            connected: true,
+            armed: true,
+            pending: false,
+            state: "tracking",
+            periodBars: null,
+            lastBar: null,
+          },
+        ],
+      },
+    };
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("desktop", { monitors: { refresh } });
+    await act(async () =>
+      root.render(<Inspector state={state} dispatch={vi.fn()} />),
+    );
+    await clickAria(container, "Context");
+    expect(
+      container.querySelector('[role="tab"][aria-label="Wiring"]'),
+    ).toBeNull();
+    await clickAria(container, "Add inspector view");
+    await click(container, "Wiring");
+    const wiring = container.querySelector('[aria-label="Wiring inspector"]');
+    expect(wiring?.textContent).toContain("Analog synth");
+    expect(wiring?.textContent).toContain("Established");
+    expect(refresh).toHaveBeenCalledOnce();
+    await clickAria(container, "Context");
+    expect(
+      container.querySelector('[aria-label="Context inspector"]'),
+    ).not.toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it("shows reported context usage only for the matching SDK conversation", async () => {

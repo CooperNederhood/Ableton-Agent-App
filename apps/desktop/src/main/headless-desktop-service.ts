@@ -3213,11 +3213,15 @@ export class HeadlessDesktopService implements DesktopService {
    * Publishes the deterministic core snapshot before optional device reads,
    * while resolving callers with the final enriched snapshot on full success.
    */
-  public getSnapshot(): Promise<DesktopLiveSetSnapshot> {
+  public getSnapshot(purpose?: "wiring"): Promise<DesktopLiveSetSnapshot> {
     if (!this.#acceptingActions) {
       return Promise.reject(
         new Error("Desktop service is not accepting actions"),
       );
+    }
+    if (purpose === "wiring") {
+      // Read current track names without replacing the enriched workspace snapshot.
+      return this.#refreshSnapshot(false, "wiring");
     }
     if (this.#manualSnapshotCapture !== undefined) {
       return this.#manualSnapshotCapture;
@@ -3344,7 +3348,7 @@ export class HeadlessDesktopService implements DesktopService {
 
   async #refreshSnapshot(
     includeEnrichment: boolean,
-    trigger: "startup" | "manual" | "save",
+    trigger: "startup" | "manual" | "save" | "wiring",
   ): Promise<DesktopLiveSetSnapshot> {
     const refreshId = randomUUID();
     const startedAt = Date.now();
@@ -3371,6 +3375,7 @@ export class HeadlessDesktopService implements DesktopService {
     }
     const coreStartedAt = Date.now();
     const snapshot = await this.#application.inspectSession();
+    if (trigger === "wiring") return toDesktopSnapshot(snapshot, status);
     const capabilityDocument = await this.#application.getCapabilities();
     const capabilities = toDesktopCapabilities(capabilityDocument.capabilities);
     const identity = await this.#readLiveIdentity();
@@ -5985,9 +5990,12 @@ export class HeadlessDesktopService implements DesktopService {
   // user knows to reload it instead of seeing it silently vanish.
   #rememberLostMonitors(
     sessionId: string,
-    found: readonly { listenerId: string }[],
+    found: readonly { listenerId: string; deviceReference: string }[],
   ): void {
     const present = new Set(found.map(({ listenerId }) => listenerId));
+    const devices = new Set(
+      found.map(({ deviceReference }) => deviceReference),
+    );
     const previous =
       this.#lostMonitors.sessionId === sessionId
         ? [...this.#lostMonitors.listeners, ...this.#monitorListeners]
@@ -6007,7 +6015,7 @@ export class HeadlessDesktopService implements DesktopService {
       trackReference,
       displayName,
     } of previous)
-      if (!present.has(listenerId))
+      if (!present.has(listenerId) && !devices.has(deviceReference))
         lost.set(listenerId, {
           listenerId,
           deviceReference,
@@ -6145,7 +6153,7 @@ export class HeadlessDesktopService implements DesktopService {
     if (this.#lostMonitors.sessionId === this.#activeAppSessionId) {
       const shown = new Set(listeners.map(({ listenerId }) => listenerId));
       for (const listener of this.#lostMonitors.listeners)
-        if (!shown.has(listener.listenerId))
+        if (!tracks.has(listener.listenerId) && !shown.has(listener.listenerId))
           listeners.push({ ...listener, ready: false, connected: false });
     }
     return {

@@ -2569,7 +2569,7 @@ const appIpcSchemas = {
     response: z.array(z.string()),
   },
   "ableton:snapshot": {
-    request: z.object({}),
+    request: z.object({ purpose: z.literal("wiring").optional() }),
     response: liveSetSnapshotSchema,
   },
   "ableton:inspect-session-listening-source": {
@@ -3116,7 +3116,7 @@ export interface DesktopApi {
     connect(): Promise<DesktopConnectionStatus>;
     getStatus(): Promise<DesktopConnectionStatus>;
     getCapabilities(): Promise<string[]>;
-    requestSnapshot(): Promise<DesktopLiveSetSnapshot>;
+    requestSnapshot(purpose?: "wiring"): Promise<DesktopLiveSetSnapshot>;
     inspectSessionListeningSource(
       params: InspectSessionListeningSourceParams,
     ): Promise<InspectSessionListeningSourceResult>;

@@ -1,5 +1,5 @@
 export type InspectorModuleId =
-  "selection" | "plan" | "approval" | "artifact" | "context";
+  "selection" | "plan" | "approval" | "artifact" | "context" | "wiring";
 
 export interface InspectorPane {
   readonly id: string;
@@ -148,11 +148,13 @@ export function createInspectorLayout(
   available: readonly InspectorModuleId[],
 ): InspectorLayoutState {
   const modules = unique(available);
-  if (modules.length === 0) {
+  const tabs = modules.filter((id) => id !== "wiring");
+  const closed = modules.filter((id) => id === "wiring");
+  if (tabs.length === 0) {
     return {
       panes: [],
-      available: [],
-      closed: [],
+      available: modules,
+      closed,
       focusedPaneId: undefined,
       nextPaneId: 1,
     };
@@ -161,13 +163,13 @@ export function createInspectorLayout(
     panes: [
       {
         id: "inspector-pane-0",
-        tabs: modules,
-        activeTab: modules[0] as InspectorModuleId,
+        tabs,
+        activeTab: tabs[0] as InspectorModuleId,
         weight: 1,
       },
     ],
     available: modules,
-    closed: [],
+    closed,
     focusedPaneId: "inspector-pane-0",
     nextPaneId: 1,
   };

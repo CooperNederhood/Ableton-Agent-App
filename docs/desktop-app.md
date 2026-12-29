@@ -142,7 +142,9 @@ A few Workspace details worth knowing:
   start with the definition's default from Agents.
 - **Inspector.** Modular tabs for the current Selection, the session Plan,
   pending Approvals, memory or skill drafts to review, and Context. You can
-  reorder and split them. Context shows the selected conversation's latest
+  reorder and split them. Choose **+ → Wiring** to see each monitored track
+  and its current listening state without leaving the conversation.
+  Context shows the selected conversation's latest
   Copilot-reported token usage and limit. A segmented bar with matching colored
   labels separates system messages, tool definitions, and conversation, in that
   order; used tokens without a reported breakdown are neutral. It counts

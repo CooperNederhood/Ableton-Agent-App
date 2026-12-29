@@ -3813,13 +3813,15 @@ describe("desktop adapter over the shared application", () => {
     expect(await service.getLifecycleState()).toBe("stopped");
   });
 
-  it("persists explicit Refresh snapshots but not startup refreshes", async () => {
+  it("persists explicit Refresh snapshots but not startup or wiring reads", async () => {
     const save = vi.fn<LiveSetSnapshotHistoryRepository["save"]>(() =>
       Promise.resolve(),
     );
     const { service } = await harness({}, { snapshotHistory: { save } });
 
     await service.start();
+    const wiring = await service.getSnapshot("wiring");
+    expect(wiring.tracks.length).toBeGreaterThan(0);
     expect(save).not.toHaveBeenCalled();
 
     const snapshot = await service.getSnapshot();
@@ -6551,6 +6553,7 @@ describe("desktop adapter over the shared application", () => {
 
   it("keeps a listening device that dropped out visible as disconnected", async () => {
     let found = ["drums", "sibling"];
+    let trackReference = "drums-track";
     const monitors = {
       registry: {
         snapshot: () => ({
@@ -6567,7 +6570,7 @@ describe("desktop adapter over the shared application", () => {
         listeners: found.map((listenerId) => ({
           listenerId,
           instanceId: `${listenerId}-instance`,
-          trackReference: "drums-track",
+          trackReference,
           deviceReference: `${listenerId}-device`,
           displayName: "Machine Listening",
           capabilities: [],
@@ -6596,6 +6599,16 @@ describe("desktop adapter over the shared application", () => {
     expect((await service.refreshMonitors()).listeners).toMatchObject([
       { trackReference: "drums-track", connected: true, ready: true },
       { listenerId: "sibling", connected: true },
+    ]);
+    trackReference = "synth-track";
+    expect((await service.refreshMonitors()).listeners).toMatchObject([
+      { listenerId: "drums", trackReference, connected: true },
+      { listenerId: "sibling", trackReference, connected: true },
+    ]);
+    found = [];
+    expect((await service.refreshMonitors()).listeners).toMatchObject([
+      { listenerId: "drums", trackReference, connected: false },
+      { listenerId: "sibling", trackReference, connected: false },
     ]);
     await service.stop();
   });

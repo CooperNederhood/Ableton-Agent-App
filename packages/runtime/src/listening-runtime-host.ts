@@ -2189,7 +2189,7 @@ export function createListeningRuntimeHost(
         const startBeat = Math.floor(transport.currentBeat * 4) / 4;
         const firstBar = Math.ceil(startBeat / barBeats) * barBeats;
         const plan: MonitoringPassPlan = {
-          liveSetId:scope.liveSetId,
+          liveSetId: scope.liveSetId,
           startBeat,
           endBeat: Math.min(
             startBeat + passBars * barBeats,

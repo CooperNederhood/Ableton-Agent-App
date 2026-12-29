@@ -171,6 +171,69 @@ export function ArmAllButton({
   );
 }
 
+function MonitorList({
+  state,
+  action,
+}: {
+  state: DesktopState;
+  action?: (monitor: DesktopMonitor, name: string) => ReactNode;
+}): React.JSX.Element {
+  return (
+    <ul className="wiring-monitor-list" aria-label="Monitors">
+      {state.events.monitors.listeners.map((monitor) => {
+        const track = state.snapshot?.tracks.find(
+          ({ id }) => id === monitor.trackReference,
+        );
+        const name = track?.name ?? monitor.displayName;
+        return (
+          <li key={monitor.listenerId} style={trackColorStyle(track?.color)}>
+            <span className="wiring-grow">
+              <strong title={name}>{name}</strong>
+              <span className="wiring-muted">{monitorStateLabel(monitor)}</span>
+            </span>
+            {action?.(monitor, name)}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function WiringMonitors({
+  state,
+}: {
+  state: DesktopState;
+}): React.JSX.Element {
+  const { available, listeners } = state.events.monitors;
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!available) return;
+    let active = true;
+    setError(undefined);
+    void window.desktop.monitors.refresh().catch((cause: unknown) => {
+      if (active) setError(`Could not refresh monitors: ${String(cause)}`);
+    });
+    return () => {
+      active = false;
+    };
+  }, [available]);
+  return (
+    <section className="inspector-monitors">
+      <h3>Monitors</h3>
+      {available && error && <p role="alert">{error}</p>}
+      {!available ? (
+        <p>Connect Signature to Ableton Live to see monitors.</p>
+      ) : listeners.length ? (
+        <MonitorList state={state} />
+      ) : (
+        <p>
+          No monitors yet. Add a Machine Listening device to a track in Live.
+        </p>
+      )}
+    </section>
+  );
+}
+
 /** Toolbar split button: arm everything, or open the list to arm one. */
 export function MonitorArmMenu({
   state,
@@ -223,33 +286,19 @@ export function MonitorArmMenu({
       </button>
       {open && (
         <div className="wiring-arm-popover" role="dialog" aria-label="Monitors">
-          <ul>
-            {monitors.map((monitor) => {
-              const track = state.snapshot?.tracks.find(
-                ({ id }) => id === monitor.trackReference,
-              );
-              const listening = monitorListening(monitor);
-              return (
-                <li
-                  key={monitor.listenerId}
-                  style={trackColorStyle(track?.color)}
-                >
-                  <span className="wiring-grow">
-                    <strong>{track?.name ?? monitor.displayName}</strong>
-                    <span className="wiring-muted">
-                      {monitorStateLabel(monitor)}
-                    </span>
-                  </span>
-                  <ArmToggle
-                    listening={listening}
-                    label={track?.name ?? monitor.displayName}
-                    disabled={!sessionActive || busy || !monitor.ready}
-                    onToggle={() => setArmed(!listening, [monitor.listenerId])}
-                  />
-                </li>
-              );
-            })}
-          </ul>
+          <MonitorList
+            state={state}
+            action={(monitor, name) => (
+              <ArmToggle
+                listening={monitorListening(monitor)}
+                label={name}
+                disabled={!sessionActive || busy || !monitor.ready}
+                onToggle={() =>
+                  setArmed(!monitorListening(monitor), [monitor.listenerId])
+                }
+              />
+            )}
+          />
           <p className="wiring-muted">Agents can arm them too.</p>
           <button
             type="button"
@@ -560,16 +609,15 @@ export function WiringView({
   );
   const [filter, setFilter] = useState<Filter>("all");
   const [selection, setSelection] = useState<Selection | undefined>();
-  const [connecting, setConnecting] = useState<
-    { sourceId: string; pointer?: Point } | undefined
-  >();
+  const [connecting, setConnecting] = useState<{ sourceId: string }>();
+  const draftRef = useRef<SVGPathElement>(null);
   const dragStart = useRef<
-    { sourceId: string; x: number; y: number } | undefined
+    { sourceId: string; pointerId: number; x: number; y: number } | undefined
   >(undefined);
   const dragged = useRef(false);
   // A drop can reach connect twice (pointerup and the agent's click); a
   // second run would create a duplicate event before state catches up.
-  const connectingSources = useRef(new Set<string>());
+  const [pending, setPending] = useState(new Map<string, string>());
   const stageRef = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState<{
     outs: Record<string, Point>;
@@ -649,14 +697,19 @@ export function WiringView({
     return () => observer.disconnect();
   }, [layoutKey]);
 
+  const cancelDrag = (): void => {
+    dragStart.current = undefined;
+    draftRef.current?.removeAttribute("d");
+    setConnecting(undefined);
+  };
+
   useEffect(() => {
-    if (!connecting) return;
     const cancel = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setConnecting(undefined);
+      if (event.key === "Escape") cancelDrag();
     };
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
-  }, [connecting]);
+  }, []);
 
   const connect = async (sourceId: string, agentId: string): Promise<void> => {
     setConnecting(undefined);
@@ -682,14 +735,14 @@ export function WiringView({
       setSelection({ kind: "wire", sourceId, agentId });
       return;
     }
-    if (connectingSources.current.has(sourceId)) return;
-    connectingSources.current.add(sourceId);
+    if (pending.has(sourceId)) return;
+    setPending((current) => new Map(current).set(sourceId, agentId));
     try {
       let eventId = source.event?.definition.id;
       if (eventId === undefined && source.kind === "monitor") {
         // Track names change in Live (loading a kit renames the track), so
         // aim the event with a fresh read rather than the cached snapshot.
-        const snapshot = await window.desktop.ableton.requestSnapshot();
+        const snapshot = await window.desktop.ableton.requestSnapshot("wiring");
         const track = snapshot.tracks.find(
           ({ id }) => id === source.monitor.trackReference,
         );
@@ -720,7 +773,11 @@ export function WiringView({
     } catch (error) {
       onError(error, "Could not connect");
     } finally {
-      connectingSources.current.delete(sourceId);
+      setPending((current) => {
+        const next = new Map(current);
+        next.delete(sourceId);
+        return next;
+      });
     }
   };
 
@@ -733,36 +790,41 @@ export function WiringView({
 
   const onStagePointerMove = (event: React.PointerEvent): void => {
     const start = dragStart.current;
-    if (!start) return;
+    if (!start || start.pointerId !== event.pointerId) return;
+    if (
+      !dragged.current &&
+      Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4
+    )
+      return;
+    if (!dragged.current) {
+      dragged.current = true;
+      setConnecting({ sourceId: start.sourceId });
+    }
+    // Move only the preview, not the entire graph, on each pointer sample.
+    const from = geometry.outs[start.sourceId];
+    const pointer = pointerAt(event);
+    if (from && pointer)
+      draftRef.current?.setAttribute("d", wirePath(from, pointer));
+  };
+
+  const release = (event: React.PointerEvent): void => {
+    const start = dragStart.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    dragStart.current = undefined;
     if (
       !dragged.current &&
       Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4
     )
       return;
     dragged.current = true;
-    const pointer = pointerAt(event);
-    setConnecting(
-      pointer
-        ? { sourceId: start.sourceId, pointer }
-        : { sourceId: start.sourceId },
-    );
+    cancelDrag();
+    // Capture keeps pointerup on the source, even over a different node.
+    const target = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>("[data-agent-id]");
+    if (target?.dataset.agentId && stageRef.current?.contains(target))
+      void connect(start.sourceId, target.dataset.agentId);
   };
-
-  useEffect(() => {
-    const release = (event: PointerEvent): void => {
-      const start = dragStart.current;
-      dragStart.current = undefined;
-      if (!start || !dragged.current) return;
-      const target = (event.target as Element | null)?.closest?.(
-        "[data-agent-id]",
-      );
-      const agentId = target?.getAttribute("data-agent-id");
-      if (agentId) void connect(start.sourceId, agentId);
-      else setConnecting(undefined);
-    };
-    window.addEventListener("pointerup", release);
-    return () => window.removeEventListener("pointerup", release);
-  });
 
   const outPort = (source: Source): React.JSX.Element => (
     <button
@@ -771,10 +833,13 @@ export function WiringView({
       data-port-out={source.id}
       aria-label={`Connect ${source.name} to an agent`}
       aria-pressed={connecting?.sourceId === source.id}
-      disabled={!sessionActive}
+      disabled={!sessionActive || pending.has(source.id)}
       onPointerDown={(event) => {
+        if (event.button !== 0 || dragStart.current) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
         dragged.current = false;
         dragStart.current = {
+          pointerId: event.pointerId,
           sourceId: source.id,
           x: event.clientX,
           y: event.clientY,
@@ -782,7 +847,7 @@ export function WiringView({
       }}
       onClick={(event) => {
         event.stopPropagation();
-        if (dragged.current) {
+        if (dragged.current && event.detail !== 0) {
           dragged.current = false;
           return;
         }
@@ -806,7 +871,6 @@ export function WiringView({
       : undefined;
   const isSelectedWire = (wire: Wire): boolean => wire === selectedWire;
 
-  const draftFrom = connecting && geometry.outs[connecting.sourceId];
   const decisionLines = decisionWires.flatMap(
     ({ source, agentInstanceId, agentId, name }) => {
       const from = geometry.outs[source.id];
@@ -924,6 +988,11 @@ export function WiringView({
             className="wiring-stage"
             ref={stageRef}
             onPointerMove={onStagePointerMove}
+            onPointerUp={release}
+            onLostPointerCapture={(event) => {
+              if (dragStart.current?.pointerId === event.pointerId)
+                cancelDrag();
+            }}
           >
             <svg className="wiring-wires" aria-hidden="true">
               {decisionLines.map(({ key, from, to, selected, open }) => (
@@ -959,12 +1028,18 @@ export function WiringView({
                   </g>
                 );
               })}
-              {draftFrom && connecting.pointer && (
-                <path
-                  className="line draft"
-                  d={wirePath(draftFrom, connecting.pointer)}
-                />
-              )}
+              {[...pending].map(([sourceId, agentId]) => {
+                const from = geometry.outs[sourceId];
+                const to = geometry.ins[agentId];
+                return from && to ? (
+                  <path
+                    key={sourceId}
+                    className="line draft pending"
+                    d={wirePath(from, to)}
+                  />
+                ) : null;
+              })}
+              <path ref={draftRef} className="line draft" />
             </svg>
             <div className="wiring-column sources">
               <h3 className="wiring-colhead">Monitors</h3>
@@ -1172,7 +1247,9 @@ export function WiringView({
           <p className="wiring-hint" role="status">
             {connecting
               ? "Click an agent to connect · Esc to cancel"
-              : "Drag from a source's ● to an agent to connect · Click a wire to edit it"}
+              : pending.size > 0
+                ? "Connecting…"
+                : "Drag from a source's ● to an agent to connect · Click a wire to edit it"}
           </p>
         </div>
         <aside className="wiring-inspector" aria-label="Wiring details">
@@ -1323,7 +1400,6 @@ function AgentNode({
       style={{ "--node-color": color } as CSSProperties}
       data-agent-id={agent.id}
     >
-      <span className="wiring-port in" data-port-in={agent.id} />
       <div className="wiring-type">
         <Icon name="agent" /> Agent
       </div>
@@ -1337,6 +1413,7 @@ function AgentNode({
           onClick();
         }}
       >
+        <span className="wiring-port in" data-port-in={agent.id} />
         <span className="wiring-agent-head">
           <span className="wiring-node-name" title={agent.label}>
             {agent.label}

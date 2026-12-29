@@ -24,6 +24,7 @@ export type AutoApprovedAgentInstanceIds =
   ReadonlySet<string> | (() => ReadonlySet<string>);
 
 interface PendingApproval {
+  readonly explicit: boolean;
   readonly attribution: ApprovalAttribution;
   readonly resolve: (approved: boolean) => void;
 }
@@ -73,13 +74,16 @@ export function toDesktopApproval(
     title: sanitizePersistedText(request.metadata.title).slice(0, 256),
     risk,
     summary:
-      name === "ableton_listening" && action === "play-scene-and-listen"
-        ? "Fires the selected Scene once and measures the requested tracks together. Stops transport on release only while the scene playback is still owned."
-        : sessionLaunch
-          ? "Launches the selected Session clip and starts transport. Playback stays running after completion, failure or cancellation; other selected Session sources may resume. Cancel stops capture only and cannot retract an accepted launch."
-          : sanitizePersistedText(
-              `The agent requested ${request.metadata.title} (${request.metadata.risk}, ${request.metadata.duration} operation).`,
-            ).slice(0, 512),
+      name === "ableton_decision_agents" &&
+      action === "grant-decision-agent-actions"
+        ? "Allow this decision agent to launch only the listed MIDI clips while you play, including after transport stops and restarts in this session. Revoke in Wiring; playing and queued clips are unaffected."
+        : name === "ableton_listening" && action === "play-scene-and-listen"
+          ? "Fires the selected Scene once and measures the requested tracks together. Stops transport on release only while the scene playback is still owned."
+          : sessionLaunch
+            ? "Launches the selected Session clip and starts transport. Playback stays running after completion, failure or cancellation; other selected Session sources may resume. Cancel stops capture only and cannot retract an accepted launch."
+            : sanitizePersistedText(
+                `The agent requested ${request.metadata.title} (${request.metadata.risk}, ${request.metadata.duration} operation).`,
+              ).slice(0, 512),
     changes: Object.entries(args).map(([name, value]) =>
       `${name}: ${JSON.stringify(value)}`.slice(0, 4_096),
     ),
@@ -136,6 +140,11 @@ export class ApprovalCoordinator {
     }
     const id = randomUUID();
     const approval = toDesktopApproval(id, request);
+    const explicit =
+      request.metadata.name === "ableton_decision_agents" &&
+      request.arguments.action === "grant-decision-agent-actions";
+    if (explicit && !approval.tool?.argumentsComplete)
+      return Promise.resolve(false);
     const attribution: ApprovalAttribution = {
       ...(request.agentInstanceId === undefined
         ? {}
@@ -169,7 +178,7 @@ export class ApprovalCoordinator {
       return Promise.resolve(false);
     }
     return new Promise<boolean>((resolve) => {
-      this.#pending.set(id, { attribution, resolve });
+      this.#pending.set(id, { attribution, resolve, explicit });
     });
   }
 
@@ -203,6 +212,7 @@ export class ApprovalCoordinator {
     let resolved = 0;
     for (const [id, pending] of [...this.#pending]) {
       const agentInstanceId = pending.attribution.agentInstanceId;
+      if (approved && pending.explicit) continue;
       if (
         agentInstanceId === undefined ||
         !agentInstanceIds.has(agentInstanceId)
@@ -223,6 +233,7 @@ export class ApprovalCoordinator {
 
   public resolveAll(approved: boolean): void {
     for (const [id, pending] of [...this.#pending]) {
+      if (approved && pending.explicit) continue;
       this.#pending.delete(id);
       pending.resolve(approved);
     }
@@ -230,6 +241,9 @@ export class ApprovalCoordinator {
 }
 
 export class ApprovalPolicyController {
+  public get permitsDecisions(): boolean {
+    return this.#policy !== "never";
+  }
   #policy: DesktopPreferences["approvalPolicy"];
   #autoApprovedAgentInstanceIds: AutoApprovedAgentInstanceIds;
 
@@ -245,8 +259,13 @@ export class ApprovalPolicyController {
   public readonly request = (
     request: ToolApprovalRequest,
   ): Promise<boolean> => {
-    if (this.#policy === "approve-all") return Promise.resolve(true);
     if (this.#policy === "never") return Promise.resolve(false);
+    if (
+      request.metadata.name === "ableton_decision_agents" &&
+      request.arguments.action === "grant-decision-agent-actions"
+    )
+      return this.approvals.request(request);
+    if (this.#policy === "approve-all") return Promise.resolve(true);
     if (
       request.agentInstanceId !== undefined &&
       this.#getAutoApprovedAgentInstanceIds().has(request.agentInstanceId)

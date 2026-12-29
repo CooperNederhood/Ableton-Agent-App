@@ -56,9 +56,14 @@ import {
   abletonCompatibilityAliases,
   abletonToolMetadata,
   abletonToolOperationPatterns,
+  resolveAbletonToolMetadata,
   type SetHistoryQueryService,
   type ToolApprovalRequest,
 } from "@ableton-agent/tools";
+import {
+  decisionOperationSchema,
+  type DecisionOperation,
+} from "@ableton-agent/agent-config/schemas";
 
 import {
   preferencesSchema,
@@ -927,6 +932,89 @@ export async function createDesktopComposition(
       : new SqliteMcQuizStore(options.storage.quizHistoryPath));
   const artifactAuthoring = agentCatalog.artifactAuthoring;
   let memoryAutoApprovedAgentIds: ReadonlySet<string> = new Set();
+  async function requestToolApproval(
+    request: ToolApprovalRequest,
+  ): Promise<boolean> {
+    if (
+      request.metadata.name !== "ableton_decision_agents" ||
+      request.arguments.action !== "grant-decision-agent-actions"
+    )
+      return approvalPolicy.request(request);
+    const scope = decisionOperationSchema.parse(request.arguments);
+    const decisions = listeningHost?.monitors?.decisions;
+    const sessionId = serviceRef.current?.activeSessionId;
+    const agentId = request.agentInstanceId;
+    if (
+      !decisions ||
+      !sessionId ||
+      !agentId ||
+      scope.action !== "grant-decision-agent-actions" ||
+      !approvalPolicy.permitsDecisions
+    )
+      return false;
+    const session = await serviceRef.current?.getSessionForContext(sessionId);
+    if (
+      !session?.liveSetId ||
+      !session.activeAgents.some((agent) => agent.id === agentId)
+    )
+      return false;
+    return decisions.authorize(
+      { sessionId, liveSetId: session.liveSetId, agentId },
+      scope,
+      async ({ name, track, clips }) =>
+        (await approvalPolicy.request({
+          ...request,
+          arguments: {
+            ...request.arguments,
+            name,
+            track,
+            clips,
+          },
+        })) &&
+        serviceRef.current?.activeSessionId === sessionId &&
+        approvalPolicy.permitsDecisions,
+    );
+  }
+  async function controlDecision(
+    sessionId: string,
+    agentInstanceId: string,
+    operation: DecisionOperation,
+  ) {
+    const host = listeningHost;
+    if (!host?.resolveListeningOperation || !host.executeListeningOperation)
+      throw new Error("Decision runtime unavailable");
+    const context = {
+      sessionId,
+      agentId: agentInstanceId,
+      trace: {
+        traceId: randomUUID(),
+        correlationId: randomUUID(),
+        causationId: randomUUID(),
+      },
+    };
+    const resolved = await host.resolveListeningOperation(operation, context);
+    if (resolved.action === "grant-decision-agent-actions") {
+      const metadata = resolveAbletonToolMetadata(
+        "ableton_decision_agents",
+        resolved,
+      );
+      if (
+        !metadata ||
+        !(await requestToolApproval({
+          metadata,
+          agentInstanceId,
+          arguments: resolved,
+          trace: context.trace,
+        }))
+      )
+        throw new Error("Session launch permission was not granted");
+    }
+    if (serviceRef.current?.activeSessionId !== sessionId)
+      throw new Error("Session changed");
+    const result = await host.executeListeningOperation(resolved, context);
+    if (!("agents" in result)) throw new Error("Missing decision status");
+    return { agents: result.agents, availableEvents: result.availableEvents };
+  }
   const runtimeOptions = {
     ableton: {
       port,
@@ -997,8 +1085,7 @@ export async function createDesktopComposition(
             },
           }),
     },
-    requestToolApproval: (request: ToolApprovalRequest) =>
-      approvalPolicy.request(request),
+    requestToolApproval,
     askForReadApproval: approvalPolicy.askForReads,
     ...(journalHost.journal === undefined
       ? {}
@@ -1107,6 +1194,7 @@ export async function createDesktopComposition(
     agentCatalog,
     signals: runtime.signals,
     liveEvents: runtime.liveEvents,
+    controlDecision,
     ...(listeningHost?.monitors === undefined
       ? {}
       : { monitors: listeningHost.monitors }),

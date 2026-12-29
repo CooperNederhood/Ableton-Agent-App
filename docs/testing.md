@@ -214,6 +214,75 @@ reporting cache usage, `notFullyCached` can still include shared prefixes.
 Process CPU and RSS are samples, not total accelerator usage. Live bar progress
 confirms monitoring load, not glitch-free audio or subjective musical quality.
 
+### Session drummer in isolated Live
+
+Build the local macOS arm64 package and install the matching Remote Script.
+The runner stages the listener from the package under `release/`. Run the dedicated
+Ollama server above with `tev1:4b` installed. Quit Live first.
+
+```sh
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/jam-live.mjs
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/jam-live.mjs --launch
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/jam-live.mjs --launch --long
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/jam-live.mjs --launch --soak
+```
+
+The first run is shadow-only. `--launch` grants the isolated controller
+permission for the two fixture clips only. Launch runs stop a previous Session clip,
+rearm and check actual Session launches against the playhead. They then
+check fresh decisions across Stop, rewind and Play without reapproval,
+revoke permission and deny a replacement clip. `--soak` checks both Monitors
+and fresh decisions beyond bar 120 at 150 BPM. It does not cross the native pass limit.
+The runner, not the decision agent, limits the duration. `--long`
+runs for 64 bars at 100 BPM and checks the switch to a busier groove when
+Operator adds offbeats at bar 25, without a policy revision. Short runs
+change the brief during playback. All use a runner-owned copy of
+`monitoring-patterns` and read back two new MIDI patterns on a disposable
+MIDI track. The track has no instrument: this checks MIDI and
+timing, not the sound of a kit. See `.test-artifacts/jam/` for decisions and
+playing/queued samples. These runtime checks do not exercise SDK approval.
+
+#### Local Arrangement timing
+
+Quit Live and Signature first. Use the same installed integrations and local
+Ollama server as above. Supply the original, unmodified `system-one-failures.als`
+attachment (verified by SHA-256); do not add it or its samples to the repository.
+
+```sh
+TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/jam-live.mjs --launch --arrangement /absolute/path/to/system-one-failures.als
+```
+
+The runner checks the 60 installed Core Library samples and stages separate
+copies under `.test-artifacts/jam/<run>/` with the packaged listener on synth.
+`--launch` permits the test agent to launch only Embers, Pocket and Overdrive
+on the 909 track. The controlled provider selects Embers, Pocket, Embers,
+Pocket from completed bars in each eight-bar section. The second pass uses
+`tev1:4b` with only current mean linear RMS and attack activity: follow the
+synth's intensity, from quiet sustained through moderate to loud rapid;
+hold for silence or when the groove fits. No schedule or intensity cue is
+supplied to the model. Both use the normal scheduler and launch checks.
+
+Read `controlled/receipt.json` and `model/receipt.json`. Entry is separate;
+the denominator is always three changes (beats 32, 64, 96). Wall time uses
+interpolated monotonic playhead reads at each change and Live-confirmed clip
+start, not the confirmation poll, nominal tempo or audible onset. Entry uses
+the Play request interval for beat zero. Bounds span the outer request times;
+gaps over 500 ms or bounds straddling 2,000 ms are uncertain. Missing or
+discontinuous timing is unavailable. `stages` separates the observation bar,
+delivery, backlog, inspection, inference, dispatch and quantization. The
+first completed bar already consumes the one-bar goal. A remaining budget
+under 1,200 ms before the quarter-beat safety margin reserves another bar.
+Latency and model choices are observations, not pass criteria.
+
+### Monitoring endurance
+
+With Live and Signature closed and the current integrations installed, run
+`TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/monitoring-live.mjs`.
+Each run arms Operator in a fresh fixture copy, waits 31 seconds before Play,
+then loops a changing four-bar phrase for 256 bars at 120 or 150 BPM. Check
+`.test-artifacts/monitoring/` for bar order, feature availability and the
+verified capture outcome. A missing pitch estimate is not a missing frame.
+
 ### Orchestra group capability check
 
 The opt-in `orchestra-group-glue-compressor` capability check needs a private

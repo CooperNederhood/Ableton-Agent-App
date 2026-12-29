@@ -4,9 +4,8 @@ A **Live Event** is a watch on one thing in Ableton Live, such as "the Filter
 Cutoff knob on the Bass track" or "which clip is playing on the Drums track".
 When it changes, the Remote Script sends an event, and the app passes it to
 any agents that listen to that event. This lets agents react to what you do in
-Live without needing a Max for Live device. (**Max for Live** is Ableton's
-system for building custom devices; the app uses Max for Live devices for
-[Outputs and listening](listening.md), but not for Live Events.)
+Live without needing a Max for Live device. Monitor wires are the exception:
+they share the audio measured by a [Machine Listening device](listening.md).
 
 ## Live Events vs. Outputs
 
@@ -36,6 +35,8 @@ There are five kinds today:
 
 The first four come from LOM listeners in the Remote Script. Pattern events
 come from the app's monitoring loop instead ([Listening](listening.md)).
+The loop also publishes a snapshot for each completed bar. This is not a
+pattern change: a steady loop can produce many bars without a new event.
 
 **Continuous** sources can fire many times a second, so only the latest value
 matters. **Discrete** sources are transitions, so every one is kept in order.
@@ -50,10 +51,14 @@ Two records describe Live Events. Both are in
   by name plus occurrence (for example "the 2nd track named `Bass`"), because
   LOM object references don't survive a Live restart. Parameter events also
   have an `observationPolicy` (a minimum change size and a throttle).
+  Pattern events additionally bind `listenerId` and `deviceReference`.
+  A sibling on the same track or a replacement in the same slot cannot
+  inherit the wire. Reconnect the wire if Live assigns a new device identity.
 - **`AgentEventListener`**: one agent's interest in one event. It has a
   `responseMode` (`automatic` or `next-prompt`), an optional message prefix,
-  and optional prepared-context settings. Listeners live on each active agent
-  instance, and can also be part of an agent definition.
+  and optional prepared-context settings. Monitor wires also have a cadence
+  (`monitorCadence`), a list of fields (`monitorContext`) and an optional
+  change filter (`when`). These settings belong to the active agent instance.
 
 One definition can have any number of listeners. Fan-out happens in the app;
 Live gets only one LOM listener per event, however many agents listen.
@@ -177,8 +182,54 @@ and the application runs it with `enqueueLiveEventTurn` in
 ## The Wiring view
 
 The Desktop **Wiring** tab (`apps/desktop/src/renderer/WiringView.tsx`) is a
-node graph. Sources sit on the left, active agents on the right, and a wire is
-one `AgentEventListener`.
+node graph. Sources sit on the left and active agents on the right.
+For chat agents a wire is one `AgentEventListener`.
+
+### Monitor wires
+
+Click a wire to configure three independent choices:
+
+1. **What to include** selects this bar (the default), recent bars, pattern,
+   statistics, trends, deviations or measurement quality. All wires read the
+   same snapshot; choosing more fields does not add captures.
+2. **When to listen** defaults to selected changes. Choose which pattern
+   changes count, or opt into every completed bar. Switching back restores
+   the change filter. A bar containing a change does not trigger one wire twice.
+3. **When to respond** defaults to your next message. Only a solid wire starts
+   a turn automatically. Automatic turns every bar can use credits quickly;
+   they do not grant additional permissions.
+
+| Listen for | Start a turn now (solid) | With my next message (dashed) |
+| --- | --- | --- |
+| Selected changes | Queue matching changes in order | Keep ordered changes until acknowledged |
+| Every bar | Start when idle; replace a pending bar while busy | Keep only the latest bar; never start a turn |
+
+For example, a producer can react to fills while a coach waits for a question
+with the latest trends. Both use the same monitor. A change carries evidence
+from the bar that caused it, not a later bar. The session saves wire settings,
+not pending bar context.
+
+The inspector shows the latest completed bar, its age since publication,
+and coverage (ready measurements out of the total). Skipped bars count
+replaced pending bars for that consumer. **Advanced** shows snapshot IDs
+and timing. The inspector reads the selected monitor's in-memory state;
+it does not rediscover devices or refresh the whole session on each bar.
+
+### Decision agents
+
+A [Type 1 decision agent](listening.md#decision-agents) reads selected features
+from a Monitor's current bar and its built-in State Machine. Statistics,
+trends and deviations use the mean format. Statistics and deviations use the
+chosen history window of 1, 2, 4 or 8 bars. Each device has
+its own memory, even on the same track. Choosing more inputs does not create
+more captures. Live Events add the latest observed values to the next
+decision; they do not launch a chat turn or change the decision clock.
+Disabled or unresolved sources supply no current evidence.
+The controlling agent's session stores named definitions and wires, not
+decisions or permissions. Reopening restores the wires but never starts
+playback or authorizes a launch.
+
+### Graph controls
 
 - **Sources** come in two shapes so they are easy to tell apart. A
   **monitor** card (wave icon, ARMED/OFF toggle, track colour strip) is a
@@ -188,9 +239,8 @@ one `AgentEventListener`.
   agents are hidden; **Add agent…** starts one.
 - **Wires** are solid for automatic ("Start a turn now") and dashed for next
   prompt ("With my next message"). Drag from a source's port to an agent to
-  connect. Clicking a wire's badge opens it in the inspector: mode, which
-  changes to tell it about (monitors), the appended prompt (the listener's
-  `messagePrefix`), and prepared context under **Advanced**.
+  connect. Clicking a wire's badge also lets you edit the appended prompt
+  (the listener's `messagePrefix`) and prepared context under **Advanced**.
 - **Add listener…** loads the Machine Listening device from the User Library
   onto the end of a track's chain (`packages/runtime/src/listener-device.ts`). **Add event…** watches a clip change or a
   knob. The knob search matches every word against track, device and
@@ -198,11 +248,11 @@ one `AgentEventListener`.
   only, and hides unnamed macros and on/off switches until asked.
 - **Arm all** (also in the top bar) arms every monitor; each monitor card has
   its own toggle. Agents can still arm monitors with tool calls; both paths
-  share one set of armed tracks ([Listening](listening.md)).
+  share one set of armed devices ([Listening](listening.md)).
 - **History** searches the local event journal. You can follow an
   occurrence's trace through fan-out and delivery to each agent.
 
-Wiring is the only place agents are connected to events and monitors.
+Wiring shows connections made by the musician or the controlling agent.
 Agent definitions don't carry connections; an agent starts with none when it
 is added to a session.
 

@@ -33,6 +33,32 @@ function fixture(jsarguments) {
   return { context, controls, events, prepare };
 }
 
+test("Monitoring's stopped wait does not consume the 64-bar capture or disable the watchdog", () => {
+  const { context, controls, events } = fixture(["audio_listener_guard.js", 5]);
+  context.native_watchdog_context(
+    a,
+    "trace",
+    "correlation",
+    "cause",
+    128000,
+    31000,
+  );
+  context.begin(a);
+  context.arm(a, 1);
+  const advance = (ms) => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 250) {
+      context.heartbeat();
+      context.check();
+    }
+  };
+  advance(31000);
+  advance(128000);
+  assert.deepEqual(controls, []);
+  advance(20000);
+  assert.deepEqual(controls, [[2, "stop", a]]);
+  assert.equal(events.at(-1).reason, "native_total_timeout");
+});
+
 test("explicit v2 constructor covers 30-second audio plus setup/post stages but expires at a fixed 60 seconds", () => {
   const { context, controls, events, prepare } = fixture([
     "audio_listener_guard.js",

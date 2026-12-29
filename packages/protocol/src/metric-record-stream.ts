@@ -232,6 +232,34 @@ export type MetricRecordStreamDescriptor = z.infer<
   typeof metricRecordStreamDescriptorSchema
 >;
 
+export function freezeEvidence<T>(value: T): Readonly<T> {
+  if (value !== null && typeof value === "object") {
+    Object.values(value).forEach(freezeEvidence);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// Only private, validated snapshots can reuse a digest. Raw callers can
+// mutate even a shallow-frozen object's nested geometry or records.
+type PreparedEvidence = { digest?: Promise<string> };
+const preparedDescriptors = new WeakMap<
+  MetricRecordStreamDescriptor,
+  PreparedEvidence
+>();
+const preparedChunks = new WeakMap<MetricRecordChunk, PreparedEvidence>();
+
+export function prepareMetricRecordStreamDescriptor(
+  input: MetricRecordStreamDescriptor,
+) {
+  if (preparedDescriptors.has(input)) return input;
+  const descriptor = freezeEvidence(
+    metricRecordStreamDescriptorSchema.parse(input),
+  );
+  preparedDescriptors.set(descriptor, {});
+  return descriptor;
+}
+
 const { rows: _summaryRows, ...summaryGeometry } =
   metricContinuousListeningGeometrySchema.shape;
 void _summaryRows;
@@ -280,7 +308,7 @@ export type MetricRecordStreamAdmission = z.infer<
 export function compactMetricRecordStreamDescriptor(
   input: MetricRecordStreamDescriptor,
 ): MetricRecordStreamAdmission {
-  const descriptor = metricRecordStreamDescriptorSchema.parse(input);
+  const descriptor = prepareMetricRecordStreamDescriptor(input);
   const g = descriptor.geometry;
   return metricRecordStreamAdmissionSchema.parse({
     ...descriptor,
@@ -301,7 +329,7 @@ export function expandMetricRecordStreamAdmission(
   input: MetricRecordStreamAdmission,
 ): MetricRecordStreamDescriptor {
   const admission = metricRecordStreamAdmissionSchema.parse(input);
-  return metricRecordStreamDescriptorSchema.parse({
+  return prepareMetricRecordStreamDescriptor({
     ...admission,
     schema: "metric-record-stream/v1",
     geometry: createContinuousMetricListeningGeometry(admission.geometry),
@@ -763,15 +791,36 @@ export async function metricRecordDigest(value: unknown): Promise<string> {
 export async function metricRecordStreamDescriptorDigest(
   input: MetricRecordStreamDescriptor,
 ): Promise<string> {
-  return metricRecordDigest(metricRecordStreamDescriptorSchema.parse(input));
+  const descriptor = prepareMetricRecordStreamDescriptor(input);
+  return (preparedDescriptors.get(descriptor)!.digest ??=
+    metricRecordDigest(descriptor));
+}
+
+function chunkDigest({ digest: _digest, ...body }: MetricRecordChunk) {
+  void _digest;
+  return metricRecordDigest(body);
+}
+
+export function prepareMetricRecordChunk(input: MetricRecordChunk) {
+  if (preparedChunks.has(input)) return input;
+  const chunk = freezeEvidence(metricRecordChunkSchema.parse(input));
+  preparedChunks.set(chunk, {});
+  return chunk;
+}
+
+export async function createMetricRecordChunk(input: MetricRecordChunk) {
+  const chunk = metricRecordChunkSchema.parse(input);
+  const digest = chunkDigest(chunk);
+  chunk.digest = await digest;
+  preparedChunks.set(chunk, { digest });
+  return freezeEvidence(chunk);
 }
 
 export async function metricRecordChunkDigest(
   input: MetricRecordChunk,
 ): Promise<string> {
-  const body: Partial<MetricRecordChunk> = metricRecordChunkSchema.parse(input);
-  delete body.digest;
-  return metricRecordDigest(body);
+  const chunk = prepareMetricRecordChunk(input);
+  return (preparedChunks.get(chunk)!.digest ??= chunkDigest(chunk));
 }
 
 export function encodeMetricRecordChunk(input: MetricRecordChunk): string {
@@ -794,7 +843,7 @@ export function parseMetricRecordChunkWire(
 export async function createMetricRecordStreamState(
   input: MetricRecordStreamDescriptor,
 ): Promise<MetricRecordStreamState> {
-  const descriptor = metricRecordStreamDescriptorSchema.parse(input);
+  const descriptor = prepareMetricRecordStreamDescriptor(input);
   const descriptorDigest = await metricRecordStreamDescriptorDigest(descriptor);
   return metricRecordStreamStateSchema.parse({
     schema: "metric-record-stream-state/v1",
@@ -962,9 +1011,9 @@ export async function acceptMetricRecordChunk(
   rawState: MetricRecordStreamState,
   rawChunk: MetricRecordChunk,
 ): Promise<MetricRecordStreamState> {
-  const descriptor = metricRecordStreamDescriptorSchema.parse(rawDescriptor);
+  const descriptor = prepareMetricRecordStreamDescriptor(rawDescriptor);
   const state = metricRecordStreamStateSchema.parse(rawState);
-  const chunk = metricRecordChunkSchema.parse(rawChunk);
+  const chunk = prepareMetricRecordChunk(rawChunk);
   const descriptorDigest = await metricRecordStreamDescriptorDigest(descriptor);
   const previous = state.metrics.find((item) => item.metric === chunk.metric);
   if (
@@ -1121,7 +1170,7 @@ export async function verifyMetricRecordStreamManifest(
   rawState: MetricRecordStreamState,
   rawManifest: MetricRecordStreamManifest,
 ): Promise<MetricRecordStreamManifest> {
-  const descriptor = metricRecordStreamDescriptorSchema.parse(rawDescriptor);
+  const descriptor = prepareMetricRecordStreamDescriptor(rawDescriptor);
   const state = metricRecordStreamStateSchema.parse(rawState);
   const manifest = metricRecordStreamManifestSchema.parse(rawManifest);
   const digest = await metricRecordStreamDescriptorDigest(descriptor);

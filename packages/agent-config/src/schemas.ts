@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import {
+  listeningFeatureTypeSchema,
+  trackTargetSchema,
   liveEventIdSchema,
   liveEventInitialStateSchema,
   liveEventInvalidationSchema,
@@ -211,12 +213,34 @@ export const liveEventDefinitionSchema = z.discriminatedUnion("kind", [
     ...liveEventDefinitionBase,
     kind: z.literal("track.pattern_changed"),
     classification: z.literal("discrete"),
-    target: trackEventTargetSchema,
+    target: trackEventTargetSchema.extend({
+      listenerId: z.string().min(1).max(256),
+      deviceReference: z.string().min(1).max(256),
+    }),
     resolution: liveEventResolutionSchema.optional(),
     initialState: patternInitialStateSchema.optional(),
   }),
 ]);
 export type LiveEventDefinition = z.infer<typeof liveEventDefinitionSchema>;
+
+export const MONITOR_CONTEXT_KEYS = [
+  "current",
+  "history",
+  "pattern",
+  "statistics",
+  "trends",
+  "deviations",
+  "quality",
+] as const;
+export const DEFAULT_MONITOR_CONTEXT = ["current"] as const;
+export const monitorBarTriggerStateSchema = z.object({
+  kind: z.literal("monitor.bar"),
+  state: z.object({
+    bar: z.number().int(),
+    snapshotId: z.string().min(1),
+    passId: z.string().min(1),
+  }),
+});
 
 export const agentEventListenerSchema = z.object({
   id: agentEventListenerIdSchema,
@@ -232,6 +256,12 @@ export const agentEventListenerSchema = z.object({
   preparedContext: preparedContextConfigurationSchema.optional(),
   /** Monitor episodes that wake this listener; omitted means every change. */
   when: z.array(monitoringEpisodeKindSchema).min(1).max(5).optional(),
+  monitorCadence: z.enum(["changes", "every-bar"]).optional(),
+  monitorContext: z
+    .array(z.enum(MONITOR_CONTEXT_KEYS))
+    .min(1)
+    .max(MONITOR_CONTEXT_KEYS.length)
+    .optional(),
 });
 export type AgentEventListener = z.infer<typeof agentEventListenerSchema>;
 
@@ -464,3 +494,175 @@ export const activeAgentInstanceSchema = z.object({
   modified: z.boolean(),
 });
 export type ActiveAgentInstance = z.infer<typeof activeAgentInstanceSchema>;
+
+const decisionId = z.string().min(1).max(256);
+const role = z
+  .string()
+  .regex(/^[a-z][a-z0-9_-]{0,23}$/)
+  .refine((value) => value !== "hold");
+const decisionPolicy = z.strictObject({
+  instructions: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1200)
+    .describe(
+      "Explain the selected measurements and how to choose hold or a clip role. Include short contrasting examples.",
+    ),
+  trigger: z.enum(["bar", "event", "both"]),
+  includePattern: z.boolean().optional(),
+  liveEventIds: z.array(liveEventIdSchema).max(8).optional(),
+  events: z
+    .array(z.enum(["pattern-established", "pattern-changed", "fill"]))
+    .max(3),
+  inputs: z
+    .array(
+      z.strictObject({
+        feature: listeningFeatureTypeSchema,
+        source: z
+          .enum([
+            "current",
+            "history",
+            "pattern",
+            "statistics",
+            "trends",
+            "deviations",
+          ])
+          .optional()
+          .describe(
+            "Defaults to history. Use format mean for statistics, trends and deviations; statistics and deviations require historyBars 1, 2, 4 or 8.",
+          ),
+        channel: z.enum(["all", "left", "right"]),
+        format: z.enum(["values", "mean", "change"]),
+      }),
+    )
+    .max(8),
+  historyBars: z.number().int().min(1).max(8).default(4),
+  minDwellBars: z.number().int().min(1).max(32).default(1),
+  choices: z.array(role).min(1).max(8),
+  intensity: z
+    .strictObject({
+      waitForPattern: z
+        .boolean()
+        .describe(
+          "Wait for tracking before first entry. Use false for free playing.",
+        ),
+      bands: z
+        .array(
+          z.strictObject({
+            role,
+            minAttacks: z.number().int().positive(),
+            minLevel: z.number().positive(),
+          }),
+        )
+        .min(1)
+        .max(8)
+        .describe(
+          "Highest intensity first. The first matching attack count OR mean linear RMS suggests a role. The model can still choose any delegated role or hold.",
+        ),
+    })
+    .optional()
+    .describe(
+      "Use for following or complementing intensity. Includes attack positions and level without extra inputs. Assign roles in reverse for complementary playing.",
+    ),
+});
+const identity = { agentId: z.string().uuid() };
+const revision = { ...identity, expectedVersion: z.number().int().positive() };
+export const decisionConfigurationSchema = z.strictObject({
+  name: z.string().trim().min(1).max(64),
+  listenerId: decisionId,
+  sourceDeviceReference: decisionId.describe(
+    "Copy deviceReference from the selected Monitor. A replacement at the same path is not the same source.",
+  ),
+  sourceTrackReference: z.string().uuid(),
+  track: trackTargetSchema.strict(),
+  clips: z
+    .array(
+      z.strictObject({
+        role,
+        description: z.string().trim().min(1).max(128),
+        sceneIndex: z.number().int().nonnegative(),
+        expectedClipName: z.string().trim().min(1).max(128),
+        expectedClipReference: z.string().uuid(),
+      }),
+    )
+    .min(1)
+    .max(8),
+  model: z.enum(["tev1:0.8b", "tev1:4b", "d1:2b"]).default("tev1:0.8b"),
+  policy: decisionPolicy,
+});
+export type DecisionConfiguration = z.infer<typeof decisionConfigurationSchema>;
+export const decisionOperations = [
+  z.strictObject({
+    action: z.literal("create-decision-agent"),
+    configuration: decisionConfigurationSchema,
+  }),
+  z.strictObject({
+    action: z.literal("update-decision-agent"),
+    ...revision,
+    changes: decisionConfigurationSchema.partial().extend({
+      model: decisionConfigurationSchema.shape.model.removeDefault().optional(),
+    }),
+  }),
+  z.strictObject({ action: z.literal("inspect-decision-agent"), ...identity }),
+  z.strictObject({ action: z.literal("list-decision-agents") }),
+  z.strictObject({ action: z.literal("delete-decision-agent"), ...revision }),
+  z.strictObject({
+    action: z.literal("grant-decision-agent-actions"),
+    ...revision,
+  }),
+  z.strictObject({
+    action: z.literal("revoke-decision-agent-actions"),
+    ...revision,
+  }),
+] as const;
+export const decisionOperationSchema = z.discriminatedUnion(
+  "action",
+  decisionOperations,
+);
+export type DecisionOperation = z.infer<typeof decisionOperationSchema>;
+export const decisionViewSchema = z.strictObject({
+  configuration: decisionConfigurationSchema,
+  ...identity,
+  granted: z.boolean(),
+  status: z.enum(["waiting", "listening", "reconnecting", "blocked"]),
+  version: z.number().int(),
+  playing: decisionId.nullable(),
+  queued: decisionId.nullable(),
+  skippedBars: z.number().int().nonnegative(),
+  reason: z.string().optional(),
+  decisions: z
+    .array(
+      z.strictObject({
+        bar: z.number(),
+        snapshotId: z.string(),
+        targetBeat: z.number(),
+        version: z.number(),
+        input: z.string(),
+        choice: z.string().optional(),
+        outcome: z.string(),
+        elapsedMs: z.number(),
+        observedBeat: z.number().optional(),
+        dispatchBeat: z.number().optional(),
+        passId: z.string().optional(),
+        songBeat: z.number().optional(),
+        sealedAt: z.number().optional(),
+        inspectionAt: z.number().optional(),
+        inspectedAt: z.number().optional(),
+        dispatchAt: z.number().optional(),
+        acceptedAt: z.number().optional(),
+        inferenceStartMs: z.number().optional(),
+        inferenceMs: z.number().optional(),
+        probabilities: z.record(z.string(), z.number()).optional(),
+      }),
+    )
+    .max(8),
+});
+export type DecisionView = z.infer<typeof decisionViewSchema>;
+export const decisionResultSchema = z.strictObject({
+  agents: z.array(decisionViewSchema),
+  availableEvents: z.array(
+    z.object({ id: liveEventIdSchema, name: z.string(), kind: z.string() }),
+  ),
+});
+export type DecisionResult = z.infer<typeof decisionResultSchema>;

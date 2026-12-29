@@ -310,7 +310,7 @@ test("running clock acquisition cannot reuse a previous owner's tempo", () => {
   );
 });
 
-const evidenceRow = (bank) => [...bank.slice(1, 17), ...bank.slice(-5, -1)];
+const evidenceRow = (bank) => [...bank.slice(1, 17), ...bank.slice(26, 30)];
 
 function deliverOne(f) {
   f.advance();
@@ -650,7 +650,7 @@ test("actual Max FFT selector discards torn readout and recovers with the execut
   c.begin(GENERATION, EPOCH, 48000);
   const row = f.advance();
   const torn = [...row];
-  torn[30] += 64;
+  torn[torn.length - 1] += 64;
   const controlCount = controls.length;
   assert.equal(c.spectrum_measurement_frame(...torn), false);
   assert.equal(c.nativeIO.spectrumInputFailure, false);
@@ -953,6 +953,89 @@ test("stale generations are ignored, same-generation epoch forgery is fatal, and
   assert.equal(f.io.spectrumCleanupEvidence(OTHER, EPOCH + 1), false);
 });
 
+test("the old FFT request with the next payload waits for a coherent page before ACK", () => {
+  const f = spectrumFixture();
+  f.begin();
+  f.advance();
+  f.poll();
+  f.poll();
+  const second = f.advance();
+  f.poll();
+  assert.equal(f.poll(), true);
+  const third = f.advance();
+  const torn = [...third];
+  for (const i of [3, 5, 26, 28]) torn[i] = second[i];
+  const controls = f.controls.length;
+  assert.equal(f.poll(torn), false);
+  assert.equal(f.controls.length, controls);
+  assert.equal(f.io.retentionReader.stats().state, "started");
+  // Live also advanced only the payload's duplicated sample bounds.
+  const split = [...torn];
+  for (const i of [6, 7, 11, 12, 13]) split[i] = second[i];
+  assert.equal(f.poll(split), false);
+  assert.equal(f.controls.length, controls);
+  assert.equal(f.io.retentionReader.stats().state, "started");
+  assert.equal(f.poll(third), false);
+  assert.deepEqual(f.controls.at(-1), ["measurementAcknowledged", 2]);
+  assert.equal(f.poll(third), true);
+  assert.deepEqual(
+    f.packets.filter((p) => p[2] === "spectrum").map((p) => p[7]),
+    [67584, 69632, 71680],
+  );
+});
+
+test("a new FFT header over the previous hop's samples cannot settle or release a slot", () => {
+  const f = spectrumFixture();
+  f.begin();
+  const first = f.advance();
+  f.poll();
+  assert.equal(f.poll(), true);
+  const second = f.advance();
+  const torn = [...second];
+  for (const i of [6, 7, ...Array.from({ length: 15 }, (_, j) => j + 11)])
+    torn[i] = first[i];
+  f.poll(torn);
+  f.poll(torn);
+  assert.equal(f.io.retentionReader.stats().accepted, 1);
+  assert.equal(f.controls.at(-1)[0], "measurementReadSequence");
+  assert.equal(f.poll(second), false);
+  assert.equal(f.poll(second), true);
+  assert.deepEqual(
+    f.packets.filter((p) => p[2] === "spectrum").map((p) => p[7]),
+    [67584, 69632],
+  );
+});
+
+test("a torn FFT successor is requested separately, never acknowledged with its predecessor", () => {
+  const { f, context: c, packets, controls } = classicFixture();
+  c.begin(GENERATION, EPOCH, 48000);
+  for (let frame = 0; frame < 2; frame++) {
+    const bank = f.advance();
+    c.spectrum_measurement_frame(...bank);
+    c.spectrum_measurement_frame(...bank);
+  }
+  f.advance();
+  const pair = f.advance();
+  const torn = [...pair];
+  torn[torn.length - 2] = 0;
+  assert.equal(c.spectrum_measurement_frame(...pair), false);
+  assert.equal(c.spectrum_measurement_frame(...torn), true);
+  assert.deepEqual(controls.at(-1), ["measurementReadSequence", 4]);
+  const retry = f.advance();
+  assert.equal(c.spectrum_measurement_frame(...retry), false);
+  assert.deepEqual(controls.at(-1), ["measurementAcknowledged", 3]);
+  assert.equal(c.spectrum_measurement_frame(...retry), true);
+  assert.deepEqual(controls.at(-1), ["measurementReadSequence", 6]);
+  assert.deepEqual(
+    packets
+      .filter((p) => p[2] === "spectrum-json")
+      .map((p) => JSON.parse(p[3])[4]),
+    [67584, 69632, 71680, 73728, 75776],
+  );
+  c.spectrum_measurement_frame(...f.advance());
+  assert.deepEqual(controls.at(-1), ["measurementAcknowledged", 5]);
+});
+
 test("overflow is a failed FFT family, but actual cleared FIFO still provides genuine resource-disarm evidence", () => {
   const f = spectrumFixture();
   f.begin();
@@ -1176,7 +1259,10 @@ test("receipts are fixed-size immutable slots and explicit getters never refresh
 test("executed counter tap preserves all production Gen outputs and crosses split-counter carry exactly", () => {
   const source = retainedNativeSpectrumSource({ stereo: true });
   const plain = genModel(source.code, source.outputs);
-  const tapped = genModel(`${source.code}\nout41 = sourceClock;`, 41);
+  const tapped = genModel(
+    `${source.code}\nout${source.outputs + 1} = sourceClock;`,
+    source.outputs + 1,
+  );
   for (let n = 0; n < 4096; n++) {
     const counter = 1048576 - 2048 + n;
     const args = [
@@ -1189,8 +1275,8 @@ test("executed counter tap preserves all production Gen outputs and crosses spli
       Math.floor(counter / 1048576),
     ];
     const actual = tapped.step(...args);
-    assert.deepEqual(actual.slice(0, 40), plain.step(...args));
-    assert.equal(actual[40], counter);
+    assert.deepEqual(actual.slice(0, -1), plain.step(...args));
+    assert.equal(actual.at(-1), counter);
   }
 });
 

@@ -290,6 +290,9 @@ async function fixture(
   } as unknown as ListeningRuntimeDependencies;
   const host = createListeningRuntimeHost(dependencies, {
     independentMetricListeners: enabled,
+    decisionProvider: {
+      decide: async () => ({ choice: "hold", probabilities: { hold: 1 } }),
+    },
     resolveOwner: async () => owner,
     resolveRepository: async () => repository,
     resolveTimingPolicy: () => data.config.timingPolicy,
@@ -544,6 +547,84 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
     },
   );
 
+  it("shares a shadow agent between tool creation, Wiring edits and inspection", async () => {
+    const { host, jobs } = await fixture();
+    const decisions = host.monitors!.decisions!;
+    const operation = await host.resolveListeningOperation(
+      {
+        action: "create-decision-agent",
+        configuration: {
+          name: "Accompaniment",
+          listenerId: "listener-0",
+          sourceDeviceReference: uuid(20),
+          sourceTrackReference: uuid(10),
+          track: {
+            index: 1,
+            expectedName: "Drums",
+            expectedReference: uuid(11),
+          },
+          clips: [
+            {
+              sceneIndex: 0,
+              expectedClipName: "Beat",
+              expectedClipReference: uuid(12),
+              role: "beat",
+              description: "Two kicks",
+            },
+          ],
+          model: "tev1:4b",
+          policy: {
+            trigger: "bar",
+            events: [],
+            inputs: [
+              {
+                feature: "attack-activity-grid/v1",
+                channel: "all",
+                format: "mean",
+              },
+            ],
+            historyBars: 1,
+            minDwellBars: 1,
+            choices: ["beat"],
+            instructions: "Follow the keys",
+          },
+        },
+      },
+      context,
+    );
+    const created = await host.executeListeningOperation(operation, context);
+    const wired = decisions.list(owner.sessionId)[0]!;
+    expect(created).toMatchObject({ agents: [wired.agent] });
+    const config = wired.agent.configuration;
+    const edited = await decisions.execute(
+      {
+        action: "update-decision-agent",
+        agentId: wired.agent.agentId,
+        expectedVersion: wired.agent.version,
+        changes: {
+          policy: { ...config.policy, instructions: "Leave more space" },
+        },
+      },
+      owner,
+      context,
+    );
+    expect(edited.agents[0]).toMatchObject({
+      agentId: wired.agent.agentId,
+      granted: false,
+      configuration: {
+        ...config,
+        policy: { ...config.policy, instructions: "Leave more space" },
+      },
+    });
+    expect(
+      await host.executeListeningOperation(
+        { action: "inspect-decision-agent", agentId: wired.agent.agentId },
+        context,
+      ),
+    ).toMatchObject(edited);
+    expect(jobs).toEqual([]);
+  });
+
   it("uses the bound top-level device for both agent and Wiring placement without starting a pass", async () => {
     const f = await fixture();
     Object.assign(f.dependencies.ableton, {
@@ -732,6 +813,58 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
       expect(f.reservePass).not.toHaveBeenCalled();
     },
   );
+
+  it("discovers and resolves two monitors on one track in requested device order", async () => {
+    const f = await fixture();
+    const sibling = { ...structuredClone(f.listener), connectionId: uuid(101) };
+    sibling.producer.producerId = "listener-1";
+    sibling.producer.instanceId = "instance-1";
+    sibling.registration.connectionEpoch = uuid(201);
+    sibling.registration.deviceCanonicalPath = "live_set tracks 0 devices 1";
+    vi.spyOn(
+      f.dependencies.signals.listeners!,
+      "inspectListeners",
+    ).mockReturnValue([f.listener, sibling]);
+    f.dependencies.ableton.inspectListeningContext = async (input) => {
+      const result = inspection(input);
+      for (const item of result.listeners) {
+        if (item.canonicalPath !== sibling.registration.deviceCanonicalPath)
+          continue;
+        item.binding.deviceIndex = 1;
+        item.binding.expectedDeviceReference = uuid(21);
+        Object.assign(item.pathAttestation!, {
+          deviceReference: uuid(21),
+          placement: { kind: "track-device", deviceIndex: 1 },
+        });
+      }
+      return result;
+    };
+    expect((await f.host.monitors!.discover(context)).listeners).toMatchObject([
+      {
+        listenerId: "listener-0",
+        trackReference: uuid(10),
+        deviceReference: uuid(20),
+      },
+      {
+        listenerId: "listener-1",
+        trackReference: uuid(10),
+        deviceReference: uuid(21),
+      },
+    ]);
+    expect(
+      await f.host.resolveListeningOperation(
+        {
+          action: "start-monitoring",
+          sources: [21, 20].map((id) => ({
+            track: sourceTrack,
+            listenerDeviceReference: uuid(id),
+          })),
+          maxWindowBars: 8,
+        },
+        context,
+      ),
+    ).toMatchObject({ listenerIds: ["listener-1", "listener-0"] });
+  });
 
   it("resolves a listener after eight unrelated devices without selecting an arbitrary one", async () => {
     const f = await fixture();

@@ -4,6 +4,8 @@ import { isAbsolute } from "node:path";
 import {
   expandMetricRecordStreamAdmission,
   acceptMetricRecordChunk,
+  prepareMetricRecordChunk,
+  freezeEvidence,
   createMetricRecordStreamState,
   verifyMetricRecordStreamManifest,
   metricRecordStreamExpectedCoverage,
@@ -33,6 +35,7 @@ import {
 import {
   LISTENER_METRIC_PRODUCER_SCHEMA_VERSION,
   listenerControlMetricSchema,
+  listenerResultMetricSchema,
   type ListenerControlMetric,
   type ListenerReplyMetric,
   type ListenerResultMetric,
@@ -228,6 +231,14 @@ interface PendingListenerControl {
 const MAX_DIAGNOSTIC_MESSAGE_LENGTH = 512;
 const MAX_DIAGNOSTICS_PER_WINDOW = 20;
 const DIAGNOSTIC_WINDOW_MS = 1000;
+
+const verifiedChunkResults = new WeakSet<ListenerResultMetric>();
+
+export function readMetricResult(result: ListenerResult): ListenerResultMetric {
+  return verifiedChunkResults.has(result)
+    ? result
+    : listenerResultMetricSchema.parse(result);
+}
 
 export class SignalIngressServer implements ListenerService {
   readonly #options: Required<
@@ -1742,7 +1753,9 @@ export class SignalIngressServer implements ListenerService {
       owner.mode !== owner.config.mode ||
       !state.nativeMetricArm ||
       !state.nativeMetricLaunch ||
-      state.listenerPhase === "cancelling"
+      // Already-sent progress must still pass ownership and sequence checks
+      // while the capture drains. A manifest cannot commit after cancellation.
+      (state.listenerPhase === "cancelling" && message.status !== "progress")
     )
       throw new Error("native_metric_stream_not_admitted");
     if (message.metricStream !== undefined) {
@@ -1781,11 +1794,13 @@ export class SignalIngressServer implements ListenerService {
     if (!state.metricStream || !state.metricStreamState)
       throw new Error("native_metric_stream_descriptor_required");
     if (message.metricChunk !== undefined) {
+      message.metricChunk = prepareMetricRecordChunk(message.metricChunk);
       state.metricStreamState = await acceptMetricRecordChunk(
         state.metricStream,
         state.metricStreamState,
         message.metricChunk,
       );
+      verifiedChunkResults.add(freezeEvidence(message));
       return;
     }
     if (message.metricManifest !== undefined) {
@@ -1996,7 +2011,9 @@ export class SignalIngressServer implements ListenerService {
             deviceId: state.producer.device.id,
           },
           producer: structuredClone(state.producer),
-          result: structuredClone(result),
+          result: verifiedChunkResults.has(result)
+            ? result
+            : structuredClone(result),
           ...(failureEvidence === undefined
             ? {}
             : { failureEvidence: structuredClone(failureEvidence) }),

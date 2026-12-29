@@ -15,6 +15,7 @@ export function retainedNativeSpectrumSource({ stereo = false } = {}) {
   const retention = retainedMeasurementSource({
     capacity: 128,
     firstOutput: 12,
+    lookaheadWhen: stereo ? "in5 == 2047" : undefined,
     values: [
       "publishedEnd",
       "publishedCentroid",

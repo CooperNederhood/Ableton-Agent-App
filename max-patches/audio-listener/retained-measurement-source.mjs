@@ -18,6 +18,7 @@ export function retainedMeasurementSource({
   startSample,
   endSample,
   firstOutput = 1,
+  lookaheadWhen,
 }) {
   if (
     !/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(name) ||
@@ -83,7 +84,7 @@ if (!${validEpoch}) { ${fault} = 2; }
 if (${epoch} > 0 && ${fault} == 0) {
  if (!((${parameter.acknowledgedSequence} >= ${acknowledged} ||
    ${parameter.acknowledgedSequence} <= ${parameter.discardedSequence}) &&
-   ${parameter.acknowledgedSequence} <= ${acknowledged} + 1 &&
+   ${parameter.acknowledgedSequence} <= ${acknowledged} + ${lookaheadWhen ? 2 : 1} &&
    ${parameter.acknowledgedSequence} <= ${produced} &&
    floor(${parameter.acknowledgedSequence}) == ${parameter.acknowledgedSequence} &&
    ${requested} >= ${parameter.acknowledgedSequence} + 1 &&
@@ -150,9 +151,29 @@ ${slotValues.map((value, index) => ` ${value} = peek(${data}, ${readIndex}, ${in
     requested,
     epoch,
   ];
-  const outputs = outputValues
+  let outputs = outputValues
     .map((value, index) => `out${firstOutput + index} = ${value};`)
     .join("\n");
+  // An FFT vector executes one request per hop. Expose its immediate successor
+  // in the same counter bracket so a missed hop need not become permanent lag.
+  if (lookaheadWhen) {
+    const index = variable("LookaheadIndex");
+    const channels = [...Array(width + 4).keys(), 1, 0];
+    const assign = (read) =>
+      channels
+        .map(
+          (channel, i) =>
+            `out${firstOutput + outputValues.length + i} = ${read ? `peek(${data}, ${index}, ${channel})` : "0"};`,
+        )
+        .join("\n");
+    outputs += `
+if ((${expression(lookaheadWhen)}) && ${epoch} > 0 && ${fault} == 0 && ${requested} < ${produced}) {
+ ${index} = ${requested} - ${capacity} * floor(${requested} / ${capacity});
+ ${assign(true)}
+} else {
+ ${assign(false)}
+}`;
+  }
   return Object.freeze({
     declarations,
     step,
@@ -160,7 +181,7 @@ ${slotValues.map((value, index) => ` ${value} = peek(${data}, ${readIndex}, ${in
     parameters: Object.freeze(parameter),
     width,
     capacity,
-    readbackWidth: outputValues.length,
+    readbackWidth: outputValues.length + (lookaheadWhen ? width + 6 : 0),
     storageBytes: capacity * (width + 4) * 8,
   });
 }

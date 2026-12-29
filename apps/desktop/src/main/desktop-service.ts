@@ -61,7 +61,13 @@ import type {
   DesktopLifecycleState,
   DesktopAgentEventListener,
   DesktopEventsState,
+  DecisionOperation,
+  DecisionResult,
   DesktopMonitorsState,
+  ListenerSettings,
+  ListenerUpdate,
+  MonitorInspection,
+  MonitorReadout,
   EventTracePage,
   ConfigurationSnapshotPage,
   ConfigurationSnapshotQuery,
@@ -84,10 +90,7 @@ import type {
   PlanSection,
 } from "../contracts.js";
 import type { AutomationTrace } from "@ableton-agent/debug-control";
-import type {
-  AgentEventListener,
-  LiveEventDefinition,
-} from "@ableton-agent/agent-config";
+import type { LiveEventDefinition } from "@ableton-agent/agent-config";
 import {
   desktopSessionOwnershipManifestSchema,
   preferencesSchema,
@@ -258,6 +261,10 @@ export interface DesktopService {
     processingPolicyIds: string[],
   ): Promise<DesktopOutputAssignment>;
   listLiveEvents(): Promise<DesktopEventsState>;
+  decision(
+    agentInstanceId: string,
+    operation: DecisionOperation,
+  ): Promise<DecisionResult>;
   inspectLiveEventSelection(): Promise<LiveEventSelection>;
   createLiveEvent(
     definition: LiveEventDefinitionDraft,
@@ -274,10 +281,7 @@ export interface DesktopService {
   assignLiveEventListener(
     agentInstanceId: string,
     eventId: string,
-    settings: Pick<
-      AgentEventListener,
-      "enabled" | "responseMode" | "messagePrefix" | "preparedContext" | "when"
-    >,
+    settings: ListenerSettings,
   ): Promise<DesktopAgentEventListener>;
   unassignLiveEventListener(
     agentInstanceId: string,
@@ -286,14 +290,9 @@ export interface DesktopService {
   updateLiveEventListener(
     agentInstanceId: string,
     eventId: string,
-    settings: Partial<
-      Pick<AgentEventListener, "enabled" | "responseMode"> & {
-        messagePrefix: string | null;
-        preparedContext: AgentEventListener["preparedContext"];
-        when: NonNullable<AgentEventListener["when"]> | null;
-      }
-    >,
+    settings: ListenerUpdate,
   ): Promise<DesktopAgentEventListener>;
+  inspectMonitor(target: MonitorInspection): Promise<MonitorReadout>;
   refreshMonitors(): Promise<DesktopMonitorsState>;
   armMonitors(listenerIds?: string[]): Promise<DesktopMonitorsState>;
   disarmMonitors(listenerIds?: string[]): Promise<DesktopMonitorsState>;

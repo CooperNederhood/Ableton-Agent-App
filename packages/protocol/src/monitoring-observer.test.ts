@@ -29,6 +29,33 @@ const repeat = (pattern: readonly number[], bars: number) =>
   Array.from({ length: bars }, (_, index) => pattern[index % pattern.length]!);
 
 describe("MonitoringObserver", () => {
+  it("shares a bounded window and the pre-update phase without changing older reports", () => {
+    const target = observer();
+    feed(target, repeat([1, 2], 8));
+    feed(target, [1.04], 9);
+    const memory = target.memory;
+    expect(memory.recent.map((item) => item.bar)).toEqual([
+      2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
+    expect(memory.reference).toMatchObject({
+      phase: 1,
+      periodBars: 2,
+      expected: { bar: 7, features: 1 },
+    });
+    feed(target, [2.02, 1.08], 10);
+    expect(target.memory.reference?.expected).toMatchObject({
+      bar: 9,
+      features: 1.04,
+    });
+    expect(memory.recent.at(-1)?.bar).toBe(9);
+    target.interrupt("gap");
+    expect(target.memory).toEqual({ recent: [], reference: null });
+    expect(target.snapshot().lastDistance).toBeNull();
+    feed(target, [4], 13);
+    expect(target.memory.recent.map((item) => item.bar)).toEqual([13]);
+    expect(target.memory.reference).toBeNull();
+  });
+
   it("establishes a steady pattern, detects the change at its first bar and re-establishes", () => {
     const target = observer();
     const episodes = feed(target, [...repeat([1], 24), ...repeat([5], 8)]);
@@ -135,6 +162,7 @@ describe("MonitoringObserver", () => {
     expect(target.snapshot()).toMatchObject({
       state: "uncertain",
       periodBars: null,
+      lastBar: null,
     });
     const resumed = feed(target, [5, 5], 20);
     expect(resumed).toMatchObject([

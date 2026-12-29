@@ -37,6 +37,7 @@ export function createListenerPlacement(ableton: BrowserPort) {
     requested: string | Placement["track"],
     discover: (track: Placement["track"]) => Promise<Inventory>,
     signal?: AbortSignal,
+    additional = false,
   ): Promise<Placement> => {
     const place = async (): Promise<Placement> => {
       signal?.throwIfAborted();
@@ -86,18 +87,18 @@ export function createListenerPlacement(ableton: BrowserPort) {
         }
         if (offset + 128 >= page.total) break;
       }
-      if (candidates.length > 1)
+      if (!additional && candidates.length > 1)
         throw new Error(
           `Multiple Machine Listening devices on ${current.name}: ${candidates.map((d) => d.reference).join(", ")}. Choose an existing listener; none was added.`,
         );
-      let device = candidates[0];
+      let device = additional ? undefined : candidates[0];
       const placement = device ? "reused" : "added";
       if (!device) {
         if (total >= 32)
           throw new Error(
             "Cannot add a listener: discovery supports at most 32 devices per track.",
           );
-        if (inventory.truncated && unidentifiedMaxEffect)
+        if (!additional && inventory.truncated && unidentifiedMaxEffect)
           throw new Error(
             "Listener discovery was incomplete and a Max effect on the track could already be the listener. No device was added.",
           );

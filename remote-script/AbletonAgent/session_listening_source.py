@@ -91,6 +91,7 @@ def _state(context, track, clip):
             if current is not None:
                 selected = _clip_reference(context, current, bounded=True)
     return {
+        **({"arrangementEmpty": _empty_arrangement(track)} if playing == -2 else {}),
         "transportPlaying": _boolean(song, "is_playing"),
         "globalBeat": _coordinate(song, "current_song_time"),
         # Session start_time can describe another selected clip on this track.
@@ -104,6 +105,12 @@ def _state(context, track, clip):
         "firedSlotIndex": _index(track, "fired_slot_index", -2, 255),
         "selectedClipReference": selected,
     }
+
+
+def _empty_arrangement(track):
+    # Live also reports -2 after stop_all_clips on a Session-only track.
+    clips = _safe_lom_getattr(track, "arrangement_clips")
+    return clips is not None and len(clips) == 0
 
 
 def inspect_session_listening_source(context, params, launch_quantization_enum=_HOST_ENUM):

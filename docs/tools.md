@@ -10,6 +10,34 @@ surface). The Remote Script runs the command against Live's object model (the
 This page covers how tools are defined, the metadata each one carries, what a
 result looks like, and the main tool families.
 
+For [decision agents](listening.md#decision-agents), discover existing Monitors
+with `ableton_listening` and verify the target MIDI Session clips. Then use
+`ableton_decision_agents`, which shares its definitions with Wiring:
+
+- `create-decision-agent` connects a named agent in shadow. It can decide but cannot launch.
+- `list-decision-agents` and `inspect-decision-agent` return IDs, versions, available Live Events and recent results.
+- `update-decision-agent` changes the next decision without a restart. Send `agentId` and the latest `expectedVersion` for all changes.
+- `grant-decision-agent-actions` asks the musician to approve the exact clips. `revoke-decision-agent-actions` returns to shadow.
+- `delete-decision-agent` removes its subscription without stopping playback.
+
+### Decision inputs
+
+`policy.inputs` selects measurements in prompt order, up to 128 numbers.
+For example, `{"source":"deviations","feature":"level-grid/v1","channel":"left","format":"mean"}`
+with `policy.historyBars: 4` compares this bar's left-channel level to the
+preceding four bars. `?` means unavailable, not zero.
+
+| `source` | Evidence per selected column |
+| --- | --- |
+| `current`, `history` (default), `pattern` | Values or means for this bar, recent bars or the expected pattern phase. `change` compares this bar's mean against the preceding bar (`history`) or expected phase (`pattern`). |
+| `statistics` | Valid count, mean, minimum, maximum and population variance of bar means, including this bar. |
+| `trends` | Signed difference from the preceding bar and consecutive changes in that direction. |
+| `deviations` | Signed difference from the mean of the full prior window, excluding this bar. |
+
+Use `format: "mean"` for statistics, trends and deviations. Statistics and
+deviations require `historyBars` of 1, 2, 4 or 8; other policies accept any
+integer from 1 through 8. The default is 4.
+
 ## Grouped tools and operations
 
 There are about twenty agent-facing tools, all named `ableton_*`. Each one is a

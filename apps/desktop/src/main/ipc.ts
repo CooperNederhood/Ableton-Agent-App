@@ -368,46 +368,21 @@ export function createIpcHandlers(
     "events:delete": async ({ eventId }) => ({
       removed: await service.deleteLiveEvent(eventId),
     }),
-    "events:assign-listener": ({
-      agentInstanceId,
-      eventId,
-      enabled,
-      responseMode,
-      messagePrefix,
-      preparedContext,
-      when,
-    }) =>
-      service.assignLiveEventListener(agentInstanceId, eventId, {
-        enabled,
-        responseMode,
-        ...(messagePrefix === undefined ? {} : { messagePrefix }),
-        ...(preparedContext === undefined ? {} : { preparedContext }),
-        ...(when === undefined ? {} : { when }),
-      }),
+    "events:assign-listener": ({ agentInstanceId, eventId, ...settings }) =>
+      service.assignLiveEventListener(agentInstanceId, eventId, settings),
     "events:unassign-listener": async ({ agentInstanceId, eventId }) => ({
       removed: await service.unassignLiveEventListener(
         agentInstanceId,
         eventId,
       ),
     }),
-    "events:update-listener": ({
-      agentInstanceId,
-      eventId,
-      enabled,
-      responseMode,
-      messagePrefix,
-      preparedContext,
-      when,
-    }) =>
-      service.updateLiveEventListener(agentInstanceId, eventId, {
-        ...(enabled === undefined ? {} : { enabled }),
-        ...(responseMode === undefined ? {} : { responseMode }),
-        ...(messagePrefix === undefined ? {} : { messagePrefix }),
-        ...(preparedContext === undefined ? {} : { preparedContext }),
-        ...(when === undefined ? {} : { when }),
-      }),
+    "events:update-listener": ({ agentInstanceId, eventId, ...settings }) =>
+      service.updateLiveEventListener(agentInstanceId, eventId, settings),
+    "monitors:inspect": (target) => service.inspectMonitor(target),
     "monitors:refresh": () => service.refreshMonitors(),
     "monitors:arm": ({ listenerIds }) => service.armMonitors(listenerIds),
+    "events:decision": ({ agentInstanceId, operation }) =>
+      service.decision(agentInstanceId, operation),
     "monitors:disarm": ({ listenerIds }) => service.disarmMonitors(listenerIds),
     "monitors:add": ({ trackReference }) => service.addMonitor(trackReference),
     "event-history:search": (request) => service.searchEventHistory(request),

@@ -19,6 +19,9 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      "@ableton-agent/agent-config/schemas": source(
+        "./packages/agent-config/src/schemas.ts",
+      ),
       "@ableton-agent/observability/contracts": source(
         "./packages/observability/src/contracts.ts",
       ),

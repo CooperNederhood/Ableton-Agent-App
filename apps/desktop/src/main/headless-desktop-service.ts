@@ -92,6 +92,10 @@ import {
   desktopLiveSetIdentitySchema,
   connectionStatusSchema,
   type DesktopMonitorsState,
+  type ListenerSettings,
+  type ListenerUpdate,
+  type MonitorInspection,
+  type MonitorReadout,
   MAX_AGENT_TRIGGER_HISTORY,
   preferencesSchema,
   type ApprovalDecision,
@@ -103,6 +107,8 @@ import {
   type DesktopLifecycleState,
   type DesktopAgentEventListener,
   type DesktopEventsState,
+  type DecisionOperation,
+  type DecisionResult,
   type EventTracePage,
   type DesktopOutputAssignment,
   type DesktopOutputConnection,
@@ -269,6 +275,11 @@ export interface HeadlessDesktopServiceOptions {
   liveEvents?: LiveEventRuntime;
   /** Shared Machine Listening monitors the GUI and agents arm and disarm. */
   monitors?: ListeningMonitors;
+  controlDecision?: (
+    sessionId: string,
+    agentInstanceId: string,
+    operation: DecisionOperation,
+  ) => Promise<DecisionResult>;
   /**
    * Composition-time findings (e.g. a missing bridge token) surfaced through
    * diagnostics, because they happen before any renderer can receive events.
@@ -371,6 +382,7 @@ export class HeadlessDesktopService implements DesktopService {
   #unsubscribeSignals: (() => void) | undefined;
   #unsubscribeLiveEvents: (() => void) | undefined;
   #unsubscribeMonitors: (() => void) | undefined;
+  #unsubscribeDecisions: (() => void) | undefined;
   #monitorConnectionKey = "";
   /** Last discovered Machine Listening devices; refreshed on request. */
   #monitorListeners: Awaited<
@@ -382,6 +394,7 @@ export class HeadlessDesktopService implements DesktopService {
     listeners: {
       listenerId: string;
       trackReference: string;
+      deviceReference: string;
       displayName: string;
     }[];
   } = { sessionId: undefined, listeners: [] };
@@ -492,6 +505,39 @@ export class HeadlessDesktopService implements DesktopService {
     );
     this.#unsubscribeMonitors = this.options.monitors?.registry.subscribe(() =>
       this.#emitLiveEvents(),
+    );
+    this.#unsubscribeDecisions = this.options.monitors?.decisions?.subscribe(
+      (owner) => {
+        this.#emitLiveEvents();
+        if (!owner) return;
+        const { sessionId, agentId } = owner;
+        const decisionAgents = this.options.monitors?.decisions
+          ?.list(sessionId)
+          .filter((d) => d.agentInstanceId === agentId)
+          .map(({ agent: { agentId: id, version, configuration } }) => ({
+            id,
+            version,
+            configuration,
+          }));
+        if (!decisionAgents) return;
+        void this.#queueSessionAction(async () => {
+          const session = this.#sessions.find((s) => s.id === sessionId);
+          if (
+            !session ||
+            session.liveSetId !== owner.liveSetId ||
+            !session.activeAgents.some((a) => a.id === agentId)
+          )
+            return;
+          await this.#replaceStoredAppSessionStrict(session, {
+            ...session,
+            activeAgents: session.activeAgents.map((agent) =>
+              agent.id === agentId ? { ...agent, decisionAgents } : agent,
+            ),
+          });
+        }).catch((error: unknown) =>
+          this.#report("Decision agents could not be saved", error),
+        );
+      },
     );
     const catalog =
       (await this.options.agentCatalog?.refresh()) ??
@@ -652,6 +698,8 @@ export class HeadlessDesktopService implements DesktopService {
     this.#unsubscribeLiveEvents = undefined;
     this.#unsubscribeMonitors?.();
     this.#unsubscribeMonitors = undefined;
+    this.#unsubscribeDecisions?.();
+    this.#unsubscribeDecisions = undefined;
     this.#turn = undefined;
     this.#automaticStreamMessageIds.clear();
     this.#activeAppSessionId = undefined;
@@ -4163,6 +4211,12 @@ export class HeadlessDesktopService implements DesktopService {
   }
 
   #observeConnectedIdentity(status: ConnectionStatus): void {
+    if (
+      status.state !== "connected" ||
+      status.liveSetId !== this.#activeSession()?.liveSetId
+    ) {
+      this.options.monitors?.decisions?.disconnect();
+    }
     if (status.state !== "connected") return;
     const identity: DesktopLiveSetIdentity = {
       liveSetId: status.liveSetId,
@@ -4677,7 +4731,7 @@ export class HeadlessDesktopService implements DesktopService {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
       ...(activeAgent === undefined
         ? { activeAgents: [] }
         : {
@@ -4747,7 +4801,7 @@ export class HeadlessDesktopService implements DesktopService {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
       };
       session.activeAgents = await this.#switchManagedAppSession(
         this.#activeSession(),
@@ -5722,8 +5776,44 @@ export class HeadlessDesktopService implements DesktopService {
     });
   }
 
+  public async decision(
+    agentInstanceId: string,
+    operation: DecisionOperation,
+  ): Promise<DecisionResult> {
+    this.#assertAccepting();
+    const session = this.#requireActiveSession();
+    if (
+      !session.activeAgents.some((agent) => agent.id === agentInstanceId) ||
+      !this.options.controlDecision
+    )
+      throw new Error("Select an active controller in this session");
+    return this.options.controlDecision(session.id, agentInstanceId, operation);
+  }
+
   public async listLiveEvents(): Promise<DesktopEventsState> {
     return this.#eventsState();
+  }
+
+  public async inspectMonitor(
+    target: MonitorInspection,
+  ): Promise<MonitorReadout> {
+    if (target.sessionId !== this.#activeAppSessionId) return {};
+    const track = this.options.monitors?.registry
+      .snapshot()
+      .tracks.find(
+        (item) =>
+          item.listenerId === target.listenerId &&
+          item.deviceReference === target.deviceReference &&
+          item.trackReference === target.trackReference,
+      );
+    if (!track) return {};
+    const { wire } = target;
+    const event = wire && this.#liveEvents?.getState(wire.eventId);
+    return {
+      latest: track.latest,
+      skippedBars:
+        wire && event ? (event.monitorSkippedBars?.[wire.id] ?? 0) : undefined,
+    };
   }
 
   public async refreshMonitors(
@@ -5738,6 +5828,7 @@ export class HeadlessDesktopService implements DesktopService {
       this.#monitorListeners = found.listeners;
       this.#monitorError = undefined;
       if (restoreArmed) await this.#restoreArmedMonitors(monitors);
+      monitors.decisions?.reconnect();
     } catch (error) {
       this.#monitorError =
         error instanceof Error ? error.message : String(error);
@@ -5763,10 +5854,24 @@ export class HeadlessDesktopService implements DesktopService {
         "No Machine Listening device is ready. Add one to a track, then try again.",
       );
     }
-    await monitors.registry.arm({ listenerIds: ids }, this.#monitorContext());
-    const armedTracks = this.#monitorTrackReferences(ids);
-    await this.#saveArmedMonitorTracks((tracks) => {
-      for (const track of armedTracks) tracks.add(track);
+    const expectedDevices = new Map(
+      this.#monitorListeners
+        .filter(({ ready }) => ready)
+        .map(({ listenerId, deviceReference }) => [
+          listenerId,
+          deviceReference,
+        ]),
+    );
+    const view = await monitors.registry.arm(
+      { listenerIds: ids, expectedDevices },
+      this.#monitorContext(),
+    );
+    await this.#saveArmedMonitors((saved) => {
+      for (const { listenerId, deviceReference } of view.tracks) {
+        const reference = deviceReference ?? expectedDevices.get(listenerId);
+        if (ids.includes(listenerId) && reference)
+          saved.set(listenerId, reference);
+      }
     });
     this.#emitLiveEvents();
     return this.#monitorsState();
@@ -5776,17 +5881,13 @@ export class HeadlessDesktopService implements DesktopService {
     listenerIds?: string[],
   ): Promise<DesktopMonitorsState> {
     this.#assertAccepting();
-    const disarmedTracks =
-      listenerIds === undefined
-        ? undefined
-        : this.#monitorTrackReferences(listenerIds);
     await this.#requireMonitors().registry.disarm(
       listenerIds,
       this.#monitorContext(),
     );
-    await this.#saveArmedMonitorTracks((tracks) => {
-      if (disarmedTracks === undefined) tracks.clear();
-      else for (const track of disarmedTracks) tracks.delete(track);
+    await this.#saveArmedMonitors((saved) => {
+      if (listenerIds === undefined) saved.clear();
+      else for (const id of listenerIds) saved.delete(id);
     });
     this.#emitLiveEvents();
     return this.#monitorsState();
@@ -5832,7 +5933,11 @@ export class HeadlessDesktopService implements DesktopService {
     };
     record("monitor.add_started", {});
     try {
-      const placed = await monitors.add(trackReference, this.#monitorContext());
+      const placed = await monitors.add(
+        trackReference,
+        this.#monitorContext(),
+        true,
+      );
       record(
         "monitor.add_completed",
         {
@@ -5880,73 +5985,103 @@ export class HeadlessDesktopService implements DesktopService {
   // user knows to reload it instead of seeing it silently vanish.
   #rememberLostMonitors(
     sessionId: string,
-    found: readonly { trackReference: string }[],
+    found: readonly { listenerId: string }[],
   ): void {
-    const present = new Set(found.map(({ trackReference }) => trackReference));
+    const present = new Set(found.map(({ listenerId }) => listenerId));
     const previous =
       this.#lostMonitors.sessionId === sessionId
         ? [...this.#lostMonitors.listeners, ...this.#monitorListeners]
         : [];
     const lost = new Map<
       string,
-      { listenerId: string; trackReference: string; displayName: string }
+      {
+        listenerId: string;
+        deviceReference: string;
+        trackReference: string;
+        displayName: string;
+      }
     >();
-    for (const { listenerId, trackReference, displayName } of previous)
-      if (!present.has(trackReference))
-        lost.set(trackReference, { listenerId, trackReference, displayName });
+    for (const {
+      listenerId,
+      deviceReference,
+      trackReference,
+      displayName,
+    } of previous)
+      if (!present.has(listenerId))
+        lost.set(listenerId, {
+          listenerId,
+          deviceReference,
+          trackReference,
+          displayName,
+        });
     this.#lostMonitors = {
       sessionId,
       listeners: [...lost.values()].slice(0, 64),
     };
   }
 
-  /** Re-arms connected monitors on tracks the user left armed in this session. */
+  /** Re-arm only the same device, never a sibling on the same track. */
   async #restoreArmedMonitors(monitors: ListeningMonitors): Promise<void> {
-    const saved = new Set(this.#activeSession()?.armedMonitorTracks ?? []);
-    if (saved.size === 0) return;
-    const armed = new Set(
-      monitors.registry.snapshot().tracks.map(({ listenerId }) => listenerId),
-    );
+    const saved = this.#activeSession()?.armedMonitors ?? [];
+    if (saved.length === 0) return;
+    // A decision wire may already own the capture. Restore the independent
+    // manual subscription too, so deleting that wire cannot disarm the user.
     const ids = this.#monitorListeners
       .filter(
-        ({ listenerId, trackReference, ready }) =>
-          ready && saved.has(trackReference) && !armed.has(listenerId),
+        ({ listenerId, deviceReference, ready }) =>
+          ready &&
+          saved.some(
+            (item) =>
+              item.listenerId === listenerId &&
+              item.deviceReference === deviceReference,
+          ),
       )
       .map(({ listenerId }) => listenerId)
       .slice(0, 8);
     if (ids.length === 0) return;
-    await monitors.registry.arm({ listenerIds: ids }, this.#monitorContext());
-  }
-
-  #monitorTrackReferences(listenerIds: readonly string[]): string[] {
-    const wanted = new Set(listenerIds);
-    return [
-      ...this.#monitorListeners,
-      ...(this.options.monitors?.registry.snapshot().tracks ?? []),
-    ].flatMap(({ listenerId, trackReference }) =>
-      wanted.has(listenerId) && trackReference !== null ? [trackReference] : [],
+    await monitors.registry.arm(
+      {
+        listenerIds: ids,
+        expectedDevices: new Map(
+          saved.map(({ listenerId, deviceReference }) => [
+            listenerId,
+            deviceReference,
+          ]),
+        ),
+      },
+      this.#monitorContext(),
     );
   }
 
-  async #saveArmedMonitorTracks(
-    update: (tracks: Set<string>) => void,
+  async #saveArmedMonitors(
+    update: (saved: Map<string, string>) => void,
   ): Promise<void> {
     await this.#queueSessionAction(async () => {
       const session = this.#activeSession();
       if (session === undefined) return;
-      const tracks = new Set(session.armedMonitorTracks);
-      update(tracks);
-      const next = [...tracks].slice(0, 256);
+      const saved = new Map(
+        session.armedMonitors.map(({ listenerId, deviceReference }) => [
+          listenerId,
+          deviceReference,
+        ]),
+      );
+      update(saved);
       if (
-        next.length === session.armedMonitorTracks.length &&
-        next.every(
-          (track, index) => track === session.armedMonitorTracks[index],
+        saved.size === session.armedMonitors.length &&
+        session.armedMonitors.every(
+          ({ listenerId, deviceReference }) =>
+            saved.get(listenerId) === deviceReference,
         )
       )
         return;
       await this.#replaceActiveProductionSession({
         ...session,
-        armedMonitorTracks: next,
+        armedMonitors: [...saved]
+          .slice(0, 256)
+          .map(([listenerId, deviceReference]) => ({
+            listenerId,
+            deviceReference,
+          })),
       });
     });
   }
@@ -5985,6 +6120,7 @@ export class HeadlessDesktopService implements DesktopService {
     const listeners = [
       ...this.#monitorListeners.map((listener) => ({
         listenerId: listener.listenerId,
+        deviceReference: listener.deviceReference,
         trackReference: listener.trackReference,
         displayName: listener.displayName,
         ready: listener.ready,
@@ -5992,11 +6128,14 @@ export class HeadlessDesktopService implements DesktopService {
       })),
       ...(view?.tracks ?? [])
         .filter(
-          ({ listenerId, trackReference }) =>
-            !discovered.has(listenerId) && trackReference !== null,
+          ({ listenerId, trackReference, deviceReference }) =>
+            !discovered.has(listenerId) &&
+            trackReference !== null &&
+            deviceReference !== null,
         )
-        .map(({ listenerId, trackReference }) => ({
+        .map(({ listenerId, trackReference, deviceReference }) => ({
           listenerId,
+          deviceReference: deviceReference as string,
           trackReference: trackReference as string,
           displayName: "",
           ready: true,
@@ -6004,18 +6143,21 @@ export class HeadlessDesktopService implements DesktopService {
         })),
     ];
     if (this.#lostMonitors.sessionId === this.#activeAppSessionId) {
-      const shown = new Set(
-        listeners.map(({ trackReference }) => trackReference),
-      );
+      const shown = new Set(listeners.map(({ listenerId }) => listenerId));
       for (const listener of this.#lostMonitors.listeners)
-        if (!shown.has(listener.trackReference))
+        if (!shown.has(listener.listenerId))
           listeners.push({ ...listener, ready: false, connected: false });
     }
     return {
       available: registry !== undefined,
       status: view?.status ?? "off",
       listeners: listeners.map((listener) => {
-        const track = tracks.get(listener.listenerId);
+        const observed = tracks.get(listener.listenerId);
+        const track =
+          observed?.deviceReference &&
+          observed.deviceReference !== listener.deviceReference
+            ? undefined
+            : observed;
         return {
           ...listener,
           armed: track !== undefined,
@@ -6026,6 +6168,11 @@ export class HeadlessDesktopService implements DesktopService {
           state: track?.state ?? null,
           periodBars: track?.periodBars ?? null,
           lastBar: track?.lastBar ?? null,
+          latest:
+            listener.connected &&
+            track?.trackReference === listener.trackReference
+              ? track.latest
+              : undefined,
         };
       }),
       ...(this.#monitorError === undefined
@@ -6137,10 +6284,7 @@ export class HeadlessDesktopService implements DesktopService {
   public async assignLiveEventListener(
     agentInstanceId: string,
     eventId: string,
-    settings: Pick<
-      AgentEventListener,
-      "enabled" | "responseMode" | "messagePrefix" | "preparedContext" | "when"
-    >,
+    settings: ListenerSettings,
   ): Promise<DesktopAgentEventListener> {
     this.#assertAccepting();
     const target = this.#captureActiveAgentTarget(agentInstanceId);
@@ -6155,17 +6299,9 @@ export class HeadlessDesktopService implements DesktopService {
         );
       }
       const listener: AgentEventListener = {
+        ...settings,
         id: createAgentEventListenerId(randomUUID()),
         eventId,
-        enabled: settings.enabled,
-        responseMode: settings.responseMode,
-        ...(settings.messagePrefix === undefined
-          ? {}
-          : { messagePrefix: settings.messagePrefix }),
-        ...(settings.preparedContext === undefined
-          ? {}
-          : { preparedContext: settings.preparedContext }),
-        ...(settings.when === undefined ? {} : { when: settings.when }),
       };
       await this.#commitLiveEventSession({
         ...session,
@@ -6221,13 +6357,7 @@ export class HeadlessDesktopService implements DesktopService {
   public async updateLiveEventListener(
     agentInstanceId: string,
     eventId: string,
-    settings: Partial<
-      Pick<AgentEventListener, "enabled" | "responseMode"> & {
-        messagePrefix: string | null;
-        preparedContext: AgentEventListener["preparedContext"];
-        when: NonNullable<AgentEventListener["when"]> | null;
-      }
-    >,
+    settings: ListenerUpdate,
   ): Promise<DesktopAgentEventListener> {
     this.#assertAccepting();
     const target = this.#captureActiveAgentTarget(agentInstanceId);
@@ -6260,6 +6390,12 @@ export class HeadlessDesktopService implements DesktopService {
         ...(settings.when === undefined || settings.when === null
           ? {}
           : { when: settings.when }),
+        ...(settings.monitorCadence === undefined
+          ? {}
+          : { monitorCadence: settings.monitorCadence }),
+        ...(settings.monitorContext === undefined
+          ? {}
+          : { monitorContext: settings.monitorContext }),
       };
       const listener = { ...updatedListener };
       if (settings.messagePrefix === null) delete listener.messagePrefix;
@@ -6395,6 +6531,7 @@ export class HeadlessDesktopService implements DesktopService {
     return {
       activeSessionId: session.id,
       monitors: this.#monitorsState(),
+      decisions: this.options.monitors?.decisions?.list(session.id) ?? [],
       events: session.liveEvents.map((definition) => {
         const runtime = runtimeStates.get(definition.id);
         return {
@@ -6815,6 +6952,11 @@ export class HeadlessDesktopService implements DesktopService {
   #bindActiveOutputAssignments(): void {
     this.#clearRuntimeAssignments();
     const session = this.#activeSession();
+    this.options.monitors?.decisions?.bind(
+      session?.id,
+      session?.liveSetId,
+      session?.activeAgents.map((agent) => agent.id) ?? [],
+    );
     if (session === undefined) {
       this.#liveEvents?.setConfiguration([], []);
       this.#emitOutputs();
@@ -6822,6 +6964,17 @@ export class HeadlessDesktopService implements DesktopService {
       return;
     }
     const activeAgentIds = session.activeAgents.map(({ id }) => id);
+    for (const agent of session.activeAgents) {
+      for (const saved of agent.decisionAgents ?? [])
+        this.options.monitors?.decisions?.restore(
+          {
+            sessionId: session.id,
+            liveSetId: session.liveSetId,
+            agentId: agent.id,
+          },
+          saved,
+        );
+    }
     this.#signals.setActiveAgentInstances(activeAgentIds);
     this.#liveEvents?.setActiveAgentInstances(activeAgentIds);
     this.#liveEvents?.setConfiguration(

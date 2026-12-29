@@ -80,7 +80,7 @@ describe("desktop components", () => {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
         selectedAgentInstanceId,
         activeAgents: [firstAgentId, secondAgentId].map((id, index) => ({
           id,
@@ -320,7 +320,7 @@ describe("desktop components", () => {
               productionPlan: [],
               outputAssignments: [],
               liveEvents: [],
-              armedMonitorTracks: [],
+              armedMonitors: [],
               selectedAgentInstanceId: activeAgentId,
               activeAgents: [
                 {
@@ -1656,7 +1656,7 @@ describe("desktop components", () => {
               productionPlan: [],
               outputAssignments: [],
               liveEvents: [],
-              armedMonitorTracks: [],
+              armedMonitors: [],
               selectedAgentInstanceId: activeAgentId,
               activeAgents: [
                 {
@@ -2330,7 +2330,7 @@ describe("desktop components", () => {
           productionPlan: [],
           outputAssignments: [],
           liveEvents: [],
-          armedMonitorTracks: [],
+          armedMonitors: [],
         },
       ],
       snapshot: {

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile, appendFile } from "node:fs/promises";
-import { stageFixture } from "../packages/test-support/src/integration/staging.ts";
+import {
+  stageFixture,
+  verifyDependencyInventory,
+} from "../packages/test-support/src/integration/staging.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,6 +16,7 @@ import {
 } from "../packages/runtime/dist/index.js";
 import { resolveLiveAgentStorage } from "../packages/storage/dist/index.js";
 import { provisionPackagedDependencies } from "../tests/electron/acceptance-dependencies.ts";
+import { packagedResources } from "../tests/electron/packaged-paths.ts";
 import { LiveProcessController } from "./lib/live-process-controller.mjs";
 import { waitForRunnerOwnedLiveReady } from "./lib/live-ux-host.mjs";
 
@@ -28,11 +32,82 @@ export async function withLoad(dir, signal, sample, count) {
   return passes;
 }
 
-async function runPass(dir, signal, sample, pass) {
-  const fixtures = "integration/fixtures/monitoring-patterns";
-  const fixture = JSON.parse(
-    await readFile(`${fixtures}/fixture.json`, "utf8"),
+export async function createDecision(
+  { host, owner, context },
+  configuration,
+  launch,
+) {
+  const service = host.monitors.decisions;
+  let view;
+  async function execute(operation) {
+    const resolved = await host.resolveListeningOperation(operation, context);
+    const { agents } = await host.executeListeningOperation(resolved, context);
+    view = operation.agentId
+      ? agents.find((a) => a.agentId === operation.agentId)
+      : agents[0];
+    return view;
+  }
+  await execute({ action: "create-decision-agent", configuration });
+  assert.equal(view.granted, false);
+  assert.deepEqual(
+    service
+      .list(owner.sessionId)
+      .find(({ agent }) => agent.agentId === view.agentId)?.agent,
+    view,
   );
+  const agentId = view.agentId;
+  const revision = () => ({ agentId, expectedVersion: view.version });
+  async function grant(approve) {
+    const operation = { action: "grant-decision-agent-actions", ...revision() };
+    if (!(await service.authorize(owner, operation, approve))) return false;
+    return (await execute(operation)).granted;
+  }
+  if (launch)
+    assert(
+      await grant(async (requested) => {
+        assert.deepEqual(requested.track, configuration.track);
+        assert.deepEqual(requested.clips, configuration.clips);
+        return true;
+      }),
+    );
+  return {
+    grant,
+    inspect: () => execute({ action: "inspect-decision-agent", agentId }),
+    update: (changes) =>
+      execute({ action: "update-decision-agent", ...revision(), changes }),
+    revoke: () =>
+      execute({ action: "revoke-decision-agent-actions", ...revision() }),
+    remove: () => execute({ action: "delete-decision-agent", ...revision() }),
+  };
+}
+
+export function inspectClip(live, track, clip) {
+  return live.inspectSessionListeningSource({
+    schemaVersion: 1,
+    queryId: randomUUID(),
+    target: {
+      view: "session",
+      track: { ...track, kind: "regular" },
+      sceneIndex: clip.sceneIndex,
+      expectedClipName: clip.expectedClipName,
+      expectedClipReference: clip.expectedClipReference,
+    },
+  });
+}
+
+export async function runPass(
+  dir,
+  signal,
+  sample,
+  pass,
+  exercise,
+  observer = {},
+) {
+  const fixtures =
+    observer.catalogRoot ?? "integration/fixtures/monitoring-patterns";
+  const fixture =
+    observer.fixture ??
+    JSON.parse(await readFile(`${fixtures}/fixture.json`, "utf8"));
   const storage = resolveLiveAgentStorage({
     environment: {
       LIVE_AGENT_HOME: join(dir, "live-agent"),
@@ -46,14 +121,16 @@ async function runPass(dir, signal, sample, pass) {
     workingRoot: dir,
     signal,
   });
-  await provisionPackagedDependencies({
-    resourcesPath: "/Applications/Signature.app/Contents/Resources",
+  const { inventory } = await provisionPackagedDependencies({
+    resourcesPath: packagedResources("mac-arm64"),
     workingDirectory: staged.workingDirectory,
     dependencies: fixture.dependencies,
     listenerBindings: fixture.listenerBindings,
     storage,
     signal,
   });
+  if (observer.fixture)
+    await verifyDependencyInventory(staged, fixture, inventory, signal);
   const fixturePath = join(staged.workingDirectory, "prepared.als");
   const controller = new LiveProcessController();
   const secret = randomUUID();
@@ -87,6 +164,16 @@ async function runPass(dir, signal, sample, pass) {
   let host;
   const runtime = createAgentRuntime({
     ableton,
+    telemetry: observer.telemetry ?? {
+      enqueueConfigurationSnapshot() {},
+      enqueue({ name, attributes, outcome }) {
+        if (outcome === "failure" && name === "output.listener.failed")
+          console.warn(
+            "Listener failed:",
+            attributes.reason ?? attributes.action,
+          );
+      },
+    },
     agent: {
       baseDirectory: storage.copilotDirectory,
       largeOutputDirectory: storage.copilotToolOutputDirectory,
@@ -99,6 +186,8 @@ async function runPass(dir, signal, sample, pass) {
     },
     listening: (deps) =>
       (host = createListeningRuntimeHost(deps, {
+        onMonitoringBar: observer.onBar,
+        decisionProvider: observer.decisionProvider,
         independentMetricListeners: true,
         resolveOwner: async () => owner,
         resolveRepository: async () => {
@@ -155,11 +244,12 @@ async function runPass(dir, signal, sample, pass) {
       const deadline = Date.now() + 45000;
       let ids = [],
         found;
-      while (ids.length !== 2) {
+      const expected = fixture.listenerBindings.length;
+      while (ids.length !== expected) {
         signal.throwIfAborted();
         assert(
           Date.now() < deadline,
-          `Two ready listeners required: ${runtime.signals.getStatus().state}, ${runtime.signals.listConnections().length} connections, ${JSON.stringify(found?.listeners.map((l) => l.limitations))}`,
+          `${expected} ready listeners required: ${runtime.signals.getStatus().state}, ${runtime.signals.listConnections().length} connections, ${JSON.stringify(found?.listeners.map((l) => l.limitations))}`,
         );
         await sleep(500);
         found = await discover(context);
@@ -179,23 +269,28 @@ async function runPass(dir, signal, sample, pass) {
     assert(!(await live.inspectSession()).isPlaying);
     await live.executeTransportOperation({ action: "seek", time: 0 });
     const ids = await readyListeners();
-    const armed = await registry.arm({ listenerIds: ids }, context);
-    assert.equal(armed.status, "armed", JSON.stringify(armed.error));
-    await live.setPlaying(true);
-    await sleep(6000, undefined, { signal });
-    const before = await check();
-    assert(
-      before.every((bar) => bar > 0),
-      "No sealed bars",
-    );
-    await sample(100);
-    const after = await check();
-    assert(
-      after.every((bar, i) => bar > before[i] && bar <= 32),
-      "Invalid loaded playback range",
-    );
-    receipt = { pass, before, after };
-    await registry.disarm(ids, context);
+    if (exercise) {
+      receipt = await exercise({ live, host, ids, context, owner });
+    } else {
+      const armed = await registry.arm({ listenerIds: ids }, context);
+      assert.equal(armed.status, "armed", JSON.stringify(armed.error));
+      await live.setPlaying(true);
+      await sleep(6000, undefined, { signal });
+      const before = await check();
+      assert(
+        before.every((bar) => bar > 0),
+        "No sealed bars",
+      );
+      await sample(100);
+      const after = await check();
+      assert(
+        after.every((bar, i) => bar > before[i] && bar <= 32),
+        "Invalid loaded playback range",
+      );
+      receipt = { pass, before, after };
+    }
+    const released = await registry.disarm(ids, context);
+    assert.equal(released.status, "off", released.error);
     await live.setPlaying(false);
   } catch (e) {
     errors.push(e);

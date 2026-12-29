@@ -1,18 +1,26 @@
 import {
   MAX_LIVE_EVENTS_PER_SESSION,
+  decisionOperationSchema,
+  decisionConfigurationSchema,
+  decisionViewSchema,
+  decisionResultSchema,
+  type DecisionOperation,
+  type DecisionResult,
+  type DecisionView,
   activeAgentInstanceSchema,
   agentDefinitionSchema,
   agentReasoningEffortSchema,
   agentEventListenerSchema,
   liveEventDefinitionSchema,
   liveEventInitialStateSchema,
+  monitorBarTriggerStateSchema,
   liveEventOccurrenceSchema,
   liveEventResolutionSchema,
   outputSubscriptionSchema,
   skillNameSchema,
-  type AgentEventListener,
   type LiveEventDefinition,
 } from "@ableton-agent/agent-config/schemas";
+export type { DecisionOperation, DecisionResult, DecisionView };
 import {
   DEFAULT_LISTENING_TIMING_POLICY,
   audioObservationKindSchema,
@@ -689,7 +697,10 @@ export const liveEventDefinitionDraftSchema = z.discriminatedUnion("kind", [
       classification: z.literal("discrete"),
       name: z.string().trim().min(1).max(160),
       enabled: z.boolean(),
-      target: desktopTrackEventTargetSchema,
+      target: desktopTrackEventTargetSchema.extend({
+        listenerId: z.string().min(1).max(256),
+        deviceReference: z.string().min(1).max(256),
+      }),
     })
     .strict(),
 ]);
@@ -717,6 +728,14 @@ export const desktopAgentEventListenerSchema = z.object({
 export type DesktopAgentEventListener = z.infer<
   typeof desktopAgentEventListenerSchema
 >;
+export type ListenerSettings = Omit<
+  z.infer<(typeof ipcSchemas)["events:assign-listener"]["request"]>,
+  "agentInstanceId" | "eventId"
+>;
+export type ListenerUpdate = Omit<
+  z.infer<(typeof ipcSchemas)["events:update-listener"]["request"]>,
+  "agentInstanceId" | "eventId"
+>;
 
 export const desktopLiveEventStateSchema = z.object({
   definition: liveEventDefinitionSchema,
@@ -727,8 +746,17 @@ export const desktopLiveEventStateSchema = z.object({
 });
 export type DesktopLiveEventState = z.infer<typeof desktopLiveEventStateSchema>;
 
+const latestMonitorBarSchema = z.object({
+  id: z.string().min(1),
+  publishedAtMs: z.number().nonnegative(),
+  available: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  bar: z.number().int(),
+});
+
 export const desktopMonitorSchema = z.object({
   listenerId: z.string().min(1),
+  deviceReference: z.string().min(1),
   trackReference: z.string().min(1),
   displayName: z.string().max(128),
   ready: z.boolean(),
@@ -749,8 +777,23 @@ export const desktopMonitorSchema = z.object({
     .nullable(),
   periodBars: z.number().int().positive().nullable(),
   lastBar: z.number().int().nullable(),
+  latest: latestMonitorBarSchema.optional(),
 });
 export type DesktopMonitor = z.infer<typeof desktopMonitorSchema>;
+
+const monitorInspectionSchema = z.strictObject({
+  sessionId: z.string().min(1),
+  listenerId: desktopMonitorSchema.shape.listenerId,
+  deviceReference: desktopMonitorSchema.shape.deviceReference,
+  trackReference: desktopMonitorSchema.shape.trackReference,
+  wire: agentEventListenerSchema.pick({ id: true, eventId: true }).optional(),
+});
+export type MonitorInspection = z.infer<typeof monitorInspectionSchema>;
+const monitorReadoutSchema = z.object({
+  latest: latestMonitorBarSchema.optional(),
+  skippedBars: z.number().int().nonnegative().optional(),
+});
+export type MonitorReadout = z.infer<typeof monitorReadoutSchema>;
 
 export const desktopMonitorsStateSchema = z.object({
   available: z.boolean(),
@@ -768,6 +811,14 @@ export const desktopMonitorsStateSchema = z.object({
 export type DesktopMonitorsState = z.infer<typeof desktopMonitorsStateSchema>;
 
 export const desktopEventsStateSchema = z.object({
+  decisions: z
+    .array(
+      z.object({
+        agentInstanceId: z.string().uuid(),
+        agent: decisionViewSchema,
+      }),
+    )
+    .optional(),
   events: z.array(desktopLiveEventStateSchema),
   monitors: desktopMonitorsStateSchema,
   activeSessionId: z.string().min(1).optional(),
@@ -886,7 +937,7 @@ export const liveEventTriggerSchema = z.object({
   sdkSessionId: z.string().min(1),
   kind: z.string().min(1).max(128),
   sourceTrack: z.string().min(1).max(512),
-  state: liveEventInitialStateSchema,
+  state: z.union([liveEventInitialStateSchema, monitorBarTriggerStateSchema]),
   observedAt: z.string().datetime(),
   messagePrefix: z.string().max(4_096).optional(),
   occurrence: z.string().max(12_000),
@@ -1153,22 +1204,50 @@ const forkedAgentHistoryMessageSchema = z.object({
   agentMode: agentModeSchema.optional(),
 });
 
-export const desktopActiveAgentSchema = activeAgentInstanceSchema.extend({
-  chatModel: z
-    .object({
-      model: z.string().min(1),
-      reasoningEffort: agentReasoningEffortSchema.optional(),
-    })
-    .optional(),
-  mode: agentModeSchema.optional(),
-  boundTracks: activeAgentInstanceSchema.shape.boundTracks.default([]),
-  outputSubscriptions: z.array(desktopOutputAssignmentSchema).default([]),
-  forkedHistory: z.array(forkedAgentHistoryMessageSchema).optional(),
-  triggerHistory: z
-    .array(liveEventTriggerSchema)
-    .max(MAX_AGENT_TRIGGER_HISTORY)
-    .optional(),
+const storedDecisionAgent = z.strictObject({
+  id: z.string().uuid(),
+  version: z.number().int().positive(),
+  configuration: decisionConfigurationSchema,
 });
+
+export const desktopActiveAgentSchema = activeAgentInstanceSchema
+  .extend({
+    decisionAgents: z.array(storedDecisionAgent).optional(),
+    // Convert saved definitions only. Drop the old run settings and any authority.
+    drummer: z
+      .object({
+        id: storedDecisionAgent.shape.id,
+        version: z
+          .number()
+          .int()
+          .nonnegative()
+          .transform((version) => Math.max(1, version)),
+        configuration: z.object({
+          ...decisionConfigurationSchema.shape,
+          name: decisionConfigurationSchema.shape.name.default("Drummer"),
+        }),
+      })
+      .optional(),
+    chatModel: z
+      .object({
+        model: z.string().min(1),
+        reasoningEffort: agentReasoningEffortSchema.optional(),
+      })
+      .optional(),
+    mode: agentModeSchema.optional(),
+    boundTracks: activeAgentInstanceSchema.shape.boundTracks.default([]),
+    outputSubscriptions: z.array(desktopOutputAssignmentSchema).default([]),
+    forkedHistory: z.array(forkedAgentHistoryMessageSchema).optional(),
+    triggerHistory: z
+      .array(liveEventTriggerSchema)
+      .max(MAX_AGENT_TRIGGER_HISTORY)
+      .optional(),
+  })
+  .transform(({ drummer, ...agent }) =>
+    drummer && !agent.decisionAgents
+      ? { ...agent, decisionAgents: [drummer] }
+      : agent,
+  );
 export type DesktopActiveAgent = z.infer<typeof desktopActiveAgentSchema>;
 
 export const desktopAgentModelSchema = z
@@ -1237,7 +1316,7 @@ export const autoApprovalTargetSchema = z.union([
 export type AutoApprovalTarget = z.infer<typeof autoApprovalTargetSchema>;
 
 export const desktopAgentConfigOverridesSchema =
-  desktopActiveAgentSchema.shape.config.partial().strict();
+  activeAgentInstanceSchema.shape.config.partial().strict();
 export type DesktopAgentConfigOverrides = z.infer<
   typeof desktopAgentConfigOverridesSchema
 >;
@@ -1318,9 +1397,11 @@ export const sessionSchema = z
       .array(liveEventDefinitionSchema)
       .max(MAX_LIVE_EVENTS_PER_SESSION)
       .default([]),
-    /** Live track references whose monitors re-arm when their device connects. */
-    armedMonitorTracks: z
-      .array(z.string().min(1).max(200))
+    /** The path-derived listener ID alone can be reused by a sibling after a move. */
+    armedMonitors: z
+      .array(
+        desktopMonitorSchema.pick({ listenerId: true, deviceReference: true }),
+      )
       .max(256)
       .default([]),
   })
@@ -2062,7 +2143,7 @@ export const appEventSchema = z.discriminatedUnion("type", [
 ]);
 export type DesktopAppEvent = z.infer<typeof appEventSchema>;
 
-export const ipcSchemas = {
+const agentIpcSchemas = {
   "app:lifecycle": {
     request: z.object({}),
     response: z.object({
@@ -2364,6 +2445,9 @@ export const ipcSchemas = {
     }),
     response: z.object({ cancelled: z.boolean() }),
   },
+} as const;
+
+const appIpcSchemas = {
   "profiles:get": {
     request: z
       .object({ selectedProfile: profileNameSchema.optional() })
@@ -2679,6 +2763,8 @@ export const ipcSchemas = {
         messagePrefix: agentEventListenerSchema.shape.messagePrefix,
         preparedContext: agentEventListenerSchema.shape.preparedContext,
         when: agentEventListenerSchema.shape.when,
+        monitorCadence: agentEventListenerSchema.shape.monitorCadence,
+        monitorContext: agentEventListenerSchema.shape.monitorContext,
       })
       .strict(),
     response: desktopAgentEventListenerSchema,
@@ -2707,18 +2793,32 @@ export const ipcSchemas = {
         when: z
           .union([agentEventListenerSchema.shape.when.unwrap(), z.null()])
           .optional(),
+        monitorCadence: agentEventListenerSchema.shape.monitorCadence,
+        monitorContext: agentEventListenerSchema.shape.monitorContext,
       })
       .strict()
       .refine(
-        ({ enabled, responseMode, messagePrefix, preparedContext, when }) =>
-          enabled !== undefined ||
-          responseMode !== undefined ||
-          messagePrefix !== undefined ||
-          preparedContext !== undefined ||
-          when !== undefined,
+        (request) =>
+          Object.entries(request).some(
+            ([key, value]) =>
+              key !== "agentInstanceId" &&
+              key !== "eventId" &&
+              value !== undefined,
+          ),
         "At least one listener setting must be provided",
       ),
     response: desktopAgentEventListenerSchema,
+  },
+  "events:decision": {
+    request: z.strictObject({
+      agentInstanceId: z.string().uuid(),
+      operation: decisionOperationSchema,
+    }),
+    response: decisionResultSchema,
+  },
+  "monitors:inspect": {
+    request: monitorInspectionSchema,
+    response: monitorReadoutSchema,
   },
   "monitors:refresh": {
     request: z.object({}).strict(),
@@ -2800,6 +2900,10 @@ export const ipcSchemas = {
   },
 } as const;
 
+export const ipcSchemas: typeof agentIpcSchemas & typeof appIpcSchemas = {
+  ...agentIpcSchemas,
+  ...appIpcSchemas,
+};
 export type IpcChannel = keyof typeof ipcSchemas;
 export type RequestOf<C extends IpcChannel> = z.infer<
   (typeof ipcSchemas)[C]["request"]
@@ -3083,6 +3187,10 @@ export interface DesktopApi {
   };
   events: {
     list(): Promise<DesktopEventsState>;
+    decision(
+      agentInstanceId: string,
+      operation: DecisionOperation,
+    ): Promise<DecisionResult>;
     inspectSelection(): Promise<LiveEventSelection>;
     create(definition: LiveEventDefinitionDraft): Promise<LiveEventDefinition>;
     update(
@@ -3095,14 +3203,7 @@ export interface DesktopApi {
     assignListener(
       agentInstanceId: string,
       eventId: string,
-      settings: Pick<
-        AgentEventListener,
-        | "enabled"
-        | "responseMode"
-        | "messagePrefix"
-        | "preparedContext"
-        | "when"
-      >,
+      settings: ListenerSettings,
     ): Promise<DesktopAgentEventListener>;
     unassignListener(
       agentInstanceId: string,
@@ -3111,17 +3212,12 @@ export interface DesktopApi {
     updateListener(
       agentInstanceId: string,
       eventId: string,
-      settings: Partial<
-        Pick<AgentEventListener, "enabled" | "responseMode"> & {
-          messagePrefix: string | null;
-          preparedContext: AgentEventListener["preparedContext"];
-          when: NonNullable<AgentEventListener["when"]> | null;
-        }
-      >,
+      settings: ListenerUpdate,
     ): Promise<DesktopAgentEventListener>;
     subscribe(handler: (event: DesktopAppEvent) => void): () => void;
   };
   monitors: {
+    inspect(target: MonitorInspection): Promise<MonitorReadout>;
     refresh(): Promise<DesktopMonitorsState>;
     arm(listenerIds?: string[]): Promise<DesktopMonitorsState>;
     disarm(listenerIds?: string[]): Promise<DesktopMonitorsState>;

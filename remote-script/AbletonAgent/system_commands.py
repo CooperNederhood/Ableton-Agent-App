@@ -1885,7 +1885,74 @@ def _session_clip_launch_state(context, track, target):
 
 
 def _launch_session_clip_params(params):
-    return _session_clip_target_params(params)
+    error = _session_clip_target_params(params, ["jam"])
+    if error or "jam" not in params:
+        return error
+    jam = params["jam"]
+    if not isinstance(jam, dict) or set(jam) != {
+        "targetBeat", "tempo", "playing", "clipName", "liveSetId", "playingSlotIndex"
+    }:
+        return "Invalid jam launch scope"
+    if (not isinstance(jam["liveSetId"], str) or not jam["liveSetId"]
+            or type(jam["playingSlotIndex"]) is not int
+            or not -2 <= jam["playingSlotIndex"] <= 255):
+        return "Invalid jam Set or slot"
+    for key in ("targetBeat", "tempo"):
+        value = jam[key]
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            return "Invalid jam timing"
+    if jam["targetBeat"] % 4 or not isinstance(jam["clipName"], str) or not jam["clipName"]:
+        return "Expected a named clip and a bar boundary"
+    if jam["playing"] is not None:
+        try:
+            uuid.UUID(jam["playing"])
+        except (AttributeError, TypeError, ValueError):
+            return "Invalid playing clip reference"
+    return None
+
+
+def _jam_stopped_track(track, params):
+    from .session_listening_source import _empty_arrangement
+    jam = params.get("jam")
+    return (jam is not None and jam["playingSlotIndex"] == -2
+            and jam["playing"] is None and _empty_arrangement(track))
+
+
+def _check_jam_launch(context, track, slot, params):
+    # Check on Live's main thread: firing after Stop would restart transport.
+    from .session_listening_source import _clip_launch_quantization, ClipLaunchQuantization
+    from .listening_playback import _overdub_state
+    song = context.song
+    jam = params["jam"]
+    if not song.is_playing or not (
+        jam["targetBeat"] - 4 <= song.current_song_time < jam["targetBeat"] - 0.25
+        and song.signature_numerator == song.signature_denominator == 4
+        and abs(song.tempo - jam["tempo"]) < 0.001
+    ):
+        raise ProtocolFailure("conflict", "Jam playback window expired")
+    if (not slot.has_clip or _clip_reference(context, slot.clip) != params["expectedClipReference"]
+            or slot.clip.name != jam["clipName"] or not slot.clip.is_midi_clip
+            or not slot.clip.looping or slot.clip.muted
+            or slot.clip.launch_mode != 0 or slot.clip.legato
+            or _safe_lom_getattr(slot.clip, "follow_action_enabled") is True
+            or _safe_lom_getattr(slot.clip, "is_recording") is not False
+            or _safe_lom_getattr(song, "record_mode") is not False
+            or _safe_lom_getattr(song, "session_record") is not False
+            or _overdub_state(song) is not False
+            # Automation Arm alone does not record during playback.
+            or not isinstance(_safe_lom_getattr(song, "session_automation_record"), bool)):
+        raise ProtocolFailure("conflict", "Jam clip or recording state changed")
+    quantization = _clip_launch_quantization(slot.clip, ClipLaunchQuantization)
+    if not (quantization == 5 or (quantization == 0 and song.clip_trigger_quantization == 4)):
+        raise ProtocolFailure("conflict", "Jam requires One Bar quantization")
+    if (build_live_identity(song)["liveSetId"] != jam["liveSetId"]
+            or track.playing_slot_index != jam["playingSlotIndex"]
+            or (track.playing_slot_index == -2 and not _jam_stopped_track(track, params))
+            or track.fired_slot_index != -1
+            or _session_clip_launch_state(context, track, slot.clip)["trackPlayingClipReference"]
+            != jam["playing"]):
+        raise ProtocolFailure("conflict", "Jam playback was taken over")
 
 
 def launch_session_clip(context, params):
@@ -1903,7 +1970,7 @@ def launch_session_clip(context, params):
             "unsupported_capability",
             "This Live version does not expose Session playback state",
         )
-    if track.playing_slot_index == -2:
+    if track.playing_slot_index == -2 and not _jam_stopped_track(track, params):
         raise ProtocolFailure(
             "conflict",
             "Cannot safely launch while this track is playing Arrangement content",
@@ -1946,6 +2013,11 @@ def launch_session_clip(context, params):
 
     def start_verification(on_success, on_failure):
         def finish_failure(exc):
+            if "jam" in params:
+                # Recovery by firing or stopping a slot could undo a manual takeover.
+                on_failure(exc if isinstance(exc, ProtocolFailure) else
+                           ProtocolFailure("lom_error", "Jam launch could not be verified"))
+                return
             try:
                 if before["targetIsPlaying"] or before["targetIsTriggered"]:
                     on_failure(exc)
@@ -2074,6 +2146,8 @@ def launch_session_clip(context, params):
                 finish_failure(exc)
 
         try:
+            if "jam" in params:
+                _check_jam_launch(context, track, slot, params)
             slot.fire()
         except Exception as exc:
             finish_failure(exc)

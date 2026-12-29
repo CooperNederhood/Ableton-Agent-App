@@ -165,6 +165,7 @@ import {
   SESSION_TRANSPORT_GUIDANCE,
   type AgentContextOperationParams,
   type ListeningOperationParams,
+  type DecisionOperation,
   type ListeningToolServices,
 } from "./listening-tools.js";
 export * from "./listening-tools.js";
@@ -586,7 +587,11 @@ export interface AbletonToolSet {
     Tool<WarpMarkerOperationParams>,
     Tool<SpecializedDeviceOperationParams>,
     Tool<WorkflowJobOperationParams>,
-    ...(Tool<ListeningOperationParams> | Tool<AgentContextOperationParams>)[],
+    ...(
+      | Tool<ListeningOperationParams>
+      | Tool<AgentContextOperationParams>
+      | Tool<DecisionOperation>
+    )[],
     Tool<{
       sql: string;
       parameters?: SetSqlParameters | undefined;
@@ -884,13 +889,15 @@ export function createAbletonTools(
     );
   }
   const contextTools: (
-    Tool<ListeningOperationParams> | Tool<AgentContextOperationParams>
+    | Tool<ListeningOperationParams>
+    | Tool<AgentContextOperationParams>
+    | Tool<DecisionOperation>
   )[] = [];
   if (
     services.executeListeningOperation !== undefined ||
     services.executeContextOperation !== undefined
   ) {
-    const [listening, context] = createListeningTools({
+    const [listening, context, decisions] = createListeningTools({
       executeListeningOperation: (params, invocation) => {
         if (services.executeListeningOperation === undefined) {
           throw new AbletonToolPreconditionError(
@@ -912,6 +919,7 @@ export function createAbletonTools(
     });
     if (services.executeListeningOperation !== undefined) {
       contextTools.push(requireConnectedTool(listening, services));
+      contextTools.push(requireConnectedTool(decisions, services));
     }
     if (services.executeContextOperation !== undefined) {
       contextTools.push(withStructuredFailures(context));
@@ -1485,7 +1493,8 @@ Select only needed columns; filter narrowly by Live Set, time range, and IDs usi
       ...new Set(
         abletonToolMetadata
           .filter((metadata) =>
-            metadata.name === "ableton_listening"
+            metadata.name === "ableton_listening" ||
+            metadata.name === "ableton_decision_agents"
               ? services.executeListeningOperation !== undefined
               : metadata.name === "ableton_context"
                 ? services.executeContextOperation !== undefined
@@ -1589,42 +1598,44 @@ export function scopeAbletonTools(
           ),
       )
       .join(" ");
-    const actionArguments =
-      tool.name === "ableton_context" || tool.name === "ableton_listening"
-        ? ` Action arguments: ${selected
-            .map(
-              (descriptor) =>
-                `${descriptor.action}(${Object.keys(
-                  descriptor.inputSchema.toJSONSchema().properties ?? {},
-                )
-                  .filter((name) => name !== "action")
-                  .join(", ")})`,
-            )
-            .join("; ")}.`
-        : "";
-    const scopedTool =
-      tool.name === "ableton_listening" || tool.name === "ableton_context"
+    const describeActions =
+      tool.name === "ableton_context" ||
+      tool.name === "ableton_listening" ||
+      tool.name === "ableton_decision_agents";
+    const actionArguments = describeActions
+      ? ` Action arguments: ${selected
+          .map(
+            (descriptor) =>
+              `${descriptor.action}(${Object.keys(
+                descriptor.inputSchema.toJSONSchema().properties ?? {},
+              )
+                .filter((name) => name !== "action")
+                .join(", ")})`,
+          )
+          .join("; ")}.`
+      : "";
+    const scopedTool = describeActions
+      ? {
+          ...tool,
+          description: `${scopedDescription}\nAllowed action values in this scope: ${selected.map((descriptor) => descriptor.action).join(", ")}. Each schema variant is an alternative selected by action, not a restriction to only the final variant. Use the arguments required by the selected action.${actionArguments}${selected.some((descriptor) => descriptor.action === "inspect-listeners") && selected.some((descriptor) => descriptor.action.startsWith("play-")) ? " Eligible listeners are resolved automatically from the requested source; inspect-listeners is optional for disambiguation, never a prerequisite. Never guess listener IDs." : ""}`,
+        }
+      : tool.name === "ableton_transport"
         ? {
             ...tool,
-            description: `${scopedDescription}\nAllowed action values in this scope: ${selected.map((descriptor) => descriptor.action).join(", ")}. Each schema variant is an alternative selected by action, not a restriction to only the final variant. Use the arguments required by the selected action.${actionArguments}${selected.some((descriptor) => descriptor.action === "inspect-listeners") && selected.some((descriptor) => descriptor.action.startsWith("play-")) ? " Eligible listeners are resolved automatically from the requested source; inspect-listeners is optional for disambiguation, never a prerequisite. Never guess listener IDs." : ""}`,
+            description: transportDescription(
+              selected.map((descriptor) => descriptor.action),
+            ),
           }
-        : tool.name === "ableton_transport"
+        : tool.name === "ableton_tracks"
           ? {
               ...tool,
-              description: transportDescription(
-                selected.map((descriptor) => descriptor.action),
+              description: tracksDescription(
+                selected.some(
+                  (descriptor) => descriptor.action === "stop-clips",
+                ),
               ),
             }
-          : tool.name === "ableton_tracks"
-            ? {
-                ...tool,
-                description: tracksDescription(
-                  selected.some(
-                    (descriptor) => descriptor.action === "stop-clips",
-                  ),
-                ),
-              }
-            : tool;
+          : tool;
     if (selected.length === descriptors.length) return [scopedTool];
     const parameters =
       selected.length === 1

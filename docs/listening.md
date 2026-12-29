@@ -38,9 +38,10 @@ Only processed measurements leave the device. Raw audio is never stored.
 Wiring's **Add listener** and `ableton_listening` action `add-listener`
 share the same placement path. Pass `track: {kind: "regular", index,
 expectedReference, expectedName}` from track inspection. On an audio track,
-a MIDI track with an instrument, or a group bus, placement reuses a top-level
-listener in place or adds the bundled effect at the end. Multiple matching devices are
-ambiguous: no new device is added. Neither placement nor reuse starts a pass.
+a MIDI track with an instrument, or a group bus, Wiring appends the bundled
+effect at the end. The tool normally reuses one existing top-level listener
+and rejects ambiguity; pass `additional: true` to explicitly append another.
+Neither placement nor reuse starts a pass.
 Use separate listeners for a child and its group: the bus measures the audio
 that actually reaches that device, not a combination of the children's feature
 tables. If no Arrangement bounds are given, clips on the selected tracks
@@ -252,28 +253,31 @@ window is needed.
 
 The flows above are **capture listening**: the agent plays an exact range, and
 the result is stored for later reading. **Monitoring** is different. It is an
-open-ended observer that follows whatever plays on up to 8 tracks, bar by bar,
+open-ended observer that follows whatever plays on up to 8 devices, bar by bar,
 and reports when a repeating pattern settles or changes. Nothing is stored in
 the context database.
 
-Monitors are **shared and app-wide**: one set of armed tracks, whether the
+Monitors are **shared and app-wide**: one set of armed devices, whether the
 agent armed them with a tool call or the user armed them from the Desktop app
 (Wiring tab or the toolbar's **Arm all**). Every agent wired to a monitor in
 Wiring receives its episodes as Live events, so it does not need to poll.
+Two listeners on the same track have independent observers. Select each by
+`listenerDeviceReference` in `sources`. A listener ID identifies a device path;
+the Live device reference distinguishes another device moved into that slot.
 
 - `start-monitoring` arms listeners on the chosen tracks (adding to whatever
   is already armed). It does not start playback: the user (or another tool)
   presses play, or fires a Session clip, whenever they like. If Live is
   playing, the status is `waiting` and new tracks are `pending`; they join at
-  the next stop. With `maxBars`, each new monitor closes itself (`closed`,
-  reason `completed`) after that many bars; without it, a monitor follows
-  until stopped.
+  the next stop. With `maxBars`, the caller's subscription expires after
+  that many bars. The Monitor closes when the last subscription ends.
 - `get-monitoring` returns the status (`off`, `waiting`, `armed`,
   `monitoring`, `rearming`, `failed`) and new episodes since `afterSequence`.
   Each response's `nextSequence` is the last delivered episode (-1 before
   any); pass it back unchanged as the next `afterSequence`.
-- `stop-monitoring` disarms the given `listenerIds`, or every monitor when
-  they are omitted.
+- `stop-monitoring` releases the caller's subscriptions to the given
+  `listenerIds`, or all of its subscriptions when omitted. Other agents,
+  decision wires and manual arms keep their own subscriptions.
 
 Monitoring reuses the existing `arrangement` device mode: each pass arms at the
 current stopped playhead and records the same measurements a capture listen
@@ -284,21 +288,26 @@ rolloff. These enrich the features held for each bar; pattern matching still
 uses the mel grid. `packages/runtime/src/monitoring-controller.ts`
 runs the loop:
 
-1. Plan a pass for every armed track from the stopped playhead (up to 600
-   seconds, and no more bars than the feature grid can segment at once:
-   `monitoringPassBars`). When every armed monitor has a `maxBars` budget,
+1. Plan a pass for every armed device from the stopped playhead (up to 600
+   seconds, or 300 bars at 120 BPM in 4/4). A finite request can run up to 256 bars within the time limit:
+   Monitoring builds one bar's grid at a time, using the original sample
+   clock. When every armed monitor has a `maxBars` budget,
    the pass ends after the largest one, so it finishes on its own instead of
    being cancelled mid-capture. While Live is playing, it waits and retries. Arming or disarming
    a track while a pass is armed but not yet playing re-plans it. An armed
    pass waits for play for up to `MAX_NATIVE_METRIC_LAUNCH_WAIT_MS` (10
    minutes; capture listening keeps its 10-second default via
-   `launchWaitMs`). Shortly before that the controller cancels and re-arms,
+   `launchWaitMs`). The Max watchdog budgets this wait separately from
+   playback and still stops analysis after two seconds without a heartbeat.
+   Shortly before the wait expires the controller cancels and re-arms,
    so the device never times out and disconnects while the user is idle.
 2. Arm the listeners with a streaming sink
    (`packages/runtime/src/monitoring-stream.ts`). Once every measurement has
    arrived for a bar, it seals the bar and derives that bar's listening
    features once, exactly as a capture listen would. Mel bands decide whether
-   bars match; the other features are kept for the summary.
+   bars match; the other features are kept for the summary. If the FFT
+   reader fails, it reports the missing range on the next stream flush
+   so healthy measurements can keep sealing bars.
 3. Each sealed bar goes to that track's `MonitoringObserver`
    (`packages/protocol/src/monitoring-observer.ts`). This state machine tries
    loop lengths of 1, 2, 4 and 8 bars (up to `maxWindowBars`). It emits
@@ -318,21 +327,52 @@ runs the loop:
 4. If playback stops or jumps, the pass ends, the observers emit `uncertain`,
    and monitoring re-arms from the new stopped position. The device reports a
    stop mid-pass as `metric_source_transport_stopped` and still confirms its
-   cleanup, so it stays connected and ready for the next pass. A pass that fills
+   cleanup, so it stays connected and ready for the next pass. When several
+   listeners share a pass, each reports the same stop independently. Signature
+   waits for those reports before cancelling any listener that hasn't responded.
+   A pass that fills
    its planned bars while Live keeps playing emits `uncertain` with reason
    `pass-limit` and re-arms after the next stop.
 
 ### What a monitor remembers
 
-Each observer keeps two kinds of memory, both bounded:
+Listening does not depend on the agent's role. A stored passage and a streaming
+bar use the same segments, feature definitions, channel order and comparison
+math. `listeningColumnMeans` reduces each column independently (also available
+as `segmentColumnMeans` on full-segment evidence reads). `listeningWindows`
+accepts ordered rows from either path. A missing cell makes that column mean
+unavailable, not zero. A mean of bar RMS values is not whole-passage RMS.
+
+Finite captures and monitors validate the pass description once per stream
+and reuse its frozen geometry and digest. Incoming chunks still have to match
+the pass, previous digest, sequence and sample coverage. Subscribers share
+the immutable measurements rather than copying the arrays for each reader.
+
+At each bar boundary the listener sends each metric family as soon as its
+records or explicit gaps cover the bar. Different families can be in flight
+together, but unacknowledged chunks still count toward the eight-chunk limit.
+The monitor waits for coverage from every available family.
+
+Every completed bar publishes one frozen report, even before a pattern exists.
+The pass, listener and sequence identify it across rewinds. Current evidence,
+recent rows, quality and phase comparisons are shared; consumers choose what
+to read. The 1/2/4/8-bar statistics include the current bar and count valid
+values. Deviations use complete **preceding** windows instead. A mel gap
+interrupts recognition and decisions but preserves other measurements for
+inspection. Stop and seek clear the rolling state.
+
+Memory stays bounded:
 
 - **Working buffer**: the most recent bars still being judged, at most twice
   the longest loop (16 bars with the default 8-bar window).
 - **State memory**: one copy of each bar of the current pattern and of the
   previous pattern (at most 8 bars each).
 
-So a monitor never holds more than 32 bars of features, however long Live
-plays. For example, a 4-bar loop A played 8 times, then a 4-bar loop B played
+- **Recent evidence**: eight observations and the phase used for comparison.
+  `registry.recent(listenerId)` returns the last eight reports by reference.
+  History records IDs and timings rather than the full grids.
+
+For example, a 4-bar loop A played 8 times, then a 4-bar loop B played
 8 times:
 
 | Bar | What happens                                                        | Event                                         |
@@ -353,6 +393,61 @@ stays listed as disconnected ("reload the device in Live") instead of
 silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
+
+## Decision agents
+
+Start the local [Ollama server](testing.md#local-drummer-decision-benchmark-opt-in-macos)
+on `127.0.0.1:11439` with an installed System One model. Use steady 4/4,
+One Bar launch quantization and a separate target track. While stopped,
+connect an existing Monitor to one or more named agents. Each agent chooses
+between holding and launching a looping MIDI Session clip. For example:
+
+> Write a sparse and a driving beat on Drums. Follow the synth Monitor.
+> Stay out at first, then enter when there's space. Use Tev1 4B. I'll press Play.
+
+Wiring and the controlling agent edit the same definition. Changes apply
+to fresh evidence without a restart. Each agent begins in shadow and needs
+explicit permission to launch. The musician controls transport.
+Each listening device owns one State Machine. Wires choose current measurements,
+up to eight bars of shared history, or the matching phase of the established
+pattern **before** the current bar updates it. A change compares bar means
+against the previous bar or that pattern phase. Missing values appear as `?`.
+`bar` uses completed bars even if the player never repeats.
+`event` waits for a selected pattern event; `both` includes observer state
+and events alongside each bar. These are two views of one capture, not two
+listeners. A feature can supply its own values, per-dimension means or the
+change between two bar means. Missing evidence is not silence.
+
+For intensity following, use `policy.intensity` instead of asking the model
+to do arithmetic. It preserves the sixteenth-note attack pattern and compares
+attacks per bar and mean linear RMS against the agent's ordered `bands`.
+The first band meeting either minimum suggests a role. It does not restrict
+the model's choices: zero detected attacks do not cancel loudness evidence.
+For example, try energetic at 8 attacks or 0.13, steady at 5 or 0.075, then
+sparse at 1 or 0.01. Calibrate these to the instrument, or reverse the roles
+to complement the player. `waitForPattern`
+can delay entry until the observer is tracking. Other policies still use the
+agent's chosen features and roles directly.
+
+After approval, press Play. `hold` means stay silent before entry or keep the
+current groove without restarting it. Live queues launches; the runtime
+starts the model while Live checks playback, using the last confirmed clip
+and bars held through the observed bar. A queued launch needs confirmation
+first. A takeover discards the prediction. The scheduler uses Live's playhead
+to select a future bar independently of when the model finishes. If the next
+boundary is too close, it selects the following one. A new bar replaces an
+unfinished prediction. Once a choice is ready, the bar that opens its launch
+window waits for readback instead of cancelling the launch. It never retargets a late
+answer. `capture-failed` means the input pass failed, not that you pressed Stop.
+This is not beat-by-beat accompaniment. Ask for
+shadow mode to see decisions without sending launches, or ask what the
+agent heard and chose to inspect the recent window.
+
+Stopping transport interrupts evidence, not the agent. Monitoring re-arms
+while stopped. A native capture that reaches its pass limit must also wait
+for Stop before recording fresh measurements. Deleting an agent releases
+only its own Monitor subscription. Release all subscriptions before an
+extractive listen.
 
 ## Measurements
 

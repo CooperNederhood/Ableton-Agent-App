@@ -5895,7 +5895,15 @@
           "expectedReference": "00000000-0000-4000-8000-000000000099",
           "expectedName": "x",
           "sceneIndex": 0,
-          "expectedClipReference": "00000000-0000-4000-8000-000000000099"
+          "expectedClipReference": "00000000-0000-4000-8000-000000000099",
+          "jam": {
+            "targetBeat": 4,
+            "liveSetId": "x",
+            "playingSlotIndex": -2,
+            "tempo": 1,
+            "playing": "00000000-0000-4000-8000-000000000099",
+            "clipName": "x"
+          }
         }
       },
       "success": {
@@ -6799,6 +6807,7 @@
             "targetTriggered": false,
             "targetRecording": false,
             "playingSlotIndex": -2,
+            "arrangementEmpty": false,
             "firedSlotIndex": -2,
             "selectedClipReference": "00000000-0000-4000-8000-000000000099"
           },
@@ -6811,6 +6820,7 @@
             "targetTriggered": false,
             "targetRecording": false,
             "playingSlotIndex": -2,
+            "arrangementEmpty": false,
             "firedSlotIndex": -2,
             "selectedClipReference": "00000000-0000-4000-8000-000000000099"
           },

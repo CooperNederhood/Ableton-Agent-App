@@ -1,3 +1,4 @@
+import type { MONITOR_CONTEXT_KEYS } from "@ableton-agent/agent-config/schemas";
 import type {
   DesktopLiveEventState,
   DesktopLiveSetSnapshot,
@@ -5,6 +6,19 @@ import type {
   LiveEventDefinitionDraft,
   LiveEventSelection,
 } from "../contracts";
+
+export const monitorContextLabels: Record<
+  (typeof MONITOR_CONTEXT_KEYS)[number],
+  string
+> = {
+  current: "This bar",
+  history: "Recent bars",
+  pattern: "Pattern",
+  statistics: "Statistics",
+  trends: "Trends",
+  deviations: "Deviations",
+  quality: "Measurement quality",
+};
 
 export const defaultParameterPolicy = {
   minimumNormalizedDelta: 0.01,
@@ -53,15 +67,27 @@ export function trackLocator(
 export function trackDraft(
   track: DesktopTrack,
   snapshot: DesktopLiveSetSnapshot,
-  kind: TrackEventKind,
+  ...[kind, monitor]:
+    | [(typeof clipEventKinds)[number]]
+    | ["track.pattern_changed", { listenerId: string; deviceReference: string }]
 ): LiveEventDefinitionDraft {
-  return {
-    kind,
-    classification: "discrete",
+  const common = {
+    classification: "discrete" as const,
     name: `${track.name}: ${eventKindLabels[kind]}`,
     enabled: true,
-    target: { track: trackLocator(snapshot, track) },
   };
+  const target = { track: trackLocator(snapshot, track) };
+  if (kind === "track.pattern_changed")
+    return {
+      ...common,
+      kind,
+      target: {
+        ...target,
+        listenerId: monitor.listenerId,
+        deviceReference: monitor.deviceReference,
+      },
+    };
+  return { ...common, kind, target };
 }
 
 export function parameterDraftFromSnapshot(

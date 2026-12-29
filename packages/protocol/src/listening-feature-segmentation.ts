@@ -24,6 +24,22 @@ export function segmentListeningObservation(
   observation: Pick<ListeningFeatureSource, "source" | "geometry">,
   evidence?: ListeningMusicalAlignment,
 ): ListeningFeatureSegment[] {
+  const segments = [];
+  let cells = 0;
+  for (const segment of iterateListeningSegments(observation, evidence)) {
+    cells += segment.grid?.cells.length ?? 0;
+    if (cells > LISTENING_FEATURE_LIMITS.cells)
+      throw new RangeError("feature_grid_cell_limit");
+    segments.push(segment);
+  }
+  return segments;
+}
+
+/** Streaming callers consume one grid at a time, using the original sample origin. */
+export function* iterateListeningSegments(
+  observation: Pick<ListeningFeatureSource, "source" | "geometry">,
+  evidence?: ListeningMusicalAlignment,
+): Generator<ListeningFeatureSegment> {
   const nativeGeometry = observation.geometry;
   const geometry =
     observation.source.view === "session"
@@ -47,30 +63,30 @@ export function segmentListeningObservation(
     startSample: geometry.startSample,
     endSample: geometry.endSample,
   };
-  if (evidence === undefined)
-    return [
-      {
-        ...base,
-        order: 0,
-        kind: "unaligned",
-        alignment: null,
-        alignmentReason: "musical-bar-alignment-not-established",
-      },
-    ];
+  if (evidence === undefined) {
+    yield {
+      ...base,
+      order: 0,
+      kind: "unaligned",
+      alignment: null,
+      alignmentReason: "musical-bar-alignment-not-established",
+    };
+    return;
+  }
   const alignment = listeningMusicalAlignmentSchema.parse(evidence);
   if (
     alignment.coordinate !== coordinate ||
     alignment.tempoBpm !== geometry.tempoBpm
-  )
-    return [
-      {
-        ...base,
-        order: 0,
-        kind: "unaligned",
-        alignment: null,
-        alignmentReason: "musical-alignment-incompatible",
-      },
-    ];
+  ) {
+    yield {
+      ...base,
+      order: 0,
+      kind: "unaligned",
+      alignment: null,
+      alignmentReason: "musical-alignment-incompatible",
+    };
+    return;
+  }
   const barBeats =
     (alignment.meter.numerator * 4) / alignment.meter.denominator;
   const origin = alignment.barOriginBeat;
@@ -116,13 +132,12 @@ export function segmentListeningObservation(
       start = end;
     }
   }
-  let cellCount = 0;
-  return ranges.map((range, order) => {
+  for (const [order, range] of ranges.entries()) {
     const cells: NonNullable<ListeningFeatureRange["grid"]>["cells"][number][] =
       [];
     let start = range.startBeat;
     while (start < range.endBeat - epsilon) {
-      if (++cellCount > LISTENING_FEATURE_LIMITS.cells)
+      if (cells.length >= LISTENING_FEATURE_LIMITS.cells)
         throw new RangeError("feature_grid_cell_limit");
       const position = (start - origin) / 0.25;
       const nearest = Math.round(position);
@@ -139,7 +154,7 @@ export function segmentListeningObservation(
     }
     const remainder =
       (((range.startBeat - origin) % barBeats) + barBeats) % barBeats;
-    return {
+    yield {
       ...base,
       ...range,
       order,
@@ -153,5 +168,5 @@ export function segmentListeningObservation(
         cells,
       },
     };
-  });
+  }
 }

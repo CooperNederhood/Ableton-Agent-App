@@ -4640,6 +4640,10 @@ kbd {
 .wiring-legend path.line.next {
   stroke-dasharray: 6 4;
 }
+.wiring-wires path.line.decision,
+.wiring-legend path.line.decision {
+  stroke-dasharray: 10 3 2 3;
+}
 .wiring-wires path.line.paused {
   stroke: var(--text-faint);
   stroke-dasharray: 2 4;
@@ -5067,6 +5071,7 @@ kbd {
 .wiring-seg button {
   display: flex;
   flex: 1;
+  min-height: 24px;
   align-items: center;
   justify-content: center;
   gap: 4px;
@@ -5075,6 +5080,9 @@ kbd {
 }
 .wiring-seg button + button {
   border-left: 1px solid var(--border);
+}
+.wiring-seg button:focus-visible {
+  outline-offset: -2px;
 }
 .wiring-seg button[aria-pressed="true"] {
   background: var(--selection);
@@ -5091,6 +5099,55 @@ kbd {
   margin: 0;
   padding: 0;
   border: 0;
+}
+.wiring-context-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 2px 6px;
+}
+.wiring-advanced code {
+  overflow-wrap: anywhere;
+}
+.wiring-fieldset.decision-panel,
+.decision-panel .wiring-fieldset {
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.decision-panel select,
+.decision-panel input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 24px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-hover);
+  color: var(--text);
+  font: inherit;
+}
+.decision-panel input[type="number"] {
+  width: 6rem;
+}
+.decision-panel .wiring-chips input {
+  flex: 1;
+}
+.decision-panel button {
+  min-width: 24px;
+  min-height: 24px;
+}
+.decision-panel pre {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: 1rem;
+}
+.decision-input {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1.1fr 24px;
+  gap: 4px;
+}
+.decision-input select:first-child {
+  grid-column: 1 / -1;
 }
 .wiring-check {
   display: flex;

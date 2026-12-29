@@ -31,6 +31,10 @@ import {
 } from "@ableton-agent/correlation";
 import { stableTelemetryId } from "@ableton-agent/signal-routing";
 import { createSyntheticMetricListeningObservation } from "@ableton-agent/protocol/testing";
+import type {
+  ListeningRuntimeDependencies,
+  ListeningRuntimeHost,
+} from "./composition.js";
 
 import {
   createAbletonService,
@@ -237,19 +241,22 @@ describe("runtime configuration", () => {
   });
   it("composes the listening factory with the same bridge and authenticated ingress", async () => {
     const shutdown = vi.fn(async () => {});
-    const factory = vi.fn(() => ({
-      shutdown,
-    }));
+    const factory = vi
+      .fn<
+        (dependencies: ListeningRuntimeDependencies) => ListeningRuntimeHost
+      >()
+      .mockReturnValue({ shutdown });
     const runtime = createAgentRuntime({
       ableton: { port: 8765 },
       listening: factory,
     });
     expect(factory).toHaveBeenCalledOnce();
-    expect(factory).toHaveBeenCalledWith({
-      ableton: runtime.ableton,
-      signals: runtime.signals,
-      events: runtime.events,
-    });
+    const [dependencies] = factory.mock.calls[0]!;
+    expect(dependencies.ableton).toBe(runtime.ableton);
+    expect(dependencies.signals).toBe(runtime.signals);
+    expect(dependencies.events).toBe(runtime.events);
+    expect(dependencies.liveEvents?.()).toBe(runtime.liveEvents);
+    expect(dependencies.onMonitoringBar).toBeTypeOf("function");
     await runtime.application.stop();
     expect(shutdown).toHaveBeenCalledOnce();
   });

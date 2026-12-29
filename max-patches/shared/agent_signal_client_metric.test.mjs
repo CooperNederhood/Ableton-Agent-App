@@ -145,8 +145,9 @@ test("listener result durable promise settles only after its matching listener a
     true
   );
   let settled = false;
+  f.prepare.config.geometry.rows[0].startSample = -1;
   const result = f.client
-    .sendListenerResultAwaitAck(f.prepare, {
+    .sendListenerResultAwaitAck(f.admitted[0], {
       status: "progress",
       nativeLaunch: f.native.proof.launched
     })

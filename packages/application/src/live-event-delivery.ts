@@ -2,6 +2,13 @@ import type {
   AgentEventListener,
   LiveEventOccurrence,
 } from "@ableton-agent/agent-config";
+import type { LiveEventTypedState } from "@ableton-agent/shared";
+
+type BarState = Extract<LiveEventTypedState, { kind: "monitor.bar" }>["state"];
+type MonitorBar = Omit<
+  Extract<LiveEventOccurrence, { kind: "track.pattern_changed" }>,
+  "kind" | "previous" | "current"
+> & { readonly kind: "monitor.bar"; readonly current: BarState };
 
 export interface PreparedContextProvider {
   getPreparedContext(
@@ -14,7 +21,10 @@ export interface PendingLiveEventContext {
   readonly deliveryId: string;
   readonly agentInstanceId: string;
   readonly listener: AgentEventListener;
-  readonly occurrence: LiveEventOccurrence;
+  readonly occurrence: LiveEventOccurrence | MonitorBar;
+  readonly monitorEvidence?: BarState & {
+    readonly projection: Readonly<Record<string, unknown>>;
+  };
   readonly preparedContext?: string;
 }
 
@@ -31,6 +41,7 @@ export interface LiveEventContextProvider {
 export type LiveEventTurnRequest = PendingLiveEventContext;
 
 export interface LiveEventDeliveryService {
+  pendingAgentTurns?(agentInstanceId: string): Promise<void> | undefined;
   enqueueLiveEventTurn(request: LiveEventTurnRequest): Promise<string>;
 }
 
@@ -54,6 +65,14 @@ function formatOccurrence(entry: PendingLiveEventContext): string {
     ...(entry.listener.messagePrefix === undefined
       ? []
       : [entry.listener.messagePrefix]),
+    ...(entry.monitorEvidence === undefined
+      ? []
+      : [
+          entry.occurrence.kind === "monitor.bar"
+            ? "Latest monitored bar:"
+            : "Evidence at change confirmation:",
+          JSON.stringify(entry.monitorEvidence),
+        ]),
     JSON.stringify(entry.occurrence),
   ].join("\n");
 }

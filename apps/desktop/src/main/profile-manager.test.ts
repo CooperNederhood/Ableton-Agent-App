@@ -81,7 +81,7 @@ async function fixture(
           productionPlan: [],
           outputAssignments: [],
           liveEvents: [],
-          armedMonitorTracks: [],
+          armedMonitors: [],
         },
       ]),
     );
@@ -123,7 +123,7 @@ async function fixture(
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     await writeFile(layout.sessionsPath, JSON.stringify([session]));
     return session;
@@ -153,7 +153,7 @@ async function fixture(
                 productionPlan: [],
                 outputAssignments: [],
                 liveEvents: [],
-                armedMonitorTracks: [],
+                armedMonitors: [],
               }),
         )),
     persistActiveSession,
@@ -486,7 +486,7 @@ describe("DesktopProfileManager", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     const targetSession = sessionSchema.parse({
       version: 4,
@@ -500,7 +500,7 @@ describe("DesktopProfileManager", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     const activeSession = sessionSchema.parse({
       version: 4,
@@ -514,7 +514,7 @@ describe("DesktopProfileManager", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     await writeFile(
       layout.sessionsPath,
@@ -618,7 +618,7 @@ describe("DesktopProfileManager", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     const { manager, layout, refreshActiveCatalog } = await fixture({
       activeSessionId: "session-1",
@@ -640,7 +640,7 @@ describe("DesktopProfileManager", () => {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
       }),
     ];
     await writeFile(layout.sessionsPath, JSON.stringify(sessions));

@@ -1,4 +1,14 @@
 import {
+  decisionOperationSchema,
+  decisionResultSchema,
+  type DecisionOperation,
+} from "@ableton-agent/agent-config/schemas";
+export {
+  decisionOperationSchema,
+  type DecisionOperation,
+  type DecisionResult,
+} from "@ableton-agent/agent-config/schemas";
+import {
   defineTool,
   type Tool,
   type ToolInvocation,
@@ -105,7 +115,7 @@ export const FEATURE_VALUE_DETAIL_GUIDANCE =
 export const LISTENING_AGENT_GUIDANCE = `Listen returns capture status and automatically derived musical values. Captures share song transport: never batch or parallelize listening calls. Run one capture at a time; inspect current state and stop transport only if it is moving, through ordinary approval. Do not start playback separately: both listening actions start it themselves. Listening captures available metric families automatically; no metric-family selector is needed. Normally omit listenerIds; these identify installed devices, not metric or feature names. play-session-and-listen requires target.view="session", not target.kind; target.track.kind="regular" identifies the track. Read stored values with ableton_context read using a source/range or a returned readTarget; no playback, derivation or inventory call is needed. Use stored compare/search for multi-measure matching instead of manually paging every timeline. Default pages contain compact musical values, units, normalization, channel validity and coverage. Segment-level availability rows preserve unavailable ranges and reasons with null values; they are not grid cells or measured zeros. Follow nextCursor for remaining values. Only when needed, use the same target with detail="evidence" for full canonical metadata and support intervals, or detail="original-measurements" for native analyzer frames; these are separate optional detail streams, not prerequisites for musical interpretation. Missing evidence never authorizes replay; neither does a forgotten capture target. Prepare stopped transport and the requested source through ordinary approvals. Session clips and Arrangement are distinct; a planned Session-to-Arrangement handoff requires stopped transport and Back to Arrangement. Never repair/retry a rejected pass automatically. A Session capture stops the transport it started; an Arrangement capture leaves playback running. Source attribution is not exclusive and timing is descriptive, not sample-accurate. ${LISTENING_FEATURE_CATALOG}`;
 
 export const MONITORING_GUIDANCE =
-  'Monitors follow tracks bar by bar while Live plays, find each steady repeating pattern, and report when it changes and when a new one settles. Monitors are shared by the whole app: the user can also arm or disarm them from the app, and any agent wired to a monitor in the Wiring tab is told about its changes automatically. A wired "pattern-established" event carries "listen", the same summary a capture listen returns, for the loop that settled; a "pattern-changed" event carries it for the loop that ended. Read it instead of listening again. start-monitoring arms the selected tracks and returns once they are armed. Arming needs stopped transport: if Live is playing, status is "waiting" and the tracks join at the next stop. Only after status is "armed" may playback start (ableton_transport, Session clip launch, or the user). Never request playback or a clip launch in the same parallel batch as start-monitoring. A stop or jump marks tracks uncertain; monitors re-arm automatically from the new stopped position. One pass holds about 120 bars at 4/4; when it fills while Live keeps playing, tracks become uncertain with reason "pass-limit" and resume after the next stop. Poll get-monitoring with afterSequence and waitMs 30000 for new episodes, instead of repeated immediate calls ("pattern-established", "fill", "pattern-changed", "uncertain", "closed"); bars are 1-based song bars. A monitor started with maxBars closes ("closed", reason "completed") after that many bars. stop-monitoring disarms tracks; leave monitors the user armed alone unless asked. Never run a capture listen while monitors are armed.';
+  'Monitors follow tracks bar by bar while Live plays, find each steady repeating pattern, and report when it changes and when a new one settles. Monitors are shared by the whole app: the user can also arm or disarm them from the app, and any agent wired to a monitor in the Wiring tab is told about its changes automatically. A wired "pattern-established" event carries "listen", the same summary a capture listen returns, for the loop that settled; a "pattern-changed" event carries it for the loop that ended. Read it instead of listening again. start-monitoring arms the selected tracks and returns once they are armed. Arming needs stopped transport: if Live is playing, status is "waiting" and the tracks join at the next stop. Only after status is "armed" may playback start (ableton_transport, Session clip launch, or the user). Never request playback or a clip launch in the same parallel batch as start-monitoring. A stop or jump marks tracks uncertain; monitors re-arm automatically from the new stopped position. One native pass holds up to 600 seconds; when it fills while Live keeps playing, tracks become uncertain with reason "pass-limit" and resume after the next stop. Poll get-monitoring with afterSequence and waitMs 30000 for new episodes, instead of repeated immediate calls ("pattern-established", "fill", "pattern-changed", "uncertain", "closed"); bars are 1-based song bars. maxBars expires your subscription after that many bars. stop-monitoring releases your subscriptions only. Manual arms and other agents keep the Monitor alive. Decision agents maintain their own subscriptions automatically. Never run a capture listen while monitors are armed.';
 
 export const monitoringEpisodeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -135,6 +145,7 @@ export const monitoringEpisodeSchema = z.discriminatedUnion("kind", [
     bar: z.number().int().nullable(),
     reason: z.enum([
       "transport-stopped",
+      "capture-failed",
       "transport-jump",
       "tempo-changed",
       "gap",
@@ -163,6 +174,7 @@ export const monitoringViewSchema = z
       .array(
         z.strictObject({
           trackReference: id.nullable(),
+          deviceReference: id.nullable(),
           listenerId: id,
           pending: z.boolean(),
           barsRemaining: z.number().int().nonnegative().nullable(),
@@ -177,6 +189,15 @@ export const monitoringViewSchema = z
           periodBars: z.number().int().positive().nullable(),
           patternVersion: z.number().int().nonnegative(),
           lastBar: z.number().int().nullable(),
+          latest: z
+            .strictObject({
+              id: z.string(),
+              bar: z.number().int(),
+              publishedAtMs: z.number().finite(),
+              available: z.number().int().nonnegative(),
+              total: z.number().int().nonnegative(),
+            })
+            .optional(),
           lastDistance: z.number().finite().nullable(),
         }),
       )
@@ -187,6 +208,7 @@ export const monitoringViewSchema = z
           sequence: z.number().int().nonnegative(),
           listenerId: id,
           trackReference: id.nullable(),
+          deviceReference: id.nullable(),
           episode: monitoringEpisodeSchema,
         }),
       )
@@ -318,7 +340,7 @@ export const listeningOperationParamsSchema = z.discriminatedUnion("action", [
         .max(256)
         .optional()
         .describe(
-          "Bars to follow before these monitors disarm on their own. Omit to monitor until stopped.",
+          "Bars to follow before your subscription expires. Omit to monitor until stopped.",
         ),
     })
     .strict()
@@ -346,6 +368,12 @@ export const listeningOperationParamsSchema = z.discriminatedUnion("action", [
     .strictObject({
       action: z.literal("add-listener"),
       track: trackLocationSchema.options[0],
+      additional: z
+        .boolean()
+        .optional()
+        .describe(
+          "Set true only to explicitly append another listener on this track instead of reusing one.",
+        ),
     })
     .describe(
       "Add or reuse Machine Listening on an audio track, an instrument track, or a group bus. Grouped child tracks are separate targets. Does not arm, play or record. If placed but not ready, inspect listeners later; do not reload.",
@@ -489,6 +517,12 @@ export const listeningOperationResultSchema = z.discriminatedUnion("action", [
         .strict(),
   ),
 ]);
+
+export const decisionOperationResultSchema = decisionResultSchema.extend({
+  action: z.enum(
+    decisionOperationSchema.options.map(({ shape }) => shape.action.value),
+  ),
+});
 
 const pruneContextParamsSchema = z.strictObject({
   action: z.literal("prune"),
@@ -1029,6 +1063,9 @@ export type ListeningOperationParams = z.infer<
 export type ListeningOperationResult = z.infer<
   typeof listeningOperationResultSchema
 >;
+export type ListeningHostParams = ListeningOperationParams | DecisionOperation;
+export type ListeningHostResult =
+  ListeningOperationResult | z.infer<typeof decisionOperationResultSchema>;
 export type ListeningJobView = z.infer<typeof listeningJobSchema>;
 export type MonitoringView = z.infer<typeof monitoringViewSchema>;
 export type ContextOperationParams = z.infer<
@@ -1040,9 +1077,9 @@ export type ContextOperationResult = z.infer<
 
 export interface ListeningToolServices {
   executeListeningOperation(
-    params: ListeningOperationParams,
+    params: ListeningHostParams,
     invocation: ToolInvocation,
-  ): Promise<ListeningOperationResult>;
+  ): Promise<ListeningHostResult>;
   executeContextOperation(
     params: ContextOperationParams,
     invocation: ToolInvocation,
@@ -1063,14 +1100,21 @@ const CAPTURE_INVOCATION_GUIDANCE =
 
 export function createListeningTools(
   services: ListeningToolServices,
-): [Tool<ListeningOperationParams>, Tool<AgentContextOperationParams>] {
+): [
+  Tool<ListeningOperationParams>,
+  Tool<AgentContextOperationParams>,
+  Tool<DecisionOperation>,
+] {
   return [
     defineTool("ableton_listening", {
       description: `${CAPTURE_INVOCATION_GUIDANCE} ${LISTENING_AGENT_GUIDANCE} Initial results include a compact full-range grid, measured featureRelationships, and unverified candidateChecks, not a paginated timeline. ${PINNED_CAPTURE_GUIDANCE} For a specific evidence pointer only, use its range and featureTypes with the summary readTarget. Spectral resemblance does not establish sample identity. ${CAPTURE_READ_GUIDANCE}`,
       parameters: listeningOperationParamsSchema,
       handler: async (params, invocation) => {
         const result = listeningOperationResultSchema.parse(
-          await services.executeListeningOperation(params, invocation),
+          await services.executeListeningOperation(
+            listeningOperationParamsSchema.parse(params),
+            invocation,
+          ),
         );
         if (result.action !== params.action)
           throw new Error("Listening result action mismatch");
@@ -1104,6 +1148,20 @@ export function createListeningTools(
           agentContextOperationParamsSchema.parse(params),
           invocation,
         ),
+    }),
+    defineTool("ableton_decision_agents", {
+      description:
+        "Manage named decision agents shared with Wiring. Inspect existing monitors with ableton_listening and verify the exact MIDI Session clips before creating an agent. Each agent evaluates incoming evidence immediately in shadow, without launching clips. Select policy.inputs independently of trigger. Use format mean for statistics (count, mean, min, max, variance), trends (signed delta, run length) or deviations (current minus prior mean). Statistics and deviations use historyBars 1, 2, 4 or 8. Limit inputs to 128 numbers; ? means unavailable, not silence. Use the returned agentId and latest version as expectedVersion for edits, deletion and permission changes. Only grant-decision-agent-actions with explicit user approval allows launches on the named target across transport stops. Revoking returns to shadow without stopping playback. Leave Play and recording to the user.",
+      parameters: decisionOperationSchema,
+      handler: async (input, invocation) => {
+        const params = decisionOperationSchema.parse(input);
+        const result = decisionOperationResultSchema.parse(
+          await services.executeListeningOperation(params, invocation),
+        );
+        if (result.action !== params.action)
+          throw new Error("Decision agent result action mismatch");
+        return result;
+      },
     }),
   ];
 }

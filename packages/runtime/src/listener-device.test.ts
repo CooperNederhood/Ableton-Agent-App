@@ -101,12 +101,35 @@ function fakeLive() {
     listener,
     inventory,
     discover,
-    add: (track: Parameters<typeof place>[0] = "track-keys") =>
-      place(track, discover),
+    add: (
+      track: Parameters<typeof place>[0] = "track-keys",
+      additional = false,
+    ) => place(track, discover, undefined, additional),
   };
 }
 
 describe("listener placement", () => {
+  it("appends another device only when requested and never returns a sibling's registration", async () => {
+    const { chain, add, listener, inventory } = fakeLive();
+    const first = { ...listener, reference: uuid() };
+    chain.push(first);
+    inventory.listeners.push({
+      listenerId: "first",
+      instanceId: "old",
+      trackReference: first.trackReference,
+      deviceReference: first.reference,
+      displayName: "Tap",
+      capabilities: [],
+      ready: false,
+      limitations: [],
+    });
+    expect(await add("track-keys", true)).toMatchObject({
+      placement: "added",
+      deviceReference: listener.reference,
+      listenerId: null,
+    });
+    expect(chain).toHaveLength(2);
+  });
   it("does not append beyond discovery's chain bound or duplicate an unresolved Max device", async () => {
     const { add, chain, listener, inventory, ableton } = fakeLive();
     chain.push(

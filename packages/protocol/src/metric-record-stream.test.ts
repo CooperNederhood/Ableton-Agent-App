@@ -11,6 +11,9 @@ import {
   expandMetricRecordStreamAdmission,
   metricRecordStreamAdmissionSchema,
   createMetricRecordStreamState,
+  createMetricRecordChunk,
+  prepareMetricRecordStreamDescriptor,
+  prepareMetricRecordChunk,
   encodeMetricRecordChunk,
   metricRecordChunkDigest,
   metricRecordChunkSchema,
@@ -491,6 +494,36 @@ async function complete(d: MetricRecordStreamDescriptor) {
 }
 
 describe("bounded continuous six-metric record stream", () => {
+  it("reuses immutable evidence without trusting later edits or skipping sequence checks", async () => {
+    const raw = descriptor();
+    const d = prepareMetricRecordStreamDescriptor(raw);
+    const state = await createMetricRecordStreamState(d);
+    const original = await chunk(d, state, "level", records(d, "level", 0, 1));
+    const received = prepareMetricRecordChunk(original);
+    expect(await createMetricRecordChunk(original)).toEqual(received);
+    const next = await acceptMetricRecordChunk(d, state, received);
+    expect(() => {
+      d.geometry.rows[0]!.endSample++;
+    }).toThrow();
+    expect(Reflect.set(received.records[0]!.support, "endSample", 0)).toBe(
+      false,
+    );
+    original.digest = "0".repeat(64);
+    raw.geometry.rows[0]!.endSample++;
+    await expect(acceptMetricRecordChunk(d, state, received)).resolves.toEqual(
+      next,
+    );
+    await expect(acceptMetricRecordChunk(d, next, received)).rejects.toThrow(
+      "sequence",
+    );
+    await expect(acceptMetricRecordChunk(d, state, original)).rejects.toThrow(
+      "digest",
+    );
+    await expect(
+      acceptMetricRecordChunk(raw, state, received),
+    ).rejects.toThrow();
+  });
+
   it("accepts cross-V8 rounding only in the derived attack replay level", async () => {
     const fixture = await createSyntheticMetricRecordStreamFixture({
       requestedMetrics: ["level", "attacks"],

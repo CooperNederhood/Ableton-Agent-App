@@ -11,6 +11,32 @@ import {
 } from "../renderer/test-fixtures/session-listening-source.js";
 
 describe("preload API", () => {
+  it("routes a revision-scoped deletion and rejects unversioned writes", async () => {
+    const result = { agents: [], availableEvents: [] };
+    const transport = transportFor({ "events:decision": result });
+    const api = createDesktopApi(transport);
+    const agentInstanceId = "00000000-0000-4000-8000-000000000001";
+    const operation = {
+      action: "delete-decision-agent" as const,
+      agentId: "00000000-0000-4000-8000-000000000002",
+      expectedVersion: 2,
+    };
+    await expect(
+      api.events.decision(agentInstanceId, operation),
+    ).resolves.toEqual(result);
+    expect(transport.invoke).toHaveBeenCalledWith("events:decision", {
+      agentInstanceId,
+      operation,
+    });
+    await expect(
+      api.events.decision(agentInstanceId, {
+        ...operation,
+        expectedVersion: 0,
+      }),
+    ).rejects.toThrow();
+    expect(transport.invoke).toHaveBeenCalledTimes(1);
+  });
+
   it("reads bounded typed agent History without SQL/path input and rejects malformed results", async () => {
     const responses: Record<string, unknown> = {
       "event-history:agent": {
@@ -998,7 +1024,7 @@ describe("preload API", () => {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
       },
     };
     const transport = transportFor({

@@ -6,6 +6,8 @@ import {
 } from "@ableton-agent/observability";
 import { METRIC_CONTINUOUS_LISTENING_CAPABILITY } from "@ableton-agent/protocol";
 import {
+  decisionOperationSchema,
+  decisionOperationResultSchema,
   listeningOperationParamsSchema,
   listeningOperationResultSchema,
   listeningJobSchema,
@@ -13,6 +15,9 @@ import {
   type ListeningOperationResult,
   type ListeningJobView,
   type MonitoringView,
+  type DecisionOperation,
+  type DecisionResult,
+  type ListeningHostParams,
 } from "@ableton-agent/tools";
 import type {
   CopilotAgentServiceOptions,
@@ -56,11 +61,13 @@ type CaptureParams = Extract<
   }
 >;
 
-/** Shared, open-ended per-track pattern monitors armed by agents or the app. */
+/** Shared, open-ended per-device pattern monitors armed by agents or the app. */
 export interface ListeningMonitoringPort {
   arm(
     request: {
       readonly listenerIds: readonly string[];
+      readonly expectedDevices?: ReadonlyMap<string, string>;
+      readonly consumerId?: string;
       readonly maxWindowBars?: 1 | 2 | 4 | 8 | undefined;
       readonly maxBars?: number | undefined;
     },
@@ -74,6 +81,7 @@ export interface ListeningMonitoringPort {
   disarm(
     listenerIds: readonly string[] | undefined,
     context: ListeningExecutionContext,
+    consumerId?: string,
   ): Promise<MonitoringView>;
 }
 
@@ -94,6 +102,7 @@ export interface ListeningHostOptions extends Pick<
       { action: "add-listener" }
     >["track"],
     context: ListeningExecutionContext,
+    additional?: boolean,
   ) => Promise<Extract<ListeningOperationResult, { action: "add-listener" }>>;
   readonly resolveSessionTarget: (
     target: SessionTarget,
@@ -111,6 +120,18 @@ export interface ListeningHostOptions extends Pick<
     context: ListeningExecutionContext,
   ) => Promise<{ startBeat: number; endBeat: number }>;
   readonly monitoring?: ListeningMonitoringPort;
+  readonly decisions?: (
+    request: DecisionOperation,
+    context: ListeningExecutionContext,
+  ) => Promise<DecisionResult>;
+}
+
+function isDecisionOperation(
+  input: ListeningHostParams,
+): input is DecisionOperation {
+  return decisionOperationSchema.options.some(
+    ({ shape }) => shape.action.value === input.action,
+  );
 }
 
 const cursorSchema = z.strictObject({
@@ -193,19 +214,19 @@ export function createListeningHost(options: ListeningHostOptions): Required<
   Pick<CopilotAgentServiceOptions, "executeListeningOperation">
 > & {
   resolveListeningOperation(
-    input: ListeningOperationParams,
+    input: ListeningHostParams,
     context: ListeningExecutionContext,
-  ): Promise<ListeningOperationParams>;
+  ): Promise<ListeningHostParams>;
   waitForListeningPass(
     passId: string,
     context: ListeningExecutionContext,
   ): Promise<ListeningJobView>;
   shutdown(): Promise<void>;
 } {
-  const resolveListenerIds = async (
+  const resolveListeners = async (
     params: CaptureParams,
     context: ListeningExecutionContext,
-  ): Promise<string[]> => {
+  ): Promise<{ listenerId: string; deviceReference?: string }[]> => {
     const sources =
       params.action === "play-session-and-listen"
         ? [
@@ -215,7 +236,8 @@ export function createListeningHost(options: ListeningHostOptions): Required<
             },
           ]
         : params.sources;
-    if (sources === undefined) return params.listenerIds!;
+    if (sources === undefined)
+      return params.listenerIds!.map((listenerId) => ({ listenerId }));
     if (
       params.listenerIds !== undefined &&
       params.listenerIds.length !== sources.length
@@ -275,13 +297,15 @@ export function createListeningHost(options: ListeningHostOptions): Required<
           "ambiguous_listener",
           `Found ${candidates.length} listeners on track ${trackName}. Specify listenerDeviceReference to choose one.`,
         );
-      return candidates[0]!.listenerId;
+      return candidates[0]!;
     });
   };
   const resolveListeningOperation = async (
-    input: ListeningOperationParams,
+    input: ListeningHostParams,
     context: ListeningExecutionContext,
-  ): Promise<ListeningOperationParams> => {
+  ): Promise<ListeningHostParams> => {
+    context.signal?.throwIfAborted();
+    if (isDecisionOperation(input)) return decisionOperationSchema.parse(input);
     const startedAt = (options.now ?? Date.now)();
     let cause = context.trace.causationId;
     const emit = (
@@ -326,14 +350,17 @@ export function createListeningHost(options: ListeningHostOptions): Required<
     emit("started");
     try {
       const params = listeningOperationParamsSchema.parse(input);
-      context.signal?.throwIfAborted();
       emit("progress", { phase: "resolving-exact-capture-scope" });
       if (params.action === "start-monitoring") {
-        const ids = await resolveListenerIds(params, context);
-        emit("completed", { listenerCount: ids.length });
+        const selected = await resolveListeners(params, context);
+        emit("completed", { listenerCount: selected.length });
         return listeningOperationParamsSchema.parse({
           ...params,
-          listenerIds: ids,
+          listenerIds: selected.map(({ listenerId }) => listenerId),
+          sources: params.sources.map((source, index) => ({
+            ...source,
+            listenerDeviceReference: selected[index]!.deviceReference,
+          })),
         });
       }
       if (
@@ -363,7 +390,9 @@ export function createListeningHost(options: ListeningHostOptions): Required<
         params.listenerIds !== undefined &&
         params.listenerDeviceReference === undefined
           ? params.listenerIds
-          : await resolveListenerIds(params, context);
+          : (await resolveListeners(params, context)).map(
+              ({ listenerId }) => listenerId,
+            );
       const range =
         params.action === "play-arrangement-and-listen" &&
         (params.startBeat === undefined || params.endBeat === undefined)
@@ -461,6 +490,20 @@ export function createListeningHost(options: ListeningHostOptions): Required<
       let checkId = "application.host.input-schema";
       let coordinatorAdmission = false;
       try {
+        if (isDecisionOperation(input)) {
+          const params = decisionOperationSchema.parse(input);
+          checkId = `application.host.${params.action}`;
+          context.signal?.throwIfAborted();
+          if (!options.decisions)
+            throw new ListeningFailure(
+              "unsupported_capability",
+              "Decision agent runtime unavailable",
+            );
+          const result = await options.decisions(params, context);
+          checkId = "application.host.result-schema";
+          schemaInput = { ...result, action: params.action };
+          return decisionOperationResultSchema.parse(schemaInput);
+        }
         const params = listeningOperationParamsSchema.parse(input);
         checkId = `application.host.${params.action}`;
         let result: ListeningOperationResult;
@@ -472,7 +515,11 @@ export function createListeningHost(options: ListeningHostOptions): Required<
               "unsupported_capability",
               "Listener placement is unavailable",
             );
-          result = await options.addListener(params.track, context);
+          result = await options.addListener(
+            params.track,
+            context,
+            params.additional,
+          );
         } else if (params.action === "list-passes") {
           const available = [...jobs.values()]
             .filter(
@@ -577,13 +624,26 @@ export function createListeningHost(options: ListeningHostOptions): Required<
             context.signal,
           );
           if (params.action === "start-monitoring") {
-            const listenerIds =
-              params.listenerIds ?? (await resolveListenerIds(params, context));
+            const { listenerIds, sources } = params;
+            const selected =
+              listenerIds?.length === sources.length &&
+              sources.every((source) => source.listenerDeviceReference)
+                ? listenerIds.map((listenerId, index) => ({
+                    listenerId,
+                    deviceReference: sources[index]!.listenerDeviceReference,
+                  }))
+                : await resolveListeners(params, context);
             result = {
               action: params.action,
               monitoring: await options.monitoring.arm(
                 {
-                  listenerIds,
+                  listenerIds: selected.map(({ listenerId }) => listenerId),
+                  expectedDevices: new Map(
+                    selected.map(({ listenerId, deviceReference }) => [
+                      listenerId,
+                      deviceReference!,
+                    ]),
+                  ),
                   maxWindowBars: params.maxWindowBars,
                   maxBars: params.maxBars,
                 },

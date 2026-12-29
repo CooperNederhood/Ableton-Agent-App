@@ -210,6 +210,7 @@ class FakeSignalRuntime implements SignalRuntime {
 class FakeLiveEventRuntime implements LiveEventRuntime {
   readonly provider = this;
   recordMonitorUpdate(): void {}
+  recordMonitorBar(): void {}
   readonly states = new Map<string, LiveEventRuntimeState>();
   readonly subscribers = new Set<(event: LiveEventRuntimeEvent) => void>();
   configurations: Array<{
@@ -616,7 +617,7 @@ describe("desktop persistence stores", () => {
         productionPlan: [],
         outputAssignments: [],
         liveEvents: [],
-        armedMonitorTracks: [],
+        armedMonitors: [],
       },
     ];
 
@@ -680,7 +681,7 @@ describe("desktop persistence stores", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     await store.save([session]);
     const source = resolveNestedSessionStorage(storage, {
@@ -730,7 +731,7 @@ describe("desktop persistence stores", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     await store.save([session]);
     const source = resolveNestedSessionStorage(storage, {
@@ -776,7 +777,7 @@ describe("desktop persistence stores", () => {
       productionPlan: [],
       outputAssignments: [],
       liveEvents: [],
-      armedMonitorTracks: [],
+      armedMonitors: [],
     });
     await store.save([session]);
     await mkdir(join(storage.liveProjectsRegistryPath, ".."), {
@@ -825,7 +826,7 @@ describe("desktop persistence stores", () => {
           productionPlan: [],
           outputAssignments: [],
           liveEvents: [],
-          armedMonitorTracks: [],
+          armedMonitors: [],
         },
       ]),
       "utf8",
@@ -6321,15 +6322,24 @@ describe("desktop adapter over the shared application", () => {
 
   it("arms every ready listener as the App and pushes monitor changes", async () => {
     let notify: (() => void) | undefined;
+    const latest = {
+      id: "keys:4",
+      bar: 4,
+      publishedAtMs: Date.now(),
+      available: 2,
+      total: 3,
+    };
     const armed: { listenerIds: readonly string[]; agentId: string }[] = [];
     let tracks: {
       listenerId: string;
+      deviceReference: string;
       trackReference: string;
       pending: boolean;
       state: "armed";
       periodBars: null;
       patternVersion: number;
-      lastBar: null;
+      lastBar: number | null;
+      latest?: typeof latest;
       lastDistance: null;
     }[] = [];
     let waiting = false;
@@ -6367,6 +6377,7 @@ describe("desktop adapter over the shared application", () => {
           });
           tracks = request.listenerIds.map((listenerId) => ({
             listenerId,
+            deviceReference: `${listenerId}-device`,
             trackReference: `${listenerId}-track`,
             pending: false,
             state: "armed" as const,
@@ -6427,6 +6438,23 @@ describe("desktop adapter over the shared application", () => {
       ),
     ).toBe(true);
 
+    const target = {
+      sessionId: (await service.getSessions())[0]!.id,
+      listenerId: "keys",
+      deviceReference: "keys-device",
+      trackReference: "keys-track",
+    };
+    const pushed = events.length;
+    tracks[0] = { ...tracks[0]!, lastBar: latest.bar, latest };
+    expect(await service.inspectMonitor(target)).toMatchObject({ latest });
+    expect(
+      await service.inspectMonitor({ ...target, deviceReference: "other" }),
+    ).toEqual({});
+    expect(
+      await service.inspectMonitor({ ...target, sessionId: "other" }),
+    ).toEqual({});
+    expect(events).toHaveLength(pushed);
+
     // Live kept playing after a pass ended: listening resumes at stop and play.
     waiting = true;
     const playing = await service.refreshMonitors();
@@ -6437,9 +6465,10 @@ describe("desktop adapter over the shared application", () => {
       ["bass", false],
     ]);
     // A saved arm preference does not turn a placement request into an arm request.
+    const armsAfterRefresh = armed.length;
     tracks = [];
     expect((await service.addMonitor("keys-track")).status).toBe("off");
-    expect(armed).toHaveLength(1);
+    expect(armed).toHaveLength(armsAfterRefresh);
   });
 
   it("rediscovers listeners when a device connects after it was added", async () => {
@@ -6521,7 +6550,7 @@ describe("desktop adapter over the shared application", () => {
   });
 
   it("keeps a listening device that dropped out visible as disconnected", async () => {
-    let found = ["drums"];
+    let found = ["drums", "sibling"];
     const monitors = {
       registry: {
         snapshot: () => ({
@@ -6538,7 +6567,7 @@ describe("desktop adapter over the shared application", () => {
         listeners: found.map((listenerId) => ({
           listenerId,
           instanceId: `${listenerId}-instance`,
-          trackReference: `${listenerId}-track`,
+          trackReference: "drums-track",
           deviceReference: `${listenerId}-device`,
           displayName: "Machine Listening",
           capabilities: [],
@@ -6552,19 +6581,26 @@ describe("desktop adapter over the shared application", () => {
     await service.start();
     await service.refreshMonitors();
 
-    found = [];
+    found = ["sibling"];
     expect((await service.refreshMonitors()).listeners).toMatchObject([
-      { trackReference: "drums-track", connected: false, ready: false },
+      { listenerId: "sibling", connected: true },
+      {
+        listenerId: "drums",
+        trackReference: "drums-track",
+        connected: false,
+        ready: false,
+      },
     ]);
 
-    found = ["drums"];
+    found = ["drums", "sibling"];
     expect((await service.refreshMonitors()).listeners).toMatchObject([
       { trackReference: "drums-track", connected: true, ready: true },
+      { listenerId: "sibling", connected: true },
     ]);
     await service.stop();
   });
 
-  it("remembers armed monitor tracks and re-arms them when devices reconnect", async () => {
+  it("re-arms only the same device when same-track monitors reconnect", async () => {
     const signals = new FakeSignalRuntime();
     let armed: string[] = [];
     const armCalls: string[][] = [];
@@ -6600,10 +6636,10 @@ describe("desktop adapter over the shared application", () => {
       },
       discover: async () => ({
         action: "inspect-listeners" as const,
-        listeners: ["keys", "bass"].map((listenerId) => ({
+        listeners: ["keys", "sibling"].map((listenerId) => ({
           listenerId,
           instanceId: `${listenerId}-instance`,
-          trackReference: `${listenerId}-track`,
+          trackReference: "keys-track",
           deviceReference: `${listenerId}-device`,
           displayName: "Machine Listening",
           capabilities: [],
@@ -6624,8 +6660,10 @@ describe("desktop adapter over the shared application", () => {
     const sessionId = (await service.getSessions())[0]!.id;
     const saved = async () =>
       (await sessionStore.load()).find(({ id }) => id === sessionId)!
-        .armedMonitorTracks;
-    expect(await saved()).toEqual(["keys-track"]);
+        .armedMonitors;
+    expect(await saved()).toEqual([
+      { listenerId: "keys", deviceReference: "keys-device" },
+    ]);
 
     // As after a restart: the registry is empty until the device reconnects.
     armed = [];

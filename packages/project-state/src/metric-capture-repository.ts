@@ -7,9 +7,10 @@ import {
   createMetricRecordStreamState,
   verifyMetricRecordStreamManifest,
   metricRecordChunkSchema,
+  prepareMetricRecordChunk,
+  prepareMetricRecordStreamDescriptor,
   metricRecordChunkDigest,
   metricRecordStreamManifestSchema,
-  metricRecordStreamDescriptorSchema,
   createContinuousMetricListeningGeometry,
   canonicalMetricRecordJson,
   type MetricRecordChunk,
@@ -271,7 +272,7 @@ export class MetricCaptureRepository {
         const owner = metricCaptureOwnerSchema.parse(input);
         const row = this.owned(owner);
         const record = this.decode(row.payload);
-        const chunk = metricRecordChunkSchema.parse(rawChunk);
+        const chunk = prepareMetricRecordChunk(rawChunk);
         this.assertSanitized(chunk);
         const state = await acceptMetricRecordChunk(
           record.descriptor,
@@ -1166,7 +1167,7 @@ export class MetricCaptureRepository {
       );
     return {
       ...record,
-      descriptor: metricRecordStreamDescriptorSchema.parse({
+      descriptor: prepareMetricRecordStreamDescriptor({
         ...record.descriptor,
         geometry: completeGeometry,
       }),

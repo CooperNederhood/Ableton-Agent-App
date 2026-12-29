@@ -36185,6 +36185,43 @@
             "type": "string",
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "jam": {
+            "type": "object",
+            "properties": {
+              "targetBeat": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "multipleOf": 4
+              },
+              "liveSetId": { "type": "string", "minLength": 1 },
+              "playingSlotIndex": {
+                "type": "integer",
+                "minimum": -2,
+                "maximum": 255
+              },
+              "tempo": { "type": "number", "exclusiveMinimum": 0 },
+              "playing": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  { "type": "null" }
+                ]
+              },
+              "clipName": { "type": "string", "minLength": 1 }
+            },
+            "required": [
+              "targetBeat",
+              "liveSetId",
+              "playingSlotIndex",
+              "tempo",
+              "playing",
+              "clipName"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -37059,7 +37096,7 @@
                 "pitch": { "type": "integer", "minimum": 0, "maximum": 127 },
                 "startTime": { "type": "number", "minimum": 0 },
                 "duration": { "type": "number", "exclusiveMinimum": 0 },
-                "velocity": { "type": "integer", "minimum": 1, "maximum": 127 },
+                "velocity": { "type": "number", "minimum": 0, "maximum": 127 },
                 "mute": { "default": false, "type": "boolean" }
               },
               "required": [
@@ -39826,8 +39863,8 @@
                             "exclusiveMinimum": 0
                           },
                           "velocity": {
-                            "type": "integer",
-                            "minimum": 1,
+                            "type": "number",
+                            "minimum": 0,
                             "maximum": 127
                           },
                           "mute": { "default": false, "type": "boolean" }
@@ -40073,6 +40110,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40143,6 +40181,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40504,6 +40543,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40704,6 +40744,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -40904,6 +40945,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },
@@ -41105,6 +41147,7 @@
                   { "type": "null" }
                 ]
               },
+              "arrangementEmpty": { "type": "boolean" },
               "firedSlotIndex": {
                 "anyOf": [
                   { "type": "integer", "minimum": -2, "maximum": 255 },

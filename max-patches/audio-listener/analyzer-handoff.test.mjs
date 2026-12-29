@@ -45,7 +45,7 @@ const diagnostics = () => [
   "null",
   "null",
 ];
-function fixture() {
+function fixture(options = {}) {
   const controls = [],
     events = [];
   let now = 0;
@@ -59,6 +59,7 @@ function fixture() {
     now: () => now,
     send: (...args) => controls.push(args),
     emit: (e) => events.push(e),
+    ...options,
   });
   handoff.arm();
   return {
@@ -199,6 +200,20 @@ test("ABI2 and generation change fail closed; duplicate support desyncs mel alon
     "mel_frame_support_or_sequence_mismatch",
   );
   assert.throws(() => h.handoff.analyzerTimelines(), /not_settled/);
+});
+test("frames in flight during cancel count toward the drain but never reach the stream", () => {
+  const records = [];
+  const f = fixture({
+    captureMode: "finite-metric-stream",
+    onRecord: (metric) => records.push(metric) > 0,
+    onGap: () => assert.fail("Unexpected gap"),
+  });
+  f.start();
+  f.handoff.stop(true);
+  f.frame(1);
+  f.finish(1, 1, origin + 3000);
+  assert.equal(f.handoff.stop(true), true);
+  assert.deepEqual(records, []);
 });
 test("cancellation drains shared physical ownership but publishes no analyzer timeline", () => {
   const f = fixture();

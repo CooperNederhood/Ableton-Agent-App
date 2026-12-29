@@ -26,15 +26,15 @@ const {
 } = require("./audio_listener_metric_timelines.js");
 const { createMelBandHandoff } = require("./audio_listener_mel_handoff.js");
 
-function descriptor(seconds, tempoBpm = 120) {
+function descriptor(seconds, tempoBpm = 120, startBeat = 0) {
   const o = createSyntheticMetricListeningObservation();
   const geometry = createContinuousMetricListeningGeometry({
     captureMode: "finite-metric-stream",
     sampleRate: 48000,
     vectorSize: 64,
     tempoBpm,
-    startBeat: 0,
-    endBeat: (seconds * tempoBpm) / 60,
+    startBeat,
+    endBeat: startBeat + (seconds * tempoBpm) / 60,
     startSample: 10000,
   });
   return codec.metricRecordStreamDescriptorSchema.parse({
@@ -43,7 +43,7 @@ function descriptor(seconds, tempoBpm = 120) {
     ownership: o.ownership,
     source: {
       ...o.source,
-      transport: { startBeat: 0, endBeat: (seconds * tempoBpm) / 60 },
+      transport: { startBeat, endBeat: geometry.endBeat },
     },
     geometry,
     timingPolicy: { mode: "descriptive", maxClockDisagreementSamples: 64 },
@@ -325,6 +325,163 @@ test("slow writer has explicit bounded overflow and cancellation never retries a
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sent.filter((m) => m.metricChunk).length, 0);
   assert.equal(await p.flush(), false);
+});
+
+const monitoringAlignment = {
+  version: 1,
+  coordinate: "transport-beats",
+  meter: { numerator: 3, denominator: 4 },
+  barOriginBeat: 0.5,
+  tempoBpm: 120,
+  tempoEvidence: "message-rate-monitored-constant",
+  provenance: "capture-snapshot/v1",
+};
+
+test("monitoring publishes through each family's first post-boundary record or crossing gap", async () => {
+  // Start partway through a bar. Full bars run 6.5–9.5 and 9.5–12.5.
+  const d = descriptor(5, 120, 5.5);
+  const chunks = [];
+  const failures = [];
+  const p = createMetricRecordProducer({
+    codec: nativeCodec,
+    descriptor: d,
+    monitoringAlignment,
+    send(payload) {
+      if (payload.metricChunk) chunks.push(payload.metricChunk);
+      return true;
+    },
+    onFailure: (reason) => failures.push(reason),
+  });
+  const next = new Map(d.requestedMetrics.map((metric) => [metric, 0]));
+  p.tick(0);
+  for (const elapsed of [2000, 3500]) {
+    const end = d.geometry.startSample + elapsed * 48;
+    for (const metric of d.requestedMetrics) {
+      let index = next.get(metric);
+      const frontier = metric === "pitch" ? "endSample" : "startSample";
+      while (frame(d, metric, index).support[frontier] < end)
+        assert.equal(p.ingest(metric, frame(d, metric, index++)), true);
+      next.set(metric, index);
+    }
+    p.tick(elapsed);
+    assert.equal(p.snapshot().pendingChunks, 0);
+    for (const metric of d.requestedMetrics) {
+      const index = next.get(metric);
+      const record = frame(d, metric, index);
+      next.set(metric, index + 1);
+      if (metric === "pitch") {
+        p.tick(elapsed + 125);
+        assert.equal(p.snapshot().pendingChunks, 4);
+        assert.equal(
+          p.gap(metric, {
+            firstIndex: index,
+            count: 1,
+            support: record.support,
+            reason: "sequence-gap",
+            detail: "Delayed pitch unavailable.",
+          }),
+          true,
+        );
+      } else assert.equal(p.ingest(metric, record), true);
+    }
+    p.tick(elapsed + 150);
+    assert.equal(p.snapshot().pendingChunks, 6);
+    assert.equal(p.snapshot().bufferedEntries, 0);
+    assert.equal(await p.flush(), true);
+    assert.deepEqual(
+      chunks.slice(-6).map((c) => c.metric),
+      d.requestedMetrics,
+    );
+    for (const c of chunks.slice(-6)) {
+      if (c.metric === "pitch") {
+        const { support } = c.gaps.at(-1);
+        assert.ok(support.startSample < end && support.endSample >= end);
+      } else {
+        assert.ok(c.records.at(-2).support.startSample < end);
+        assert.ok(c.records.at(-1).support.startSample >= end);
+      }
+    }
+  }
+  assert.equal(chunks.length, 12);
+  assert.deepEqual(failures, []);
+  p.cancel();
+});
+
+test("monitoring sends independent families while an ACK is pending without committing unacknowledged data", async () => {
+  const d = descriptor(10);
+  const sent = [],
+    failures = [];
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  const p = createMetricRecordProducer({
+    codec: nativeCodec,
+    descriptor: d,
+    monitoringAlignment,
+    send({ metricChunk }) {
+      if (!metricChunk) return true;
+      sent.push(metricChunk.metric);
+      return sent.length === 1 ? blocked : true;
+    },
+    onFailure: (reason) => failures.push(reason),
+  });
+  p.tick(0);
+  for (const metric of d.requestedMetrics)
+    p.ingest(metric, frame(d, metric, 0));
+  p.tick(2500);
+  for (let n = 0; sent.length < d.requestedMetrics.length && n < 1000; n++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, d.requestedMetrics);
+  assert.equal(p.snapshot().pendingChunks, 6);
+  assert.ok(p.snapshot().state.metrics.every((m) => !m.nextRecordOffset));
+  release(false);
+  assert.equal(await p.flush(), false);
+  assert.deepEqual(failures, ["metric_stream_chunk_delivery_failed"]);
+  assert.equal(sent.length, 6);
+});
+
+test("a sparse fallback leaves the post-boundary record due while the earlier ACK is delayed", async () => {
+  const d = descriptor(10);
+  const sent = [];
+  const failures = [];
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  const p = createMetricRecordProducer({
+    codec: nativeCodec,
+    descriptor: d,
+    monitoringAlignment,
+    send(payload) {
+      if (!payload.metricChunk) return true;
+      sent.push(payload.metricChunk);
+      return blocked;
+    },
+    onFailure: (reason) => failures.push(reason),
+  });
+  p.tick(0);
+  p.ingest("level", frame(d, "level", 0));
+  p.tick(2500);
+  assert.equal(p.snapshot().pendingChunks, 1);
+  // First complete 3/4 bar ends at 3.5, exactly 14 level slots in.
+  for (let i = 1; i < 14; i++) p.ingest("level", frame(d, "level", i));
+  p.tick(2510);
+  assert.equal(p.snapshot().pendingChunks, 1);
+  p.ingest("level", frame(d, "level", 14));
+  p.tick(2520);
+  assert.equal(p.snapshot().pendingChunks, 2);
+  for (let n = 0; !sent.length && n < 1000; n++)
+    await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 1);
+  assert.equal(p.snapshot().state.metrics[0].nextRecordOffset, 0);
+  release(true);
+  assert.equal(await p.flush(), true);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].previousDigest, sent[0].digest);
+  assert.equal(sent[1].records.at(-1).index, 14);
+  assert.deepEqual(failures, []);
+  p.cancel();
 });
 
 test("periodic control ticks deliver sparse level tails within five seconds without resetting acquisition", async () => {

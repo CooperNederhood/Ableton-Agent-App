@@ -256,6 +256,7 @@ import {
   type AbletonOperationLifecycleIdentity,
   SET_SQL_SEARCH_TOOL_NAME,
   LISTENING_AGENT_GUIDANCE,
+  decisionOperationSchema,
   listeningJobSchema,
   listeningOperationParamsSchema,
   listeningOperationResultSchema,
@@ -263,8 +264,8 @@ import {
   type AbletonMutationAuthorizationContext,
   type ContextOperationParams,
   type ContextOperationResult,
-  type ListeningOperationParams,
-  type ListeningOperationResult,
+  type ListeningHostParams,
+  type ListeningHostResult,
   type ListeningJobView,
   type MutationTarget,
   type SetHistoryQueryService,
@@ -818,6 +819,7 @@ interface CopilotClientAdapter {
 }
 
 export interface ListeningExecutionContext {
+  readonly sessionSignal?: AbortSignal;
   readonly sessionId: string;
   readonly agentId: string;
   readonly trace: ListeningTrace;
@@ -828,13 +830,13 @@ export interface ListeningExecutionContext {
 export interface CopilotAgentServiceOptions {
   /** Side-effect-free resolution freezes capture sources and bounds before authorization. */
   resolveListeningOperation?: (
-    params: ListeningOperationParams,
+    params: ListeningHostParams,
     context: ListeningExecutionContext,
-  ) => Promise<ListeningOperationParams>;
+  ) => Promise<ListeningHostParams>;
   executeListeningOperation?: (
-    params: ListeningOperationParams,
+    params: ListeningHostParams,
     context: ListeningExecutionContext,
-  ) => Promise<ListeningOperationResult>;
+  ) => Promise<ListeningHostResult>;
   executeContextOperation?: (
     params: ContextOperationParams,
     context: ListeningExecutionContext,
@@ -1609,10 +1611,30 @@ interface MutableRuntimeTrace {
   occurrenceIds: string[];
   deliveryIds: string[];
 }
+
+function listeningHostSchema(
+  toolName: string,
+  options: CopilotAgentServiceOptions,
+) {
+  if (toolName === "ableton_decision_agents") return decisionOperationSchema;
+  if (toolName === "ableton_listening" && options.resolveListeningOperation)
+    return listeningOperationParamsSchema;
+  return undefined;
+}
+
+function needsApprovalReceipt({ action }: ListeningHostParams) {
+  return (
+    action === "grant-decision-agent-actions" ||
+    action === "play-session-and-listen" ||
+    action === "play-scene-and-listen" ||
+    action === "play-arrangement-and-listen"
+  );
+}
+
 interface PendingListeningApproval {
   readonly input: string;
   readonly sdkSessionId: string;
-  resolved: ListeningOperationParams;
+  resolved: ListeningHostParams;
   fingerprint: string;
   readonly context: ListeningExecutionContext;
   approved: boolean;
@@ -1734,7 +1756,7 @@ interface ManagedSessionState {
       readonly context: ListeningExecutionContext;
     }
   >;
-  readonly listeningInvocations: Set<Promise<ListeningOperationResult>>;
+  readonly listeningInvocations: Set<Promise<ListeningHostResult>>;
   readonly listeningApprovals: Map<string, PendingListeningApproval>;
   readonly permissionRejections: Map<string, PendingPermissionRejection>;
   readonly directPlanRequests: Map<
@@ -1897,6 +1919,8 @@ function liveEventTypedState(
   occurrence: LiveEventTurnRequest["occurrence"],
 ): LiveEventTypedState {
   switch (occurrence.kind) {
+    case "monitor.bar":
+      return { kind: occurrence.kind, state: occurrence.current };
     case "parameter.value_changed":
       return { kind: occurrence.kind, state: occurrence.current };
     case "track.playing_clip_changed":
@@ -2470,6 +2494,7 @@ export class CopilotAgentService implements AgentService {
     const context: ListeningExecutionContext = {
       sessionId,
       agentId: state.key,
+      sessionSignal: state.listeningAbortController.signal,
       signal:
         invocation.signal === undefined
           ? state.listeningAbortController.signal
@@ -2489,10 +2514,12 @@ export class CopilotAgentService implements AgentService {
 
   async #resolveListeningArguments(
     state: ManagedSessionState,
-    params: ListeningOperationParams,
+    schema:
+      typeof decisionOperationSchema | typeof listeningOperationParamsSchema,
+    params: ListeningHostParams,
     invocation: ToolInvocation,
   ): Promise<{
-    params: ListeningOperationParams;
+    params: ListeningHostParams;
     context: ListeningExecutionContext;
   }> {
     const context = this.#listeningExecutionContext(state, invocation);
@@ -2522,12 +2549,11 @@ export class CopilotAgentService implements AgentService {
     record("started");
     try {
       context.signal?.throwIfAborted();
-      const resolved = await this.options.resolveListeningOperation!(
-        params,
-        context,
-      );
+      const resolved = this.options.resolveListeningOperation
+        ? await this.options.resolveListeningOperation(params, context)
+        : params;
       context.signal?.throwIfAborted();
-      listeningOperationParamsSchema.parse(resolved);
+      schema.parse(resolved);
       if (resolved.action !== params.action)
         throw new ListeningFailure(
           "invalid_result",
@@ -3001,17 +3027,12 @@ export class CopilotAgentService implements AgentService {
             }
             return failureToolResult(argumentError);
           }
-          if (
-            tool.name === "ableton_listening" &&
-            this.options.resolveListeningOperation !== undefined
-          ) {
-            const params = listeningOperationParamsSchema.parse(args);
-            const starts =
-              params.action === "play-session-and-listen" ||
-              params.action === "play-scene-and-listen" ||
-              params.action === "play-arrangement-and-listen";
+          const schema = listeningHostSchema(tool.name, this.options);
+          if (schema) {
+            const params = schema.parse(args);
+            const requiresReceipt = needsApprovalReceipt(params);
             const receipt = state.listeningApprovals.get(invocation.toolCallId);
-            if (starts && receipt) {
+            if (requiresReceipt && receipt) {
               state.listeningApprovals.delete(invocation.toolCallId);
               if (
                 !receipt.approved ||
@@ -3022,7 +3043,7 @@ export class CopilotAgentService implements AgentService {
                 return failureToolResult(
                   new ListeningFailure(
                     "permission_denied",
-                    "Capture arguments do not match this call's approved resolved scope",
+                    "Arguments do not match this call's approved resolved scope",
                   ),
                 );
               const signals = [
@@ -3034,21 +3055,23 @@ export class CopilotAgentService implements AgentService {
                 ...(signals.length ? { signal: AbortSignal.any(signals) } : {}),
               };
               context.signal?.throwIfAborted();
-              args = listeningOperationParamsSchema.parse(receipt.resolved);
+              args = schema.parse(receipt.resolved);
               this.#listeningContexts.set(invocation, context);
             } else if (
-              starts &&
-              this.options.requestToolApproval !== undefined
+              requiresReceipt &&
+              (params.action === "grant-decision-agent-actions" ||
+                this.options.requestToolApproval !== undefined)
             ) {
               return failureToolResult(
                 new ListeningFailure(
                   "permission_denied",
-                  "Capture requires a resolved approval for this exact tool call",
+                  "Operation requires a resolved approval for this exact tool call",
                 ),
               );
             } else {
               const resolved = await this.#resolveListeningArguments(
                 state,
+                schema,
                 params,
                 invocation,
               );
@@ -3066,7 +3089,7 @@ export class CopilotAgentService implements AgentService {
             arguments: args,
             __abletonArgumentsValidated: true,
           };
-          if (tool.name === "ableton_listening") {
+          if (schema) {
             const context = this.#listeningContexts.get(invocation);
             if (context) this.#listeningContexts.set(modelInvocation, context);
           }
@@ -6342,22 +6365,17 @@ export class CopilotAgentService implements AgentService {
           this.options.requestToolApproval === undefined
             ? undefined
             : async (approval) => {
-                if (
-                  approval.metadata.name === "ableton_listening" &&
-                  this.options.resolveListeningOperation !== undefined
-                ) {
-                  const params = listeningOperationParamsSchema.parse(
-                    approval.arguments,
-                  );
-                  if (
-                    params.action === "play-session-and-listen" ||
-                    params.action === "play-scene-and-listen" ||
-                    params.action === "play-arrangement-and-listen"
-                  ) {
+                const schema = listeningHostSchema(
+                  approval.metadata.name,
+                  this.options,
+                );
+                if (schema) {
+                  const params = schema.parse(approval.arguments);
+                  if (needsApprovalReceipt(params)) {
                     if (state.session?.sessionId !== invocation.sessionId)
                       throw new ListeningFailure(
                         "permission_denied",
-                        "Capture approval belongs to a different SDK session",
+                        "Approval belongs to a different SDK session",
                       );
                     if (
                       !("toolCallId" in request) ||
@@ -6365,17 +6383,17 @@ export class CopilotAgentService implements AgentService {
                     )
                       throw new ListeningFailure(
                         "permission_denied",
-                        "Capture approval requires an exact SDK tool call ID",
+                        "Approval requires an exact SDK tool call ID",
                       );
                     if (state.listeningApprovals.has(request.toolCallId))
                       throw new ListeningFailure(
                         "permission_denied",
-                        "Capture tool call already has a resolved approval",
+                        "Tool call already has a resolved approval",
                       );
                     const call = {
                       sessionId: invocation.sessionId,
                       toolCallId: request.toolCallId,
-                      toolName: "ableton_listening",
+                      toolName: approval.metadata.name,
                       arguments: params,
                     };
                     const receipt: PendingListeningApproval = {
@@ -6390,6 +6408,7 @@ export class CopilotAgentService implements AgentService {
                     try {
                       const resolved = await this.#resolveListeningArguments(
                         state,
+                        schema,
                         params,
                         call,
                       ).catch((error: unknown) => {
@@ -6440,7 +6459,18 @@ export class CopilotAgentService implements AgentService {
                       )
                         throw new ListeningFailure(
                           "cancelled",
-                          "Capture approval was invalidated before resolution completed",
+                          "Approval was invalidated before resolution completed",
+                        );
+                      if (
+                        approval.metadata.action ===
+                          "grant-decision-agent-actions" &&
+                        JSON.stringify(
+                          decisionOperationSchema.parse(resolved.params),
+                        ) !== receipt.input
+                      )
+                        throw new ListeningFailure(
+                          "permission_denied",
+                          "Decision agent grant resolution changed the requested scope",
                         );
                       receipt.resolved = resolved.params;
                       receipt.fingerprint = JSON.stringify(resolved.params);
@@ -9658,6 +9688,11 @@ export class CopilotAgentService implements AgentService {
     });
   }
 
+  public pendingAgentTurns(agentInstanceId: string): Promise<void> | undefined {
+    const state = this.#findStateBySignalTargetId(agentInstanceId);
+    return state && state.queuedTurns > 0 ? state.turnQueue : undefined;
+  }
+
   public enqueueLiveEventTurn(request: LiveEventTurnRequest): Promise<string> {
     const state = this.#findStateBySignalTargetId(request.agentInstanceId);
     if (state?.session === undefined) {
@@ -9843,6 +9878,10 @@ export class HeadlessApplication {
       );
     }
     return this.services.agent.enqueueSignalTurn(request);
+  }
+
+  public pendingAgentTurns(agentInstanceId: string): Promise<void> | undefined {
+    return this.services.agent.pendingAgentTurns?.(agentInstanceId);
   }
 
   public enqueueLiveEventTurn(request: LiveEventTurnRequest): Promise<string> {

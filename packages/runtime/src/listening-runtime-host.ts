@@ -68,7 +68,11 @@ import {
   createMonitoringController,
   type MonitoringPassPlan,
 } from "./monitoring-controller.js";
-import { monitoringPassBars } from "./monitoring-stream.js";
+import {
+  monitoringPassBars,
+  type MonitoringBarReport,
+} from "./monitoring-stream.js";
+import { createDecisionAgents } from "./decision-agents.js";
 import type {
   ListeningRuntimeDependencies,
   ListeningRuntimeHost,
@@ -85,6 +89,7 @@ type ContextPorts = Pick<
 >;
 
 export interface ListeningRuntimeHostOptions {
+  readonly decisionProvider?: Parameters<typeof createDecisionAgents>[4];
   /** Internal opt-in; production delivery remains gated on full native qualification. */
   readonly independentMetricListeners?: boolean;
   readonly requestedMetrics?: Readonly<
@@ -119,6 +124,7 @@ export interface ListeningRuntimeHostOptions {
     signal: AbortSignal,
   ) => MetricStreamPublication;
   readonly onChange?: (job: ListeningJob) => void;
+  readonly onMonitoringBar?: (report: MonitoringBarReport) => void;
 }
 
 export interface MetricStreamPublication {
@@ -2127,14 +2133,20 @@ export function createListeningRuntimeHost(
     }
   >();
   const monitoring = createMonitoringController({
+    onBar: (report, passId, plan) => {
+      decisions.onBar(report, passId, plan);
+      dependencies.onMonitoringBar?.(report);
+      options.onMonitoringBar?.(report);
+    },
     ...(dependencies.telemetry ? { telemetry: dependencies.telemetry } : {}),
     plan: ({ listenerIds, maxBars, context }) =>
       stage("monitoring-plan", context, async () => {
+        const scope = await owner(context);
         const snapshot = await inspect(
           listenerIds,
           { startBeat: 0, endBeat: 1 },
           context,
-          await owner(context),
+          scope,
           undefined,
           false,
           false,
@@ -2171,12 +2183,13 @@ export function createListeningRuntimeHost(
           ]);
         const meter = transport.timeSignature;
         const barBeats = (meter.numerator * 4) / meter.denominator;
-        const passBars = monitoringPassBars(transport.tempo, barBeats);
+        const passBars = monitoringPassBars(transport.tempo, barBeats, maxBars);
         // Live picks where playback starts; the plan only fixes the DSP's
         // 16th-note row grid, so the stopped playhead is just a hint.
         const startBeat = Math.floor(transport.currentBeat * 4) / 4;
         const firstBar = Math.ceil(startBeat / barBeats) * barBeats;
         const plan: MonitoringPassPlan = {
+          liveSetId:scope.liveSetId,
           startBeat,
           endBeat: Math.min(
             startBeat + passBars * barBeats,
@@ -2193,10 +2206,16 @@ export function createListeningRuntimeHost(
             tempoEvidence: "message-rate-monitored-constant",
             provenance: "capture-snapshot/v1",
           }),
-          tracks: snapshot.inspection.listeners.map((listener, index) => ({
-            listenerId: listenerIds[index]!,
-            trackReference: listener.binding.track.expectedReference,
-          })),
+          tracks: snapshot.connections.map(({ producerId, canonicalPath }) => {
+            const { binding } = snapshot.inspection.listeners.find(
+              (listener) => listener.canonicalPath === canonicalPath,
+            )!;
+            return {
+              listenerId: producerId,
+              trackReference: binding.track.expectedReference,
+              deviceReference: binding.expectedDeviceReference,
+            };
+          }),
         };
         monitoringPlans.set(plan, snapshot);
         return plan;
@@ -2212,6 +2231,7 @@ export function createListeningRuntimeHost(
           const targetIndex = track.kind === "master" ? null : track.index;
           return createMetricCaptureBinding({
             launchWaitMs,
+            monitoringAlignment: plan.alignment,
             descriptor,
             tempoBpm: plan.alignment.tempoBpm,
             timingPolicy,
@@ -2237,6 +2257,8 @@ export function createListeningRuntimeHost(
             : {}),
           bindings,
           streamSink: sink,
+          isTransportStopped: async () =>
+            (await dependencies.ableton.inspectSession()).isPlaying === false,
           deadlines: {
             setupMs: 120_000,
             inactivityMs: 120_000,
@@ -2362,13 +2384,52 @@ export function createListeningRuntimeHost(
   const addListener = (
     track: Parameters<typeof placeListener>[0],
     context: ListeningExecutionContext,
+    additional?: boolean,
   ) =>
     placeListener(
       track,
       (target) => inspectListeners(context, [target]),
       context.signal,
+      additional,
     );
+  const decisions = createDecisionAgents(
+    dependencies.ableton,
+    monitoring,
+    (event, attributes) =>
+      recordSignalTelemetry(dependencies.telemetry, {
+        name: `listening.decision.${event}`,
+        source: "listening-runtime-host",
+        attributes,
+      }),
+    () => dependencies.liveEvents?.(),
+    options.decisionProvider,
+  );
+  monitoring.subscribe((update) => {
+    if (
+      update &&
+      (update.episode.kind === "closed" ||
+        (update.episode.kind === "uncertain" &&
+          update.episode.reason !== "gap"))
+    )
+      decisions.interrupt(
+        update.episode.reason,
+        update.listenerId,
+        update.episode.reason === "device-replaced" ||
+          update.episode.reason === "failed",
+      );
+    if (!update) {
+      const { status, error } = monitoring.snapshot();
+      if (!["armed", "monitoring"].includes(status))
+        decisions.interrupt(
+          error ?? `Monitor ${status}`,
+          undefined,
+          status === "failed",
+        );
+    }
+  });
   const host = createListeningHost({
+    decisions: async (request, context) =>
+      decisions.execute(request, await owner(context), context),
     addListener,
     services,
     monitoring,
@@ -2554,6 +2615,7 @@ export function createListeningRuntimeHost(
   });
   const ports: ConcreteListeningRuntimeHost = {
     monitors: {
+      decisions,
       registry: monitoring,
       // The agent's ready flag means "validated per capture"; the GUI only
       // needs to know the device sits on a track it can arm.
@@ -2588,6 +2650,7 @@ export function createListeningRuntimeHost(
       stage("wait", context, () => host.waitForListeningPass(passId, context)),
     shutdown: async () => {
       closed = true;
+      decisions.bind(undefined, undefined, []);
       try {
         await monitoring.shutdown();
         await host.shutdown();

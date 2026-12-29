@@ -27,7 +27,7 @@ import {
   listenerMetricProducerSchema,
   listenerRegistrationMetricSchema,
   listenerReplyMetricSchema,
-  listenerResultMetricSchema,
+  readMetricResult,
   recordSignalTelemetry,
   stableTelemetryId,
   listenerControlInputSchema,
@@ -70,6 +70,7 @@ export interface PrepareMetricListenerCaptureInput {
   readonly onStreamProgress?: (progress: ListeningCaptureProgress) => void;
   readonly controlTimeoutMs?: number;
   readonly cleanupTimeoutMs?: number;
+  readonly isTransportStopped?: () => Promise<boolean>;
   readonly resultTimeoutMs?: number;
   readonly streamSink: MetricRecordStagedSink;
   readonly deadlines?: MetricListeningDeadlineOptions;
@@ -188,6 +189,7 @@ interface Selected {
   readonly buffered: ListenerResultMetric[];
   pending?: PendingControl;
   cleanupFailure?: ListeningCaptureError;
+  finishStop?: () => void;
   arm?: Readonly<NativeMetricArmProof>;
   launch?: NativeMetricLaunchProof;
   ingestion?: MetricRecordIngestion;
@@ -259,6 +261,7 @@ class MetricCapture {
   #poll: ReturnType<typeof setInterval> | undefined;
   #failure: Error | undefined;
   #failureTask: Promise<void> | undefined;
+  #transportInterrupted = false;
   #cleanupTask: Promise<void> | undefined;
   #released = false;
   #releaseFailure: ListeningCaptureError | undefined;
@@ -837,13 +840,51 @@ class MetricCapture {
         ++item.resultCount > resultLimit
       )
         this.#deny("result-overflow", item);
-      const message = listenerResultMetricSchema.parse(event.result);
+      const message = readMetricResult(event.result);
       this.#identity(item, message);
       item.lastActivity = performance.now();
+      if (
+        message.status === "failed" &&
+        (message.reason === "metric_cleanup_unconfirmed" ||
+          message.nativeLifecycle?.facts?.some(
+            (fact) =>
+              fact.field === "capture.cleanup" &&
+              fact.actual.state === "observed" &&
+              fact.actual.value === "failed",
+          ))
+      ) {
+        item.cleanupFailure = new ListeningCaptureError(
+          "cleanup-native-failed",
+          message.reason,
+          this.#evidence(
+            "cleanup-native-failed",
+            item,
+            message.nativeLifecycle?.facts,
+          ),
+        );
+        item.finishStop?.();
+      }
+      const interrupted =
+        message.status === "failed" &&
+        (message.reason === "metric_source_transport_stopped" ||
+          message.reason === "metric_source_transport_jump") &&
+        this.#launched;
       if (draining) {
         // The SDK can send owned results before its cancel reply. Track only
         // bounded producer sequencing; never admit observations after failure.
         this.#sequence(item, message);
+        if (
+          interrupted &&
+          !item.terminal &&
+          (this.#transportInterrupted ||
+            (this.#failure instanceof ListeningCaptureError &&
+              this.#failure.code === "cancelled"))
+        ) {
+          this.#transportInterrupted = true;
+          item.terminal = true;
+          item.finishStop?.();
+          return;
+        }
         if (message.status === "failed")
           this.#deny("cleanup-native-failed", item, [
             failureFact("native.reason", message.reason),
@@ -855,6 +896,7 @@ class MetricCapture {
       if (message.status === "failed" || message.status === "cancelled") {
         if (!item.pending) this.#sequence(item, message);
         item.terminal = true;
+        this.#transportInterrupted = interrupted;
         this.#deny(
           message.status === "cancelled"
             ? "listener-cancelled"
@@ -885,6 +927,16 @@ class MetricCapture {
           await this.#consumeStream(item, message);
         };
         return consume().catch((cause: unknown) => {
+          // Ingress already validated this owned progress frame. Rejecting
+          // delivery when our abort wins the write race disconnects the
+          // socket needed for the native cancel receipt.
+          if (
+            message.status === "progress" &&
+            cause === this.#failure &&
+            cause instanceof ListeningCaptureError &&
+            (cause.code === "cancelled" || this.#transportInterrupted)
+          )
+            return;
           const error = this.#error(cause, "metric-stream-write-failed", item);
           void this.#fail(error);
           throw error;
@@ -1348,9 +1400,47 @@ class MetricCapture {
     }
     this.#cleanupTask ??= (async () => {
       this.#start("cleanup");
+      // Live can already be stopped while both devices are still draining.
+      // Let them finish the owned pass rather than racing a stale cancel.
+      if (
+        this.#launched &&
+        this.input.isTransportStopped &&
+        this.#failure instanceof ListeningCaptureError &&
+        this.#failure.code === "cancelled"
+      ) {
+        try {
+          const stopped = await this.#bounded(
+            this.input.isTransportStopped(),
+            this.#cleanupTimeout / 2,
+            "transport-read-timeout",
+            false,
+          );
+          if (stopped) this.#transportInterrupted = true;
+        } catch (error) {
+          this.#event("failed", "transport-read", undefined, {
+            code: this.#error(error, "transport-read-failed").code,
+          });
+        }
+      }
       const outcomes = await Promise.allSettled(
         this.#selected.map(async (item) => {
           if (!item.attempted) return;
+          // A transport interruption affects every listener. Let peers release their pass before
+          // sending a cancel that could arrive after their terminal result.
+          if (
+            this.#transportInterrupted &&
+            !item.terminal &&
+            !item.cleanupFailure
+          ) {
+            await new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, this.#cleanupTimeout / 2);
+              item.finishStop = () => {
+                clearTimeout(timer);
+                resolve();
+              };
+            });
+            delete item.finishStop;
+          }
           this.#checkCleanupFailure(item);
           const active = this.#current(item);
           const unacknowledged =

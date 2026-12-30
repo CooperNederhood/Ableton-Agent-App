@@ -11,6 +11,7 @@ import {
   agentDefinitionSchema,
   agentReasoningEffortSchema,
   agentEventListenerSchema,
+  stateProjectionSchema,
   liveEventDefinitionSchema,
   liveEventInitialStateSchema,
   monitorBarTriggerStateSchema,
@@ -782,6 +783,7 @@ export const desktopMonitorSchema = z.object({
 export type DesktopMonitor = z.infer<typeof desktopMonitorSchema>;
 
 const monitorInspectionSchema = z.strictObject({
+  stateProjection: stateProjectionSchema.optional(),
   sessionId: z.string().min(1),
   listenerId: desktopMonitorSchema.shape.listenerId,
   deviceReference: desktopMonitorSchema.shape.deviceReference,
@@ -790,6 +792,17 @@ const monitorInspectionSchema = z.strictObject({
 });
 export type MonitorInspection = z.infer<typeof monitorInspectionSchema>;
 const monitorReadoutSchema = z.object({
+  previewSource: z.enum(["monitor", "example"]).optional(),
+  previews: z
+    .array(
+      z.object({
+        id: z.string(),
+        bar: z.number(),
+        text: z.string(),
+        level: z.number().nullable(),
+      }),
+    )
+    .optional(),
   latest: latestMonitorBarSchema.optional(),
   skippedBars: z.number().int().nonnegative().optional(),
 });
@@ -1207,47 +1220,30 @@ const forkedAgentHistoryMessageSchema = z.object({
 const storedDecisionAgent = z.strictObject({
   id: z.string().uuid(),
   version: z.number().int().positive(),
-  configuration: decisionConfigurationSchema,
+  // Retired policy fields must not invalidate the entire saved session list.
+  // Live operations remain strict and playback grants are never persisted.
+  configuration: decisionConfigurationSchema.extend({
+    policy: decisionConfigurationSchema.shape.policy.strip(),
+  }),
 });
 
-export const desktopActiveAgentSchema = activeAgentInstanceSchema
-  .extend({
-    decisionAgents: z.array(storedDecisionAgent).optional(),
-    // Convert saved definitions only. Drop the old run settings and any authority.
-    drummer: z
-      .object({
-        id: storedDecisionAgent.shape.id,
-        version: z
-          .number()
-          .int()
-          .nonnegative()
-          .transform((version) => Math.max(1, version)),
-        configuration: z.object({
-          ...decisionConfigurationSchema.shape,
-          name: decisionConfigurationSchema.shape.name.default("Drummer"),
-        }),
-      })
-      .optional(),
-    chatModel: z
-      .object({
-        model: z.string().min(1),
-        reasoningEffort: agentReasoningEffortSchema.optional(),
-      })
-      .optional(),
-    mode: agentModeSchema.optional(),
-    boundTracks: activeAgentInstanceSchema.shape.boundTracks.default([]),
-    outputSubscriptions: z.array(desktopOutputAssignmentSchema).default([]),
-    forkedHistory: z.array(forkedAgentHistoryMessageSchema).optional(),
-    triggerHistory: z
-      .array(liveEventTriggerSchema)
-      .max(MAX_AGENT_TRIGGER_HISTORY)
-      .optional(),
-  })
-  .transform(({ drummer, ...agent }) =>
-    drummer && !agent.decisionAgents
-      ? { ...agent, decisionAgents: [drummer] }
-      : agent,
-  );
+export const desktopActiveAgentSchema = activeAgentInstanceSchema.extend({
+  decisionAgents: z.array(storedDecisionAgent).optional(),
+  chatModel: z
+    .object({
+      model: z.string().min(1),
+      reasoningEffort: agentReasoningEffortSchema.optional(),
+    })
+    .optional(),
+  mode: agentModeSchema.optional(),
+  boundTracks: activeAgentInstanceSchema.shape.boundTracks.default([]),
+  outputSubscriptions: z.array(desktopOutputAssignmentSchema).default([]),
+  forkedHistory: z.array(forkedAgentHistoryMessageSchema).optional(),
+  triggerHistory: z
+    .array(liveEventTriggerSchema)
+    .max(MAX_AGENT_TRIGGER_HISTORY)
+    .optional(),
+});
 export type DesktopActiveAgent = z.infer<typeof desktopActiveAgentSchema>;
 
 export const desktopAgentModelSchema = z
@@ -1487,6 +1483,11 @@ export type DesktopAutoApprovalUpdate = z.infer<
 >;
 
 export const preferencesSchema = z.object({
+  projectionPresets: z
+    .array(
+      z.object({ name: z.string().trim().min(1), rows: stateProjectionSchema }),
+    )
+    .optional(),
   version: z.literal(1).default(1),
   listening: listeningTimingPolicySchema.default(
     DEFAULT_LISTENING_TIMING_POLICY,
@@ -2764,7 +2765,7 @@ const appIpcSchemas = {
         preparedContext: agentEventListenerSchema.shape.preparedContext,
         when: agentEventListenerSchema.shape.when,
         monitorCadence: agentEventListenerSchema.shape.monitorCadence,
-        monitorContext: agentEventListenerSchema.shape.monitorContext,
+        stateProjection: agentEventListenerSchema.shape.stateProjection,
       })
       .strict(),
     response: desktopAgentEventListenerSchema,
@@ -2794,7 +2795,7 @@ const appIpcSchemas = {
           .union([agentEventListenerSchema.shape.when.unwrap(), z.null()])
           .optional(),
         monitorCadence: agentEventListenerSchema.shape.monitorCadence,
-        monitorContext: agentEventListenerSchema.shape.monitorContext,
+        stateProjection: agentEventListenerSchema.shape.stateProjection,
       })
       .strict()
       .refine(

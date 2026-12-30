@@ -125,6 +125,10 @@ export interface ListeningRuntimeHostOptions {
   ) => MetricStreamPublication;
   readonly onChange?: (job: ListeningJob) => void;
   readonly onMonitoringBar?: (report: MonitoringBarReport) => void;
+  readonly wrapMonitoringSink?: (
+    sink: MetricRecordStagedSink,
+    alignment: MonitoringPassPlan["alignment"],
+  ) => MetricRecordStagedSink;
 }
 
 export interface MetricStreamPublication {
@@ -2256,7 +2260,8 @@ export function createListeningRuntimeHost(
             ? { telemetry: dependencies.telemetry }
             : {}),
           bindings,
-          streamSink: sink,
+          streamSink:
+            options.wrapMonitoringSink?.(sink, plan.alignment) ?? sink,
           isTransportStopped: async () =>
             (await dependencies.ableton.inspectSession()).isPlaying === false,
           deadlines: {

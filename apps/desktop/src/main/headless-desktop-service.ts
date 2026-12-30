@@ -41,6 +41,7 @@ import {
 } from "@ableton-agent/protocol";
 import {
   DefaultSignalRuntime,
+  projectionPreviews,
   type LiveSetSaveActionContext,
   type LiveEventRuntime,
   type LiveEventRuntimeEvent,
@@ -5811,11 +5812,28 @@ export class HeadlessDesktopService implements DesktopService {
           item.deviceReference === target.deviceReference &&
           item.trackReference === target.trackReference,
       );
-    if (!track) return {};
+    if (!track && !target.stateProjection) return {};
     const { wire } = target;
     const event = wire && this.#liveEvents?.getState(wire.eventId);
+    const rows = target.stateProjection;
+    const reports =
+      rows && track
+        ? (this.options.monitors?.registry
+            .recent(target.listenerId)
+            .filter(
+              ({ snapshot }) =>
+                snapshot.deviceReference === target.deviceReference &&
+                snapshot.trackReference === target.trackReference &&
+                (!snapshot.sessionId ||
+                  snapshot.sessionId === target.sessionId),
+            ) ?? [])
+        : [];
     return {
-      latest: track.latest,
+      ...(rows && {
+        previewSource: reports.length ? "monitor" : "example",
+        previews: projectionPreviews(reports, rows),
+      }),
+      latest: track?.latest,
       skippedBars:
         wire && event ? (event.monitorSkippedBars?.[wire.id] ?? 0) : undefined,
     };
@@ -6401,9 +6419,9 @@ export class HeadlessDesktopService implements DesktopService {
         ...(settings.monitorCadence === undefined
           ? {}
           : { monitorCadence: settings.monitorCadence }),
-        ...(settings.monitorContext === undefined
-          ? {}
-          : { monitorContext: settings.monitorContext }),
+        ...(settings.stateProjection && {
+          stateProjection: settings.stateProjection,
+        }),
       };
       const listener = { ...updatedListener };
       if (settings.messagePrefix === null) delete listener.messagePrefix;

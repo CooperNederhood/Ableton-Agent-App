@@ -59,6 +59,40 @@ describe("Live event delivery formatting", () => {
     expect(automatic).not.toContain("Inspect current Live state");
   });
 
+  it("gives the trigger priority within the shared character and context budgets", () => {
+    const request = {
+      ...entry,
+      listener: { ...entry.listener, responseMode: "automatic" as const },
+    };
+    const trigger = formatAutomaticLiveEventPrompt(request);
+    const contextSnapshot = [2, 3].map((sequence) => ({
+      ...entry,
+      listener: { ...entry.listener, id: `wire-${sequence}` },
+      occurrence: {
+        ...entry.occurrence,
+        occurrenceId: `context-${sequence}`,
+        sequence,
+      },
+      preparedContext: "prepared context".repeat(100),
+    }));
+    const maximumContextCharacters = trigger.length + 900;
+    const prompt = formatAutomaticLiveEventPrompt(
+      { ...request, contextSnapshot },
+      { maximumContexts: 1, maximumContextCharacters },
+    );
+    expect(prompt.startsWith(trigger)).toBe(true);
+    expect(prompt.length).toBeLessThanOrEqual(maximumContextCharacters);
+    expect(prompt).toContain("context-3");
+    expect(prompt).not.toContain("context-2");
+    expect(prompt).toContain("[truncated]");
+    expect(
+      formatAutomaticLiveEventPrompt(
+        { ...request, contextSnapshot },
+        { maximumContextCharacters: trigger.length },
+      ),
+    ).toBe(trigger);
+  });
+
   it("keeps bounded ordered discrete occurrences", () => {
     const second = {
       ...entry,

@@ -9,23 +9,27 @@ import { intakeProject } from "../../.github/skills/author-integration-test/scri
 import { verifyInstalledLiveResources } from "../../tests/electron/acceptance-project.ts";
 import { createDecision, inspectClip, runPass } from "../decision-live.mjs";
 import { summarize } from "./decision-timing.mjs";
+import { names, setHash } from "./decision-dataset.mjs";
 
 const model = "tev1:4b";
-const names = ["Embers", "Pocket", "Overdrive"];
-const policy = {
+const monitor = {
+  kind: "monitor",
+  enabled: true,
+  responseMode: "automatic",
   trigger: "bar",
   events: [],
   historyBars: 1,
-  minDwellBars: 1,
   inputs: ["level-grid/v1", "attack-activity-grid/v1"].map((feature) => ({
     feature,
     source: "current",
     channel: "all",
     format: "mean",
   })),
-  choices: names.map((name) => name.toLowerCase()),
+};
+const policy = {
+  minDwellBars: 1,
   instructions:
-    "Follow the synth's intensity. Level is mean linear RMS; attack activity is the fraction of active steps. Choose embers for quiet sustained playing, pocket for moderate energy, overdrive for loud rapid playing. Hold for silence or when the current clip fits.",
+    "Follow the synth's intensity. Level is mean linear RMS; attack activity is the fraction of active steps. Choose embers for quiet sustained playing, pocket for moderate energy, overdrive for loud rapid playing. Select the current clip for silence or when it fits.",
 };
 
 export async function localArrangement(dir, path, signal) {
@@ -43,7 +47,7 @@ export async function localArrangement(dir, path, signal) {
   // inventory below. Do not follow arbitrary references in a supplied Set.
   assert.equal(
     inventory[0].sha256,
-    "8178870a2a6f60c158e7bebe7b7cadfe462cdcfef749b1cfac986b1e9432c351",
+    setHash,
     "Expected the original system-one-failures.als",
   );
   const app = "/Applications/Ableton Live 11 Suite.app";
@@ -118,7 +122,7 @@ const trackTarget = (t) => ({
   expectedName: t.name,
 });
 
-async function prepare({ live, host, ids, context }, receipt) {
+export async function prepare({ live, host, ids, context }, receipt) {
   const {
     tracks,
     clips: bank,
@@ -184,7 +188,7 @@ async function prepare({ live, host, ids, context }, receipt) {
     sceneIndex: c.sceneIndex,
     expectedClipReference: c.reference,
     expectedClipName: c.name,
-    role: policy.choices[i],
+    role: c.name.toLowerCase(),
     description: ["Sparse groove", "Medium groove", "High energy groove"][i],
   }));
   for (const clip of clips) {
@@ -205,27 +209,30 @@ async function prepare({ live, host, ids, context }, receipt) {
   assert.equal(source.deviceReference, lead.devices[1].reference);
   return {
     name: "Arrangement follower",
-    listenerId: source.listenerId,
-    sourceDeviceReference: source.deviceReference,
-    sourceTrackReference: lead.reference,
-    track,
-    clips,
-    model,
-    policy: receipt.rich
-      ? {
-          ...policy,
+    wires: [
+      {
+        ...monitor,
+        listenerId: source.listenerId,
+        sourceDeviceReference: source.deviceReference,
+        sourceTrackReference: lead.reference,
+        ...(receipt.rich && {
           historyBars: 4,
           inputs: [
-            ...policy.inputs,
-            ...policy.inputs.flatMap((input) =>
+            ...monitor.inputs,
+            ...monitor.inputs.flatMap((input) =>
               ["statistics", "trends", "deviations"].map((source) => ({
                 ...input,
                 source,
               })),
             ),
           ],
-        }
-      : policy,
+        }),
+      },
+    ],
+    track,
+    clips,
+    model,
+    policy,
   };
 }
 
@@ -441,7 +448,7 @@ export async function benchmarkArrangement(dir, path) {
             ? Math.floor(report.songBeat / 32) % 2
               ? "pocket"
               : "embers"
-            : "hold";
+            : "embers";
           return { choice, probabilities: { [choice]: 1 } };
         },
       };

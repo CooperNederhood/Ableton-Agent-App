@@ -1888,7 +1888,10 @@ def _launch_session_clip_params(params):
     error = _session_clip_target_params(params, ["jam"])
     if error or "jam" not in params:
         return error
-    jam = params["jam"]
+    return _jam_params(params["jam"])
+
+
+def _jam_params(jam):
     if not isinstance(jam, dict) or set(jam) != {
         "targetBeat", "tempo", "playing", "clipName", "liveSetId", "playingSlotIndex"
     }:

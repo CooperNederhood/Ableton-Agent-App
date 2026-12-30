@@ -70,16 +70,24 @@ every shell decision records its policy stage and whether it was sandboxed.
 
 ### Decision agents
 
-Live launches need explicit Desktop approval even with auto-approval enabled.
+Saving **Allow clip launches and stops in Live** in Wiring authorizes
+the selected playback actions. The checkbox starts on for manual setup.
+Agent tools require separate explicit Desktop approval even with auto-approval enabled.
 The grant belongs to one decision agent and its controller in this session and Set.
 Only one agent can control a track. The grant covers the listed MIDI clips
-across transport stops and policy changes. Changing targets or adding clips
+across transport stops, rewiring and policy changes. Removing a trigger
+stops new decisions without expanding or revoking permission. Narrowing
+the clip list keeps approval if two choices remain. Changing targets, adding clips
+or adding the optional **Empty clip** track stop
 requires fresh approval. Manual takeover, disconnection or revocation returns
-the agent to shadow: it can still decide, but cannot launch.
+the agent to shadow: it can still decide, but cannot launch or stop clips.
 Creating and editing clips uses normal edit approvals.
 The local model returns a role, never a tool call. The runtime maps that role
 back to an approved clip and Live checks playback, the target, recording,
-quantization and the beat window before firing. A late decision cannot restart
+quantization and the beat window before firing. For **Empty clip**, Live
+checks the currently playing delegated clip and calls `stop_all_clips(True)`
+only on that track. The runtime verifies the stop before changing its playback
+state. A late decision cannot restart
 stopped transport. Revoking in Wiring or deleting the agent does not recall
 an already accepted launch or stop a playing clip. Grants are not saved to disk.
 

@@ -4640,10 +4640,6 @@ kbd {
 .wiring-legend path.line.next {
   stroke-dasharray: 6 4;
 }
-.wiring-wires path.line.decision,
-.wiring-legend path.line.decision {
-  stroke-dasharray: 10 3 2 3;
-}
 .wiring-wires path.line.paused {
   stroke: var(--text-faint);
   stroke-dasharray: 2 4;
@@ -4672,7 +4668,7 @@ kbd {
   min-height: 24px;
   padding: 0 6px;
   transform: translate(-50%, -50%);
-  font-size: 0.9167rem;
+  font-size: 1rem;
   white-space: nowrap;
 }
 .wiring-badge.selected {
@@ -5003,6 +4999,137 @@ kbd {
 }
 
 /* Inspector */
+.projection-summary {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.projection-dialog {
+  width: min(94vw, 86rem);
+  max-height: 92vh;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--frame-edge);
+  border-radius: var(--radius);
+}
+.projection-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 35%, transparent);
+}
+.projection-dialog header,
+.projection-dialog footer,
+.projection-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+}
+.projection-dialog header {
+  background: var(--surface-raised);
+}
+.projection-dialog header span:last-child {
+  margin-left: auto;
+}
+.projection-dialog footer {
+  justify-content: flex-end;
+}
+.projection-panes {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1.6fr;
+  gap: 2px;
+  background: var(--surface-gap);
+}
+.projection-panes section {
+  background: var(--surface-list);
+  height: min(55vh, 40rem);
+  min-width: 0;
+  overflow: auto;
+  padding: 10px;
+}
+.projection-panes h3 {
+  margin: 0 0 10px;
+}
+.projection-panes h4 {
+  margin: 14px 0 4px;
+}
+.projection-panes summary {
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 2;
+}
+.projection-panes .projection-tools {
+  padding: 0;
+  gap: 4px;
+}
+.projection-panes input[type="range"] {
+  min-width: 50px;
+  flex: 1;
+}
+.projection-levels {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 5px;
+}
+.projection-levels button {
+  flex: 1;
+  height: 44px;
+  padding: 2px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.projection-levels span {
+  width: 100%;
+  min-height: 2px;
+  background: var(--frame-edge);
+}
+.projection-levels button[aria-pressed="true"] span {
+  background: var(--focus);
+}
+.projection-panes pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-raised);
+  padding: 10px;
+  font:
+    1rem/1.6 ui-monospace,
+    monospace;
+}
+.projection-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.projection-item button {
+  flex: 1;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+.projection-dialog button,
+.projection-panes .wiring-check {
+  min-height: 24px;
+  min-width: 24px;
+}
+.projection-dialog button[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--text);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .projection-panes {
+    grid-template-columns: 1fr 1.3fr;
+  }
+  .projection-panes section {
+    height: 35vh;
+  }
+  .projection-panes section:last-child {
+    grid-column: 1/-1;
+    height: auto;
+    max-height: 28vh;
+  }
+}
 .wiring-inspector {
   min-height: 0;
   overflow: auto;
@@ -5109,11 +5236,6 @@ kbd {
   padding: 0;
   border: 0;
 }
-.wiring-context-options {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: 2px 6px;
-}
 .wiring-advanced code {
   overflow-wrap: anywhere;
 }
@@ -5122,6 +5244,18 @@ kbd {
   gap: 6px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.decision-readiness {
+  display: grid;
+  gap: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.decision-panel .wiring-footer {
+  position: sticky;
+  bottom: 0;
+  padding-block: 4px;
+  background: var(--surface);
 }
 .decision-panel select,
 .decision-panel input:not([type="checkbox"]) {
@@ -5149,14 +5283,6 @@ kbd {
   margin: 0;
   white-space: pre-wrap;
   font-size: 1rem;
-}
-.decision-input {
-  display: grid;
-  grid-template-columns: 1.25fr 1fr 1.1fr 24px;
-  gap: 4px;
-}
-.decision-input select:first-child {
-  grid-column: 1 / -1;
 }
 .wiring-check {
   display: flex;

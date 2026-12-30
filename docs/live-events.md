@@ -57,7 +57,7 @@ Two records describe Live Events. Both are in
 - **`AgentEventListener`**: one agent's interest in one event. It has a
   `responseMode` (`automatic` or `next-prompt`), an optional message prefix,
   and optional prepared-context settings. Monitor wires also have a cadence
-  (`monitorCadence`), a list of fields (`monitorContext`) and an optional
+  (`monitorCadence`), a state projection (`stateProjection`) and an optional
   change filter (`when`). These settings belong to the active agent instance.
 
 One definition can have any number of listeners. Fan-out happens in the app;
@@ -189,20 +189,27 @@ For chat agents a wire is one `AgentEventListener`.
 
 Click a wire to configure three independent choices:
 
-1. **What to include** selects this bar (the default), recent bars, pattern,
-   statistics, trends, deviations or measurement quality. All wires read the
-   same snapshot; choosing more fields does not add captures.
+1. **State projection** selects what the agent sees. Start with level and pulse,
+   choose a preset or edit individual measurements. The preview uses the same
+   formatter as both agent types. Scrub the monitor's last eight completed bars
+   or choose **Latest** to follow playback. Before a bar is available, the
+   editor shows a built-in synth example. It never feeds that example to an
+   agent or mixes it with monitor history. Editing does not start a capture.
 2. **When to listen** defaults to selected changes. Choose which pattern
    changes count, or opt into every completed bar. Switching back restores
    the change filter. A bar containing a change does not trigger one wire twice.
-3. **When to respond** defaults to your next message. Only a solid wire starts
+3. **When to respond** defaults to **Context only** for chat agents. Only a solid wire starts
    a turn automatically. Automatic turns every bar can use credits quickly;
    they do not grant additional permissions.
 
-| Listen for | Start a turn now (solid) | With my next message (dashed) |
+| Listen for | Trigger (solid) | Context only (dashed) |
 | --- | --- | --- |
 | Selected changes | Queue matching changes in order | Keep ordered changes until acknowledged |
 | Every bar | Start when idle; replace a pending bar while busy | Keep only the latest bar; never start a turn |
+
+When a trigger starts a chat turn, it also includes the latest selected
+context from other wires. This does not acknowledge or drain the changes
+waiting for your next message.
 
 For example, a producer can react to fills while a coach waits for a question
 with the latest trends. Both use the same monitor. A change carries evidence
@@ -217,14 +224,26 @@ it does not rediscover devices or refresh the whole session on each bar.
 
 ### Decision agents
 
-A [Type 1 decision agent](listening.md#decision-agents) reads selected features
-from a Monitor's current bar and its built-in State Machine. Statistics,
-trends and deviations use the mean format. Statistics and deviations use the
-chosen history window of 1, 2, 4 or 8 bars. Each device has
+To create a [Type 1 decision agent](listening.md#decision-agents), enter a name,
+choose a local model and write standing instructions. You can edit all three later.
+Drag a Monitor or Live Event onto its card. The first wire defaults to
+**Trigger**, later ones to **Context only**. Click a wire to change its role,
+pause it or disconnect it. Clip choices and launch permission live on the card.
+If Live gives the same listener a new device identity, drag the monitor back
+onto the card and choose **Reconnect monitor**. This replaces the stale wire
+and keeps its trigger, role and projection.
+
+Each Monitor wire reads the shared State Machine through its own projection.
+For each measurement, choose channels, grid detail and 1, 2, 4 or 8 bars
+including the current bar. Comparisons use bar values: a trend counts consecutive
+steps in one direction, a baseline uses complete preceding bars, and a loop
+comparison uses the expected bar at the same phase. `?` means unavailable,
+not silence. Stored listening still supports detailed, iterative queries.
+Each device has
 its own memory, even on the same track. Choosing more inputs does not create
-more captures. Live Events add the latest observed values to the next
-decision; they do not launch a chat turn or change the decision clock.
-Disabled or unresolved sources supply no current evidence.
+more captures. A Live Event can trigger a decision without a Monitor.
+The agent uses the latest completed evidence available for that boundary,
+labels older bars and reports unavailable context as unknown.
 The controlling agent's session stores named definitions and wires, not
 decisions or permissions. Reopening restores the wires but never starts
 playback or authorizes a launch.
@@ -239,8 +258,8 @@ playback or authorizes a launch.
   agents are hidden; **Add agent…** starts one.
 - Drop on the agent card or its input dot. A dotted wire and **Connecting…**
   indicate that the connection is being saved; no second drop is needed.
-- **Wires** are solid for automatic ("Start a turn now") and dashed for next
-  prompt ("With my next message"). Drag from a source's port to an agent to
+- **Wires** are solid for Trigger and dashed for Context only.
+  Drag from a source's port to an agent to
   connect. Clicking a wire's badge also lets you edit the appended prompt
   (the listener's `messagePrefix`) and prepared context under **Advanced**.
 - **Add listener…** loads the Machine Listening device from the User Library

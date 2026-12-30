@@ -28,6 +28,8 @@
     "desktop:dev": "pnpm --filter @ableton-agent/desktop dev",
     "desktop:debug-mcp": "pnpm --filter @ableton-agent/debug-mcp dev",
     "docs:check": "node scripts/check-docs.mjs",
+    "decision:capture": "TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/decision-capture.mjs",
+    "decision:eval": "TSX_TSCONFIG_PATH=tsconfig.test-runtime.json node --import tsx scripts/decision-eval.mjs",
     "desktop:dist": "pnpm build && pnpm --filter @ableton-agent/desktop dist",
     "desktop:install:mac": "node scripts/install-desktop-macos.mjs",
     "desktop:verify-production": "pnpm check && playwright test --project=electron && pnpm --filter @ableton-agent/desktop dist && playwright test --project=electron-packaged",

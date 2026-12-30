@@ -16,7 +16,10 @@ except ImportError:  # pragma: no cover - available only inside Live
 from .errors import ProtocolFailure
 from .executor import DeferredResult
 from .identity import all_reachable_parameters
-from .system_commands import _formatted_parameter_value, _safe_lom_getattr, _same_lom_object
+from .system_commands import (
+    _check_jam_launch, _formatted_parameter_value, _jam_params,
+    _safe_lom_getattr, _same_lom_object,
+)
 
 MAX_BEATS = 1576800
 MAX_COLOR_INDEX = 69
@@ -311,9 +314,15 @@ def validate_tracks(params):
         )
     elif action == "stop-clips":
         valid = (
-            _strict(params, ("action", "target"), ("quantized",))
+            _strict(params, ("action", "target"), ("quantized", "jam"))
             and _track_target(params.get("target"), ("regular",))
             and isinstance(params.get("quantized", True), bool)
+            and ("jam" not in params or (
+                params.get("quantized", True)
+                and _jam_params(params["jam"]) is None
+                and params["jam"]["playing"] is not None
+                and params["jam"]["playingSlotIndex"] >= 0
+            ))
         )
     elif action == "back-to-arrangement":
         valid = _strict(params, ("action", "target")) and _track_target(
@@ -1531,6 +1540,15 @@ def execute_tracks(context, params):
             ("stop_all_clips",),
         )
         before = summarize()
+        jam = params.get("jam")
+        if jam:
+            index = jam["playingSlotIndex"]
+            if song.clip_trigger_quantization != 4 or index >= len(track.clip_slots):
+                raise ProtocolFailure("conflict", "Track or One Bar quantization changed")
+            _check_jam_launch(context, track, track.clip_slots[index], {
+                "jam": jam, "expectedClipReference": jam["playing"],
+            })
+            deadline = time.monotonic() + 240 / jam["tempo"] + 1
         track.stop_all_clips(params.get("quantized", True))
 
         def start_verification(on_success, on_failure, on_progress):
@@ -1542,7 +1560,15 @@ def execute_tracks(context, params):
                             "conflict",
                             "Track identity changed before stop verification",
                         )
-                    if _safe_lom_getattr(track, "playing_slot_index") not in (-2, -1):
+                    playing = _safe_lom_getattr(track, "playing_slot_index")
+                    if (jam and playing == jam["playingSlotIndex"]
+                            and song.is_playing and time.monotonic() < deadline
+                            and song.current_song_time < jam["targetBeat"] + 0.5):
+                        if on_progress is not None:
+                            on_progress({"phase": "track-stop-verification"})
+                        context.schedule_message(1, verify)
+                        return
+                    if playing not in (-2, -1) or (jam and track.fired_slot_index != -1):
                         raise ProtocolFailure(
                             "conflict", "Track clips did not stop as requested"
                         )

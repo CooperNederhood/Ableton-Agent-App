@@ -3,13 +3,17 @@ import {
   listeningFeatureDefinition,
   type ListeningFeature,
 } from "@ableton-agent/protocol";
-import type { DecisionConfiguration } from "@ableton-agent/agent-config/schemas";
+import type {
+  DecisionConfiguration,
+  DecisionMonitor,
+} from "@ableton-agent/agent-config/schemas";
 import type {
   MonitoringBarFeatures,
   MonitoringBarReport,
 } from "./monitoring-stream.js";
+import { formatStateProjection } from "./state-projection.js";
 
-type Policy = DecisionConfiguration["policy"];
+type Policy = DecisionMonitor;
 type Input = Policy["inputs"][number];
 type Values = readonly (number | null)[];
 export interface DecisionRequest {
@@ -127,39 +131,55 @@ function projectionWindow(bars: number) {
   throw new Error("Statistics and deviations require historyBars 1, 2, 4 or 8");
 }
 
-export function validatePolicy(scope: DecisionConfiguration, policy: Policy) {
+export function monitors(scope: DecisionConfiguration) {
+  return scope.wires.filter(
+    (wire): wire is DecisionMonitor => wire.kind === "monitor" && wire.enabled,
+  );
+}
+
+export function validatePolicy(scope: DecisionConfiguration) {
   const roles = new Set(scope.clips.map((c) => c.role));
+  const sources = new Set(
+    scope.wires.map((w) =>
+      w.kind === "monitor" ? `monitor:${w.listenerId}` : `event:${w.eventId}`,
+    ),
+  );
+  if (sources.size !== scope.wires.length)
+    throw new Error("Connect each source only once");
   if (
     roles.size !== scope.clips.length ||
     new Set(scope.clips.map((c) => c.sceneIndex)).size !== scope.clips.length ||
-    new Set(policy.choices).size !== policy.choices.length ||
-    policy.choices.some((role) => !roles.has(role))
+    new Set(scope.clips.map((c) => c.expectedClipReference)).size !==
+      scope.clips.length
   )
     throw new Error(
       "Use distinct clip roles and slots, and only choices from the approved bank",
     );
+  for (const wire of monitors(scope)) validateMonitor(wire, roles);
+}
+
+function validateMonitor(policy: Policy, roles: Set<string>) {
   if (policy.trigger !== "bar" && !policy.events.length)
     throw new Error("Select pattern events for this trigger");
   if (
     policy.trigger === "bar" &&
+    !policy.stateProjection &&
+    !policy.synthBar &&
     !policy.inputs.length &&
     !policy.intensity &&
-    !policy.includePattern &&
-    !policy.liveEventIds?.length
+    !policy.includePattern
   )
     throw new Error("Select bar measurements for a raw decision");
   if (policy.intensity?.waitForPattern && policy.trigger === "bar")
     throw new Error(
       "Waiting for a pattern requires an event or combined trigger",
     );
-  if (
-    policy.intensity?.bands.some((band) => !policy.choices.includes(band.role))
-  )
+  if (policy.intensity?.bands.some((band) => !roles.has(band.role)))
     throw new Error(
       "Intensity roles must be selected choices from the approved bank",
     );
-  let values = 0;
   for (const input of policy.inputs) {
+    columns(input);
     const source = input.source ?? "history";
     if (
       source === "statistics" ||
@@ -169,16 +189,8 @@ export function validatePolicy(scope: DecisionConfiguration, policy: Policy) {
       if (input.format !== "mean")
         throw new Error(`Use format mean for ${source}`);
       if (source !== "trends") projectionWindow(policy.historyBars);
-      values +=
-        columns(input).length *
-        (source === "statistics" ? 5 : source === "trends" ? 2 : 1);
       continue;
     }
-    const cells =
-      input.format === "values" &&
-      listeningFeatureDefinition(input.feature).grid
-        ? 16
-        : 1;
     if (input.format === "change" && source === "current")
       throw new Error("Select history or pattern to compare bars");
     if (
@@ -187,17 +199,7 @@ export function validatePolicy(scope: DecisionConfiguration, policy: Policy) {
       policy.historyBars < 2
     )
       throw new Error("Change requires two bars");
-    values +=
-      columns(input).length *
-      cells *
-      (input.format !== "change" && source === "history"
-        ? policy.historyBars
-        : 1);
   }
-  if (values > 128)
-    throw new Error(
-      "Select at most 128 numbers per decision; use means or a shorter window",
-    );
 }
 
 export function intensityCue(
@@ -238,17 +240,46 @@ function display(value: number | null | undefined) {
   return value == null ? "?" : String(Number(value.toPrecision(4)));
 }
 
+export function synthBarState(
+  current: MonitoringBarReport["snapshot"]["projection"]["current"],
+  contextOnly = false,
+) {
+  const [left, right] = current["level-grid/v1"] ?? [];
+  const attacks = current["attack-activity-grid/v1"]?.[0];
+  if (left == null || right == null || attacks == null) {
+    if (contextOnly) return "unknown";
+    throw new Error("Missing synth RMS or attack measurements");
+  }
+  return `Synth: volume ${Math.round(100 * ((left + right) / 2))}% RMS, ${attacks * 16} attacks per bar.`;
+}
+
 export function decisionState(
-  policy: Policy,
+  policy: Pick<
+    Policy,
+    | "inputs"
+    | "events"
+    | "trigger"
+    | "includePattern"
+    | "synthBar"
+    | "stateProjection"
+    | "intensity"
+    | "historyBars"
+  >,
   latest: MonitoringBarReport,
   playing: string | null,
   dwell: number,
   episodes: MonitoringBarReport["episodes"],
+  contextOnly = false,
 ) {
   const { recent, reference } = latest.memory;
-  const state = [
-    `bar ${latest.bar}; current clip ${playing ?? "none"}; held ${dwell}; monitor ${latest.listenerId}; ? = unavailable`,
-  ];
+  if (policy.stateProjection) {
+    return `Current clip: ${playing ?? "none"}; bars held: ${dwell}\n${formatStateProjection(latest, policy.stateProjection)}`;
+  }
+  const state = policy.synthBar
+    ? [synthBarState(latest.snapshot.projection.current, contextOnly)]
+    : [
+        `bar ${latest.bar}; current clip ${playing ?? "none"}; held ${dwell}; monitor ${latest.listenerId}; ? = unavailable`,
+      ];
   if (
     policy.trigger !== "bar" ||
     policy.includePattern ||
@@ -349,15 +380,12 @@ export function decisionState(
 
 export function decisionRequest(
   scope: DecisionConfiguration,
-  policy: Policy,
+  policy: DecisionConfiguration["policy"],
   state: string,
 ): DecisionRequest {
-  const criteria: Record<string, string> = {
-    hold: "Stay silent or keep the current groove",
-  };
-  for (const clip of scope.clips)
-    if (policy.choices.includes(clip.role))
-      criteria[clip.role] = clip.description;
+  const criteria: Record<string, string> = {};
+  for (const clip of scope.clips) criteria[clip.role] = clip.description;
+  if (policy.emptyClip) criteria.empty = policy.emptyClip;
   return {
     model: scope.model,
     instructions: policy.instructions,

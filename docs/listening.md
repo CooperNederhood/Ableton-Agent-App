@@ -396,20 +396,35 @@ Steady repeats score below about 0.2 and a real change scores about 1.0.
 
 ## Decision agents
 
-Start the local [Ollama server](testing.md#local-drummer-decision-benchmark-opt-in-macos)
+In Wiring, name the agent, choose a local model and give it standing instructions.
+You can change these later. Saving does not require a connected device.
+Connect a Monitor or a Live Event as a trigger. Under **Decisions → Clip launching**,
+select a MIDI track, check the named Session clips the agent may launch and
+describe each one's musical role. Ollama needs 2–26 choices. The playing clip
+is marked **Playing**; choosing it again leaves playback unchanged.
+**Empty clip** is an optional choice to stop just this track on the bar,
+not a slot to record into. It requires global One Bar quantization. Describe
+when the track should drop out. One clip plus **Empty clip** is enough.
+Other sources can supply context without triggering a decision.
+Triggers at the same bar boundary share one prediction. Context never delays
+it: older measurements show their age and missing ones are unknown.
+
+To run predictions, start the local [Ollama server](testing.md#local-drummer-decision-benchmark-opt-in-macos)
 on `127.0.0.1:11439` with an installed System One model. Use steady 4/4,
 One Bar launch quantization and a separate target track. While stopped,
-connect an existing Monitor to one or more named agents. Each agent chooses
-between holding and launching a looping MIDI Session clip. For example:
+configure the looping MIDI Session clips.
+For example:
 
 > Write a sparse and a driving beat on Drums. Follow the synth Monitor.
-> Stay out at first, then enter when there's space. Use Tev1 4B. I'll press Play.
+> Include Empty clip to stay out at first, then enter when there's space. Use Tev1 4B. I'll press Play.
 
 Wiring and the controlling agent edit the same definition. Changes apply
-to fresh evidence without a restart. Each agent begins in shadow and needs
-explicit permission to launch. The musician controls transport.
+to fresh evidence without a restart. **Allow clip launches and stops in Live**
+starts checked for manual setup. Clear it before saving to audition decisions
+in shadow without changing playback. Tool-created and restored agents start
+in shadow. The musician controls transport.
 Each listening device owns one State Machine. Wires choose current measurements,
-up to eight bars of shared history, or the matching phase of the established
+recent history, or the matching phase of the established
 pattern **before** the current bar updates it. A change compares bar means
 against the previous bar or that pattern phase. Missing values appear as `?`.
 `bar` uses completed bars even if the player never repeats.
@@ -417,8 +432,43 @@ against the previous bar or that pattern phase. Missing values appear as `?`.
 and events alongside each bar. These are two views of one capture, not two
 listeners. A feature can supply its own values, per-dimension means or the
 change between two bar means. Missing evidence is not silence.
+For raw histories longer than the monitor's eight bars, the requesting agent
+keeps references to additional bars as they arrive. A gap or new pass clears
+that extra history. Summary windows remain 1, 2, 4 or 8 bars.
 
-For intensity following, use `policy.intensity` instead of asking the model
+### Hardware synth rehearsal
+
+1. In Live 11, select your interface's correct **Ext. In** channel on an
+   audio track (mono for a single cable), set Monitor to **In**, and put the
+   Signature listener on that track. Leave recording off. Check the meter
+   while playing and keep the input gain steady without clipping.
+2. On a separate drum track, prepare four named looping MIDI Session clips:
+   sparse, steady, dense and an **empty MIDI loop** (not an empty slot).
+   Use Trigger, Legato off, no follow actions and One Bar quantization.
+3. In Wiring, create a named decision agent and connect the synth Monitor.
+   Open the agent, select the drum track and add those four clips **in that order**. Click **Use Tev
+   4B synth preset** under **Synth preset**. Review the descriptions.
+   Leave **Empty clip** unchecked: this preset uses a real empty MIDI loop.
+   Clear **Allow clip launches and stops in Live** and save in shadow.
+   Press Play and try quiet fast notes, a strong held
+   note, strong repeated notes and a pause. Inspect the inputs and decisions.
+4. If the choices fit, enable playback and save. Listen through bar one,
+   allow bar two for processing and expect a switch on bar three when on
+   time. Choosing the current loop does not restart it. Silence launches
+   the approved empty loop, not a track mute or transport stop; tails can ring out.
+
+`Synth: volume 3% RMS, 2 attacks per bar.` means the average of both
+channels' sixteenth-note RMS amplitudes rounded to a percentage of digital
+full scale, and two detected attacks over the completed 4/4 bar. This is
+not perceived loudness or a percentage of your synth's maximum. A rounded
+0% is not proof of silence. Missing level or attack data skips the decision.
+Compare soft and strong playing in shadow and edit the 3% and 25% examples
+in the instructions to match your gain. The model interprets these examples;
+the preset does not apply thresholds.
+
+### Other policies
+
+For explicit intensity bands, set `intensity` on the monitor wire instead of asking the model
 to do arithmetic. It preserves the sixteenth-note attack pattern and compares
 attacks per bar and mean linear RMS against the agent's ordered `bands`.
 The first band meeting either minimum suggests a role. It does not restrict
@@ -429,8 +479,8 @@ to complement the player. `waitForPattern`
 can delay entry until the observer is tracking. Other policies still use the
 agent's chosen features and roles directly.
 
-After approval, press Play. `hold` means stay silent before entry or keep the
-current groove without restarting it. Live queues launches; the runtime
+After approval, press Play. Choosing **Empty clip** on a stopped track
+or reselecting the playing clip sends no command. Live queues launches; the runtime
 starts the model while Live checks playback, using the last confirmed clip
 and bars held through the observed bar. A queued launch needs confirmation
 first. A takeover discards the prediction. The scheduler uses Live's playhead

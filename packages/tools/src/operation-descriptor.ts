@@ -65,7 +65,6 @@ import {
   sessionSnapshotSchema,
   searchBrowserResultSchema,
   trackMutationResultSchema,
-  tracksOperationParamsSchema,
   tracksOperationResultSchema,
   transportOperationParamsSchema,
   transportOperationResultSchema,
@@ -135,6 +134,7 @@ import {
   sessionInspectParamsSchema,
   tracksCreateParamsSchema,
   tracksRenameParamsSchema,
+  trackToolOperations,
   transportCreateCuePointParamsSchema,
   transportDeleteCuePointParamsSchema,
   transportInspectArrangementParamsSchema,
@@ -428,7 +428,7 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
           "update-decision-agent": "Update decision agent",
           "delete-decision-agent": "Delete decision agent",
           "grant-decision-agent-actions":
-            "Allow decision agent to launch MIDI Session clips",
+            "Allow decision agent to control selected Session playback",
           "revoke-decision-agent-actions":
             "Revoke decision agent launch permission",
         }[action],
@@ -1434,7 +1434,7 @@ export const abletonOperationDescriptors = [
     readActions: new Set(["list", "get"]),
     destructiveActions: new Set(["delete"]),
   }),
-  ...domainOperationDescriptors(tracksOperationParamsSchema.options, {
+  ...domainOperationDescriptors(trackToolOperations, {
     domain: "tracks",
     toolName: "ableton_tracks",
     title: "Track operation",

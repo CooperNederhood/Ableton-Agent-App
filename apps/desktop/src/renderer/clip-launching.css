@@ -1,0 +1,89 @@
+.clip-launching,
+.clip-bank {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+}
+.clip-launching {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px;
+  background: var(--surface-list);
+}
+.clip-launching h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -8px -8px 0;
+  padding: 6px 8px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+  font-size: 1.09rem;
+}
+.clip-launching h3 .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.clip-launching .wiring-check select {
+  flex: 1;
+  border-left: 6px solid var(--row-color, var(--border));
+}
+.clip-choice + .clip-choice {
+  border-top: 1px solid var(--border);
+}
+.clip-choice .wiring-check {
+  padding: 3px 6px;
+  min-height: 30px;
+  cursor: pointer;
+}
+.clip-choice .wiring-check:has(:checked) {
+  background: var(--selection);
+}
+.clip-choice strong {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clip-choice .wiring-field {
+  padding: 5px 6px 7px;
+}
+.clip-choice .wiring-field textarea {
+  min-height: 42px;
+  line-height: 1.35;
+}
+.clip-swatch {
+  width: 10px;
+  height: 16px;
+  background: var(--row-color);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.clip-stop {
+  width: 10px;
+  height: 10px;
+  background: var(--text-muted);
+}
+.clip-playing {
+  color: var(--status-ok);
+  font-weight: 600;
+}
+.clip-timing {
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.decision-panel .clip-timing input[type="number"] {
+  width: 4rem;
+  flex: none;
+}
+.decision-panel .wiring-footer [role="status"] {
+  width: 100%;
+  color: var(--status-warn);
+}
+@media (hover: hover) {
+  .clip-choice .wiring-check:hover {
+    background: var(--surface-hover);
+  }
+}

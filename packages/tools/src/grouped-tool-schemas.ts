@@ -66,10 +66,17 @@ export const tracksCreateParamsSchema = createTrackParamsSchema.safeExtend({
 export const tracksRenameParamsSchema = renameTrackParamsSchema.safeExtend({
   action: z.literal("rename"),
 });
+// Only the decision evaluator supplies Live-thread timing and takeover guards.
+export const trackToolOperations = tracksOperationParamsSchema.options.map(
+  (operation) =>
+    operation.shape.action.value === "stop-clips"
+      ? tracksOperationParamsSchema.options[7].omit({ jam: true })
+      : operation,
+);
 export const abletonTracksParamsSchema = z.discriminatedUnion("action", [
-  ...tracksOperationParamsSchema.options,
   tracksCreateParamsSchema,
   tracksRenameParamsSchema,
+  ...trackToolOperations,
 ]);
 
 export const mixerRoutingSetTrackMixerParamsSchema =

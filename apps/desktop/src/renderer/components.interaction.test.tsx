@@ -3,7 +3,12 @@
 import { act, createRef, useReducer, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CurrentAgentDefinition } from "@ableton-agent/agent-config/schemas";
+import {
+  decisionConfigurationSchema,
+  levelAndPulse,
+  phraseChanges,
+  type CurrentAgentDefinition,
+} from "@ableton-agent/agent-config/schemas";
 
 import type {
   ApprovalRequest,
@@ -368,6 +373,14 @@ describe("desktop component interactions", () => {
   let root: Root;
 
   beforeEach(() => {
+    Object.assign(HTMLDialogElement.prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.open = true;
+      },
+      close(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    });
     (
       globalThis as typeof globalThis & {
         IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -752,11 +765,37 @@ describe("desktop component interactions", () => {
         [...container.querySelectorAll(".wiring-check")]
           .find((label) => label.textContent === text)
           ?.querySelector("input");
-      expect(option("This bar")?.disabled).toBe(true);
       expect(option("A fill or one-off")?.checked).toBe(true);
-      await act(async () => option("Trends")!.click());
+      inspect.mockResolvedValueOnce({
+        previewSource: "example",
+        previews: [
+          {
+            id: "example:8",
+            bar: 8,
+            level: 0.1,
+            text: "[Rhythm]\nAttack count: 4",
+          },
+        ],
+      });
+      await click(container, "Edit projection…");
+      expect(container.textContent).toContain("Example data");
+      inspect.mockResolvedValueOnce({
+        previewSource: "monitor",
+        previews: [
+          {
+            id: "live:1",
+            bar: 1,
+            level: 0.2,
+            text: "[Rhythm]\nAttack count: 7",
+          },
+        ],
+      });
+      await choose(container, "Projection preset", "Phrase changes");
+      expect(container.textContent).not.toContain("Example data");
+      expect(container.textContent).toContain("Attack count: 7");
+      await click(container, "Apply projection");
       expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
-        monitorContext: ["current", "trends"],
+        stateProjection: phraseChanges,
       });
       await click(container, "Every bar");
       expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
@@ -764,18 +803,23 @@ describe("desktop component interactions", () => {
       });
       event.listeners[0]!.listener = {
         ...listener,
-        monitorContext: ["current", "trends"],
+        stateProjection: phraseChanges,
         monitorCadence: "every-bar",
       };
       await render();
-      expect(option("Trends")?.checked).toBe(true);
+      expect(container.textContent).toContain("Attack positions");
       expect(option("A fill or one-off")).toBeUndefined();
-      expect(container.textContent).toContain("No automatic turn");
+      expect(container.textContent).toContain(
+        "automatic turns and your next message",
+      );
       expect(container.textContent).toContain("model credits");
       expect(
         container.querySelector(".wiring-wires .line.next"),
       ).not.toBeNull();
-      await click(container, "Start a turn now");
+      await click(
+        container.querySelector<HTMLElement>(".wiring-inspector")!,
+        "Trigger",
+      );
       expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
         responseMode: "automatic",
       });
@@ -853,6 +897,13 @@ describe("desktop component interactions", () => {
               lengthBeats: 4,
               status: "stopped",
             },
+            ...["Steady", "Dense", "Empty"].map((name, sceneIndex) => ({
+              id: `00000000-0000-4000-8000-00000000001${sceneIndex}`,
+              name,
+              sceneIndex,
+              lengthBeats: 4,
+              status: "stopped" as const,
+            })),
           ],
         },
       ],
@@ -896,45 +947,59 @@ describe("desktop component interactions", () => {
       skippedBars: 0,
       decisions: [],
     };
+    const snapshot = state.snapshot;
+    const sources = state.events;
+    state.snapshot = undefined;
+    state.events = {
+      events: [],
+      monitors: { available: false, status: "off", listeners: [] },
+    };
+    const inspector = () =>
+      container.querySelector<HTMLElement>(".wiring-inspector")!;
+    const connect = async (source: string) => {
+      await clickAria(container, `Connect ${source} to an agent`);
+      await clickAria(container, "Connect to Pulse");
+    };
+    let current: DecisionView;
+    decision.mockImplementation(async (_id, op) => {
+      if (op.action === "create-decision-agent") {
+        current = {
+          ...initial,
+          configuration: op.configuration,
+          readiness: ["Connect a trigger.", "Add choices."],
+        };
+      } else if (op.action === "update-decision-agent") {
+        current = {
+          ...current,
+          version: current.version + 1,
+          configuration: decisionConfigurationSchema.parse({
+            ...current.configuration,
+            ...op.changes,
+            track:
+              op.changes.track === null
+                ? undefined
+                : (op.changes.track ?? current.configuration.track),
+          }),
+        };
+      } else if (op.action === "grant-decision-agent-actions") {
+        current = { ...current, version: current.version + 1, granted: true };
+      } else throw new Error("Unexpected operation");
+      return { agents: [current], availableEvents: [] };
+    });
     try {
       await render();
       await click(container, "Add decision agent…");
+      expect(button(container, "Create decision agent").disabled).toBe(true);
       await replaceText(
         container.querySelector<HTMLInputElement>(".decision-panel input")!,
         "Pulse",
       );
-      await choose(container, "Monitor", "lead");
-      await choose(container, "Target track", trackId);
-      await choose(container, "Add clip", clipId);
-      await choose(container, "Source 2", "pattern");
-      await choose(container, "Format 2", "change");
-      await click(container, "Add measurement");
-      await choose(container, "Source 3", "statistics");
-      expect(
-        container.querySelector<HTMLSelectElement>('[aria-label="Format 3"]')
-          ?.disabled,
-      ).toBe(true);
-      await choose(container, "History (bars)", "8");
-      await click(container, "Add measurement");
-      await choose(container, "Source 4", "deviations");
-      await click(container, "Add measurement");
-      await choose(container, "Source 5", "trends");
-      await act(async () => {
-        const label = [
-          ...container.querySelectorAll(".decision-panel label"),
-        ].find((item) => item.textContent?.includes("Bass clip"));
-        label!.querySelector("input")!.click();
-      });
-      await replaceText(
-        container.querySelector<HTMLInputElement>('[aria-label="Role 1"]')!,
-        "sparse",
-      );
-      decision.mockImplementationOnce(async (_id, op) => {
-        if (op.action !== "create-decision-agent")
-          throw new Error("Not created");
-        const agent = { ...initial, configuration: op.configuration };
-        return { agents: [agent], availableEvents: [] };
-      });
+      expect(button(container, "Create decision agent").disabled).toBe(true);
+      await choose(container, "Local model", "tev1:4b");
+      const instructions = inspector().querySelector("textarea")!;
+      await replaceText(instructions, "   ");
+      expect(button(container, "Create decision agent").disabled).toBe(true);
+      await replaceText(instructions, "Follow the bass.");
       await click(container, "Create decision agent");
       expect(decision).toHaveBeenCalledTimes(1);
       expect(decision.mock.calls[0]).toMatchObject([
@@ -943,40 +1008,177 @@ describe("desktop component interactions", () => {
           action: "create-decision-agent",
           configuration: {
             name: "Pulse",
-            listenerId: "lead",
-            sourceDeviceReference: "lead-device",
-            sourceTrackReference: sourceId,
-            track: {
-              expectedReference: trackId,
-              expectedName: "Drums",
-              index: 2,
-            },
-            clips: [
-              {
-                role: "sparse",
-                sceneIndex: 4,
-                expectedClipReference: clipId,
-              },
-            ],
+            model: "tev1:4b",
+            wires: [],
+            clips: [],
+            policy: { instructions: "Follow the bass." },
           },
         },
       ]);
-      const create = decision.mock.calls[0]![1];
-      if (create.action !== "create-decision-agent")
-        throw new Error("Not created");
-      const saved = create.configuration;
-      expect(saved.policy).toMatchObject({
-        choices: ["sparse"],
-        liveEventIds: [eventId],
-        historyBars: 8,
-        inputs: [
-          { source: "current" },
-          { source: "pattern", format: "change" },
-          { source: "statistics", format: "mean" },
-          { source: "deviations", format: "mean" },
-          { source: "trends", format: "mean" },
-        ],
+      const card = container.querySelector('[aria-label="Edit Pulse"]');
+      for (const item of [card, inspector()]) {
+        expect(item?.textContent).toContain("Connect a trigger.");
+        expect(item?.textContent).toContain("Add choices.");
+      }
+      const permission = () =>
+        [...inspector().querySelectorAll("label")]
+          .find((label) => label.textContent?.includes("Allow clip launches"))!
+          .querySelector("input")!;
+      expect(permission().checked).toBe(true);
+      state.snapshot = snapshot;
+      state.events = {
+        ...sources,
+        decisions: [{ agentInstanceId: agentId, agent: current! }],
+      };
+      await render();
+      await connect("Bass clip");
+      expect(button(inspector(), "Trigger").getAttribute("aria-pressed")).toBe(
+        "true",
+      );
+      expect(inspector().querySelector("textarea")).toBeNull();
+      await click(container, "Save connection");
+      const eventWire = {
+        kind: "event",
+        eventId,
+        enabled: true,
+        responseMode: "automatic",
+      };
+      expect(decision).toHaveBeenLastCalledWith(agentId, {
+        action: "update-decision-agent",
+        agentId: initial.agentId,
+        expectedVersion: 1,
+        changes: { wires: [eventWire] },
       });
+      const port = container.querySelector(
+        '[aria-label="Connect Bass clip to an agent"]',
+      )!;
+      Object.defineProperty(document, "elementFromPoint", {
+        configurable: true,
+        value: () => container.querySelector('[aria-label="Edit Pulse"]'),
+      });
+      await act(async () => {
+        port.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }),
+        );
+        port.dispatchEvent(
+          new MouseEvent("pointerup", { bubbles: true, clientX: 50 }),
+        );
+      });
+      expect(decision).toHaveBeenCalledTimes(2);
+      await click(inspector(), "Pause");
+      expect(current!.configuration.wires).toEqual([
+        { ...eventWire, enabled: false },
+      ]);
+      await clickAria(container, "Edit connection Bass clip to Pulse");
+      await click(inspector(), "Resume");
+      await choose(container, "Target track", trackId);
+      const toggleClip = async (name: string) =>
+        act(async () => {
+          inspector()
+            .querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+            .click();
+        });
+      await toggleClip("Sparse");
+      expect(button(container, "Save changes").disabled).toBe(true);
+      await replaceText(
+        container.querySelector<HTMLTextAreaElement>(
+          '[aria-label="Musical description for Sparse"]',
+        )!,
+        "Leave space",
+      );
+      await toggleClip("Empty clip");
+      await click(container, "Save changes");
+      expect(current!.configuration).toMatchObject({
+        track: { expectedReference: trackId, index: 2 },
+        clips: [
+          {
+            description: "Leave space",
+            sceneIndex: 4,
+            expectedClipReference: clipId,
+          },
+        ],
+        policy: { emptyClip: "Stop playback on this track only." },
+      });
+      expect(current!.granted).toBe(true);
+      await connect("Synth");
+      expect(
+        button(inspector(), "Context only").getAttribute("aria-pressed"),
+      ).toBe("true");
+      await choose(container, "Decision trigger", "both");
+      expect(button(inspector(), "Save connection").disabled).toBe(true);
+      await act(async () =>
+        inspector()
+          .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+          .click(),
+      );
+      await click(container, "Edit projection…");
+      await click(container, "8 bars");
+      await click(container, "Left");
+      await click(container, "Beat");
+      await act(async () => {
+        inspector()
+          .querySelector<HTMLInputElement>(
+            '[aria-label="Include Attack positions"]',
+          )!
+          .click();
+      });
+      await click(container, "Apply projection");
+      await click(container, "Save connection");
+      const saved = current!.configuration;
+      expect(saved.wires).toMatchObject([
+        eventWire,
+        {
+          kind: "monitor",
+          listenerId: "lead",
+          sourceDeviceReference: "lead-device",
+          sourceTrackReference: sourceId,
+          responseMode: "next-prompt",
+          trigger: "both",
+          events: ["pattern-established"],
+          stateProjection: [
+            {
+              fields: ["level-grid/v1"],
+              bars: 8,
+              channel: "left",
+              resolution: "beat",
+            },
+            levelAndPulse[1],
+            { fields: ["attack-positions"], bars: 1 },
+          ],
+        },
+      ]);
+      expect(container.querySelectorAll(".line.decision.next")).toHaveLength(1);
+      await clickAria(container, "Edit connection Synth to Pulse");
+      await click(inspector(), "Trigger");
+      await click(container, "Save connection");
+      expect(current!.configuration.wires).toEqual([
+        eventWire,
+        { ...saved.wires[1], responseMode: "automatic" },
+      ]);
+      state.events = {
+        ...state.events,
+        monitors: {
+          ...state.events.monitors,
+          listeners: [{ ...monitor, deviceReference: "replacement" }],
+        },
+        decisions: [{ agentInstanceId: agentId, agent: current! }],
+      };
+      await render();
+      await connect("Synth");
+      await click(container, "Reconnect monitor");
+      expect(current!.configuration.wires).toEqual([
+        eventWire,
+        {
+          ...saved.wires[1],
+          sourceDeviceReference: "replacement",
+          responseMode: "automatic",
+        },
+      ]);
+      for (const source of ["Synth", "Bass clip"]) {
+        await clickAria(container, `Edit connection ${source} to Pulse`);
+        await click(inspector(), "Remove connection");
+      }
+      expect(current!.configuration).toEqual({ ...saved, wires: [] });
       await replaceText(container.querySelector("textarea")!, "Local edit");
       const configuration = { ...saved, name: "Pocket" };
       const agent: DecisionView = {
@@ -993,20 +1195,31 @@ describe("desktop component interactions", () => {
             version: 2,
             targetBeat: 40,
             input: "Quiet passage",
-            choice: "sparse",
+            choice: saved.clips[0]!.role,
             outcome: "queued",
             elapsedMs: 100,
           },
         ],
-        queued: "Sparse",
+        queued: saved.clips[0]!.role,
       };
       const sibling = {
         ...initial,
         agentId: "00000000-0000-4000-8000-000000000006",
         configuration: { ...saved, name: "Bass" },
       };
+      const secondMonitor = {
+        ...monitor,
+        listenerId: "keys",
+        displayName: "Keys",
+        deviceReference: "keys-device",
+        trackReference: "00000000-0000-4000-8000-000000000007",
+      };
       state.events = {
         ...state.events,
+        monitors: {
+          ...state.events.monitors,
+          listeners: [monitor, secondMonitor],
+        },
         decisions: [
           { agentInstanceId: agentId, agent: sibling },
           { agentInstanceId: agentId, agent },
@@ -1016,13 +1229,17 @@ describe("desktop component interactions", () => {
       expect(button(container, "Save changes").disabled).toBe(true);
       await click(container, "Reload configuration");
       await clickAria(container, "Edit connection Synth to Bass");
-      expect(container.textContent).toContain("Permission: Shadow");
+      expect(
+        button(inspector(), "Context only").getAttribute("aria-pressed"),
+      ).toBe("true");
+      await clickAria(container, "Edit Bass");
+      expect(container.textContent).not.toContain("Permission:");
       expect(container.textContent).toContain("Waiting for input");
       await clickAria(container, "Edit Pocket");
       expect(container.textContent).toContain("Playing: — · Queued: Sparse");
       expect(container.textContent).toContain("Skipped bars: 3");
       expect(container.textContent).toContain(
-        "Last input: bar 8 · sparse · queued",
+        "Last input: bar 8 · Sparse · queued",
       );
       expect(
         container.querySelector(
@@ -1055,27 +1272,82 @@ describe("desktop component interactions", () => {
         agents: [{ ...agent, version: 4, granted: false }],
         availableEvents: [],
       });
-      await click(container, "Revoke permission");
+      await act(async () => permission().click());
+      await click(container, "Save changes");
       expect(decision).toHaveBeenLastCalledWith(agentId, {
         action: "revoke-decision-agent-actions",
         agentId: agent.agentId,
         expectedVersion: 3,
       });
       decision.mockResolvedValueOnce({
-        agents: [{ ...agent, version: 4, granted: false }],
+        agents: [{ ...agent, version: 5, granted: true }],
         availableEvents: [],
       });
-      await click(container, "Authorize launches…");
+      await act(async () => permission().click());
+      await click(container, "Save changes");
       expect(decision).toHaveBeenLastCalledWith(agentId, {
         action: "grant-decision-agent-actions",
         agentId: agent.agentId,
         expectedVersion: 4,
       });
-      state.events.monitors.listeners = [
-        { ...monitor, listenerId: "sibling", deviceReference: "other-device" },
-      ];
+      current = { ...agent, version: 5 };
+      await clickAria(container, "Connect Keys to an agent");
+      await clickAria(container, "Connect to Pocket");
+      await click(container, "Save connection");
+      expect(current.configuration.wires.slice(0, 2)).toEqual(saved.wires);
+      expect(current.configuration.wires[2]).toMatchObject({
+        listenerId: "keys",
+        historyBars: 4,
+      });
+      await toggleClip("Empty clip");
+      for (const clip of snapshot.tracks[0]!.clips.slice(1))
+        await toggleClip(clip.name);
+      await choose(container, "Preset monitor", "1");
+      await click(container, "Use Tev 4B synth preset");
+      expect(
+        [
+          ...container.querySelectorAll<HTMLTextAreaElement>(
+            '[aria-label^="Musical description for "]',
+          ),
+        ].filter((input) => input.value.trim()),
+      ).toHaveLength(4);
+      expect(
+        container.querySelector<HTMLTextAreaElement>(".decision-panel textarea")
+          ?.value,
+      ).toContain("25% RMS");
+      await click(container, "Save changes");
+      expect(decision.mock.calls.at(-1)?.[1]).toMatchObject({
+        action: "update-decision-agent",
+        agentId: agent.agentId,
+        changes: {
+          clips: [
+            { role: "sparse" },
+            { role: "steady" },
+            { role: "dense" },
+            { role: "silence" },
+          ],
+          wires: [
+            eventWire,
+            saved.wires[1],
+            { kind: "monitor", synthBar: true, inputs: [], listenerId: "keys" },
+          ],
+        },
+      });
+      state.events = {
+        ...state.events,
+        monitors: {
+          ...state.events.monitors,
+          listeners: [
+            {
+              ...monitor,
+              deviceReference: "other-device",
+            },
+          ],
+        },
+      };
       await render();
-      expect(button(container, "Authorize launches…").disabled).toBe(true);
+      expect(permission().disabled).toBe(false);
+      expect(inspector().textContent).toContain("Missing: lead");
       expect(
         container.querySelector(
           '[aria-label="Edit connection Synth to Pocket"]',
@@ -1086,11 +1358,12 @@ describe("desktop component interactions", () => {
       expect(decision).toHaveBeenLastCalledWith(agentId, {
         action: "delete-decision-agent",
         agentId: agent.agentId,
-        expectedVersion: 4,
+        expectedVersion: 2,
       });
       await click(container, "Add decision agent…");
       expect(button(container, "Create decision agent").disabled).toBe(true);
     } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
       window.desktop = previous;
     }
   });
@@ -1195,7 +1468,11 @@ describe("desktop component interactions", () => {
       expect(assignListener).toHaveBeenCalledExactlyOnceWith(
         agentId,
         "event-1",
-        { enabled: true, responseMode: "next-prompt" },
+        {
+          enabled: true,
+          responseMode: "next-prompt",
+          stateProjection: levelAndPulse,
+        },
       );
     } finally {
       Reflect.deleteProperty(document, "elementFromPoint");

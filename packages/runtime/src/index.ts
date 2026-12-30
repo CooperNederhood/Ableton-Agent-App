@@ -63,6 +63,7 @@ export {
   type MetricRecordStagedSink,
 } from "./metric-record-ingestion.js";
 export { createStorageMetricStreamPublication } from "./metric-stream-publication.js";
+export { projectionPreviews } from "./projection-example.js";
 export {
   metricListeningDeadlines,
   type MetricListeningDeadlineOptions,

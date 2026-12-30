@@ -7,6 +7,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { projectionRow } from "@ableton-agent/agent-config/schemas";
 
 import {
   createFakeApplication,
@@ -6369,6 +6370,19 @@ describe("desktop adapter over the shared application", () => {
     });
     const monitors = {
       registry: {
+        recent: () =>
+          ["keys-device", "other-device"].map((deviceReference) => ({
+            bar: 12,
+            snapshot: {
+              id: "pass:12",
+              deviceReference,
+              trackReference: "keys-track",
+              projection: {
+                current: { "level-grid/v1": [0.1, 0.3] },
+                pattern: { state: "tracking" },
+              },
+            },
+          })),
         arm: async (
           request: { listenerIds: readonly string[] },
           context: { agentId: string },
@@ -6447,8 +6461,49 @@ describe("desktop adapter over the shared application", () => {
       trackReference: "keys-track",
     };
     const pushed = events.length;
+    const example = await service.inspectMonitor({
+      ...target,
+      deviceReference: "unarmed",
+      stateProjection: [
+        projectionRow([
+          "attack-activity-grid/v1",
+          "events",
+          "correlation-grid/v1",
+          "pitch-grid/v1",
+        ]),
+      ],
+    });
+    expect(example.previewSource).toBe("example");
+    expect(example.previews).toHaveLength(8);
+    const phrase = example.previews!.map((b) => b.text).join("\n");
+    expect(phrase).toContain("Pattern events: fill");
+    expect(phrase).toContain("pattern-changed");
+    expect(phrase).not.toContain("?");
     tracks[0] = { ...tracks[0]!, lastBar: latest.bar, latest };
     expect(await service.inspectMonitor(target)).toMatchObject({ latest });
+    expect(
+      (
+        await service.inspectMonitor({
+          ...target,
+          stateProjection: [
+            {
+              fields: ["state"],
+              bars: 1,
+              resolution: "bar",
+              channel: "all",
+              compare: [],
+            },
+          ],
+        })
+      ).previews,
+    ).toEqual([
+      {
+        id: "pass:12",
+        bar: 12,
+        level: 0.2,
+        text: "[Pattern]\nPattern recognition state: tracking",
+      },
+    ]);
     expect(
       await service.inspectMonitor({ ...target, deviceReference: "other" }),
     ).toEqual({});

@@ -171,12 +171,6 @@ export interface SignalIngressEndpoint {
 interface ClientState {
   readonly socket: Socket;
   buffer: Buffer;
-  readonly queue: Array<{
-    readonly input: unknown;
-    readonly receivedAt: number;
-    readonly metricChunk: boolean;
-  }>;
-  pendingMetricChunks: number;
   pumping: boolean;
   closing: boolean;
   connectionId: string | undefined;
@@ -890,8 +884,6 @@ export class SignalIngressServer implements ListenerService {
     const state: ClientState = {
       socket,
       buffer: Buffer.alloc(0),
-      queue: [],
-      pendingMetricChunks: 0,
       pumping: false,
       closing: false,
       connectionId: undefined,
@@ -915,7 +907,27 @@ export class SignalIngressServer implements ListenerService {
       return;
     }
     state.buffer = Buffer.concat([state.buffer, chunk]);
+    this.#pump(state);
+  }
+
+  #readBatch(state: ClientState): unknown[] {
+    const batch: unknown[] = [];
+    let chunks = 0;
+    const continuous =
+      state.metricStream !== undefined ||
+      String(state.listenerOwner?.config?.geometry.schema) ===
+        "metric-listening-geometry/v2";
     while (true) {
+      // TCP can combine several batches in one read. Leave the rest unparsed
+      // until the paused socket's current batch has been consumed.
+      if (
+        continuous &&
+        (batch.length >= this.#options.maxOutstandingMessages ||
+          chunks >=
+            (state.metricStream?.maxPendingChunks ??
+              MAX_METRIC_RECORD_PENDING_CHUNKS))
+      )
+        break;
       const newline = state.buffer.indexOf(0x0a);
       if (newline === -1) {
         if (state.buffer.byteLength > this.#options.maxFrameBytes) {
@@ -935,7 +947,7 @@ export class SignalIngressServer implements ListenerService {
           `Frame exceeds ${this.#options.maxFrameBytes} bytes`,
           true,
         );
-        return;
+        return [];
       }
       const line = state.buffer.subarray(0, newline).toString("utf8");
       state.buffer = state.buffer.subarray(newline + 1);
@@ -951,7 +963,7 @@ export class SignalIngressServer implements ListenerService {
           undefined,
           this.#now(),
         );
-        return;
+        return [];
       }
       const metricChunk =
         typeof input === "object" &&
@@ -959,30 +971,19 @@ export class SignalIngressServer implements ListenerService {
         "type" in input &&
         input.type === "listener.result" &&
         "metricChunk" in input;
-      const continuous =
-        state.metricStream !== undefined ||
-        String(state.listenerOwner?.config?.geometry.schema) ===
-          "metric-listening-geometry/v2";
-      if (
-        state.queue.length >= this.#options.maxOutstandingMessages ||
-        (continuous &&
-          metricChunk &&
-          state.pendingMetricChunks >=
-            (state.metricStream?.maxPendingChunks ??
-              MAX_METRIC_RECORD_PENDING_CHUNKS))
-      ) {
+      if (batch.length >= this.#options.maxOutstandingMessages) {
         void this.#fail(
           state,
           "backpressure",
           "Too many outstanding producer messages",
           true,
         );
-        return;
+        return [];
       }
-      if (metricChunk) state.pendingMetricChunks += 1;
-      state.queue.push({ input, receivedAt: this.#now(), metricChunk });
+      if (metricChunk) chunks += 1;
+      batch.push(input);
     }
-    this.#pump(state);
+    return batch;
   }
 
   #pump(state: ClientState): void {
@@ -991,19 +992,17 @@ export class SignalIngressServer implements ListenerService {
     }
     state.pumping = true;
     socketPause(state.socket);
+    const receivedAt = this.#now();
     void (async () => {
       try {
         while (!state.closing) {
-          const entry = state.queue.shift();
-          if (entry === undefined) {
-            break;
+          const batch = this.#readBatch(state);
+          if (!batch.length) break;
+          for (const input of batch) {
+            if (state.closing) break;
+            await this.#handleLine(state, input, receivedAt);
+            delete state.processing;
           }
-          try {
-            await this.#handleLine(state, entry.input, entry.receivedAt);
-          } finally {
-            if (entry.metricChunk) state.pendingMetricChunks -= 1;
-          }
-          delete state.processing;
         }
       } catch (error) {
         const message =
@@ -1014,9 +1013,6 @@ export class SignalIngressServer implements ListenerService {
         state.pumping = false;
         if (!state.closing) {
           state.socket.resume();
-          if (state.queue.length > 0) {
-            this.#pump(state);
-          }
         }
       }
     })();

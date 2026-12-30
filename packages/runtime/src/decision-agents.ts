@@ -6,13 +6,18 @@ import type {
 } from "@ableton-agent/application";
 import {
   decisionConfigurationSchema,
+  decisionChoiceIssue,
   type DecisionConfiguration,
   type DecisionOperation,
   type DecisionResult,
   type DecisionView,
 } from "@ableton-agent/agent-config/schemas";
 import { createDecisionEvaluator } from "./decision-evaluator.js";
-import { validatePolicy, type DecisionProvider } from "./decision-model.js";
+import {
+  monitors,
+  validatePolicy,
+  type DecisionProvider,
+} from "./decision-model.js";
 import type { LiveEventRuntime } from "./live-event-runtime.js";
 import type { MonitoringRegistry } from "./monitoring-controller.js";
 
@@ -28,6 +33,8 @@ type Instance = {
   lifetime: AbortController;
   approval?: symbol;
   approvedVersion?: number;
+  unsubscribe?: () => void;
+  modelError?: string;
 };
 const sameOwner = (a: ListeningOwner, b: ListeningOwner) =>
   a.sessionId === b.sessionId &&
@@ -37,6 +44,7 @@ const sameOwner = (a: ListeningOwner, b: ListeningOwner) =>
 function covered(before: DecisionConfiguration, next: DecisionConfiguration) {
   return (
     isDeepStrictEqual(before.track, next.track) &&
+    (!next.policy.emptyClip || !!before.policy.emptyClip) &&
     next.clips.every((clip) =>
       before.clips.some(
         (old) =>
@@ -52,7 +60,10 @@ export function createDecisionAgents(
   live: Parameters<typeof createDecisionEvaluator>[0],
   monitoring: Pick<MonitoringRegistry, "arm" | "disarm" | "snapshot">,
   record: Parameters<typeof createDecisionEvaluator>[3],
-  events: () => Pick<LiveEventRuntime, "getState" | "listStates"> | undefined,
+  events: () =>
+    | (Pick<LiveEventRuntime, "getState" | "listStates"> &
+        Partial<Pick<LiveEventRuntime, "subscribeOccurrence">>)
+    | undefined,
   provider?: DecisionProvider,
 ) {
   const instances = new Map<string, Instance>();
@@ -67,7 +78,7 @@ export function createDecisionAgents(
           state?.definition.enabled && state.resolution.status === "resolved"
             ? state.latestState
             : undefined;
-        return `Live event ${JSON.stringify(state?.definition.name ?? id)}: ${value ? JSON.stringify(value).slice(0, 512) : "unknown"}`;
+        return `Live event ${JSON.stringify(state?.definition.name ?? id)}: ${value ? JSON.stringify(value) : "unknown"}`;
       })
       .join("\n");
   }
@@ -88,12 +99,17 @@ export function createDecisionAgents(
     return item;
   }
   function checkTarget(item: Instance) {
+    const config = item.view.configuration;
+    if (!config.track || decisionChoiceIssue(config))
+      throw new Error(
+        "Choose a MIDI target and 2–26 choices before granting access",
+      );
     for (const other of instances.values())
       if (
         other !== item &&
         other.view.granted &&
-        other.view.configuration.track.expectedReference ===
-          item.view.configuration.track.expectedReference
+        other.view.configuration.track?.expectedReference ===
+          config.track.expectedReference
       )
         throw new Error("Another decision agent already controls this track");
   }
@@ -112,7 +128,7 @@ export function createDecisionAgents(
     agentId: string,
     version: number,
   ) {
-    validatePolicy(configuration, configuration.policy);
+    validatePolicy(configuration);
     const view: DecisionView = {
       configuration: structuredClone(configuration),
       agentId,
@@ -155,32 +171,120 @@ export function createDecisionAgents(
       causationId: randomUUID(),
     },
   });
-  async function wire(item: Instance) {
+  function snapshot(item: Instance) {
+    const view = structuredClone(item.view);
+    const { wires, clips, track } = view.configuration;
+    const reasons = [];
+    const triggers = wires.filter(
+      (w) => w.enabled && w.responseMode === "automatic",
+    );
+    if (!triggers.length) reasons.push("Connect a trigger");
+    else if (
+      !triggers.some((w) => {
+        if (w.kind === "monitor")
+          return monitoring
+            .snapshot()
+            .tracks.some(
+              (t) =>
+                t.listenerId === w.listenerId &&
+                !t.pending &&
+                t.deviceReference === w.sourceDeviceReference &&
+                t.trackReference === w.sourceTrackReference,
+            );
+        const event = events()?.getState(w.eventId);
+        return (
+          event?.definition.enabled && event.resolution.status === "resolved"
+        );
+      })
+    )
+      reasons.push("Reconnect a trigger source");
+    const issue = decisionChoiceIssue(view.configuration);
+    if (issue) reasons.push(issue);
+    if (clips.length && !track) reasons.push("Select a MIDI target");
+    if (item.modelError) reasons.push(item.modelError);
+    if (view.status === "blocked" || view.status === "reconnecting")
+      reasons.push(view.reason ?? "Reconnect to Live");
+    if (!reasons.length && view.status === "waiting")
+      reasons.push("Waiting for fresh evidence");
+    view.readiness = reasons;
+    return view;
+  }
+  async function wire(item: Instance, previous?: DecisionConfiguration) {
     const { view } = item;
     const config = view.configuration;
-    const id = config.listenerId;
+    item.unsubscribe?.();
+    delete item.unsubscribe;
+    if (
+      config.wires.some(
+        (w) =>
+          w.enabled && w.kind === "event" && w.responseMode === "automatic",
+      )
+    ) {
+      const stop = events()?.subscribeOccurrence?.(item.evaluator.onEvent);
+      if (stop) item.unsubscribe = stop;
+    }
+    const active = monitors(config);
+    const old = previous ? monitors(previous) : [];
+    const removed = old.filter(
+      (w) =>
+        !active.some(
+          (n) =>
+            n.listenerId === w.listenerId &&
+            n.sourceDeviceReference === w.sourceDeviceReference,
+        ),
+    );
+    if (removed.length)
+      await release(
+        item,
+        removed.map((w) => w.listenerId),
+      );
+    if (item.lifetime.signal.aborted || config !== view.configuration) return;
+    const added = active.filter(
+      (w) =>
+        !old.some(
+          (n) =>
+            n.listenerId === w.listenerId &&
+            n.sourceDeviceReference === w.sourceDeviceReference,
+        ) ||
+        !monitoring
+          .snapshot()
+          .tracks.some((t) => t.listenerId === w.listenerId),
+    );
+    if (!added.length) {
+      if (view.status === "reconnecting") {
+        view.status = "waiting";
+        delete view.reason;
+      }
+      return;
+    }
     try {
       const result = await monitoring.arm(
         {
-          listenerIds: [id],
-          expectedDevices: new Map([[id, config.sourceDeviceReference]]),
+          listenerIds: added.map((w) => w.listenerId),
+          expectedDevices: new Map(
+            added.map((w) => [w.listenerId, w.sourceDeviceReference]),
+          ),
           consumerId: view.agentId,
         },
         contextFor(item),
       );
       if (item.lifetime.signal.aborted || config !== view.configuration) return;
-      const track = result.tracks.find((t) => t.listenerId === id);
-      if (!track || result.status === "failed")
-        throw new Error(result.error ?? "Monitor unavailable");
-      if (
-        track.deviceReference &&
-        track.deviceReference !== config.sourceDeviceReference
-      )
-        throw new Error("Monitor device changed. Rewire this source.");
-      if (view.status === "reconnecting") view.status = "waiting";
+      for (const w of added) {
+        const track = result.tracks.find((t) => t.listenerId === w.listenerId);
+        if (!track || result.status === "failed")
+          throw new Error(result.error ?? "Monitor unavailable");
+        if (
+          track.deviceReference &&
+          track.deviceReference !== w.sourceDeviceReference
+        )
+          throw new Error("Monitor device changed. Rewire this source.");
+      }
+      if (view.status === "reconnecting" || view.status === "blocked") {
+        view.status = "waiting";
+        delete view.reason;
+      }
     } catch (error) {
       if (item.lifetime.signal.aborted || config !== view.configuration) return;
-      view.granted = false;
       cancel(
         item,
         error instanceof Error ? error.message : String(error),
@@ -192,10 +296,11 @@ export function createDecisionAgents(
   }
   async function release(
     item: Instance,
-    id = item.view.configuration.listenerId,
+    ids = monitors(item.view.configuration).map((w) => w.listenerId),
   ) {
+    if (!ids.length) return;
     const result = await monitoring.disarm(
-      [id],
+      ids,
       contextFor(item),
       item.view.agentId,
     );
@@ -204,6 +309,7 @@ export function createDecisionAgents(
   }
   function remove(item: Instance) {
     instances.delete(item.view.agentId);
+    item.unsubscribe?.();
     item.lifetime.abort();
     cancel(item, "Decision agent removed");
     return release(item);
@@ -232,13 +338,24 @@ export function createDecisionAgents(
     }
   }
   function warm(item: Instance) {
+    const config = item.view.configuration;
+    delete item.modelError;
+    if (
+      !config.track ||
+      decisionChoiceIssue(config) ||
+      !config.wires.some((w) => w.enabled && w.responseMode === "automatic")
+    )
+      return;
     if (!provider?.checkInstalled && provider) return;
     void item.evaluator.warmup(item.lifetime.signal).catch((error: unknown) => {
-      if (!item.lifetime.signal.aborted)
+      if (!item.lifetime.signal.aborted && item.view.configuration === config) {
+        item.modelError = String(error);
+        changed();
         record("warmup-failed", {
           agentId: item.view.agentId,
           detail: String(error),
         });
+      }
     });
   }
   async function execute(
@@ -262,7 +379,7 @@ export function createDecisionAgents(
         availableEvents,
         agents: [...instances.values()]
           .filter((i) => sameOwner(i.owner, owner))
-          .map((i) => structuredClone(i.view)),
+          .map(snapshot),
       };
     const item =
       request.action === "create-decision-agent"
@@ -271,7 +388,7 @@ export function createDecisionAgents(
     const { view } = item;
     switch (request.action) {
       case "inspect-decision-agent":
-        return { agents: [structuredClone(view)], availableEvents };
+        return { agents: [snapshot(item)], availableEvents };
       case "create-decision-agent":
         context.sessionSignal?.addEventListener(
           "abort",
@@ -294,27 +411,28 @@ export function createDecisionAgents(
         const config = decisionConfigurationSchema.parse({
           ...old,
           ...request.changes,
+          ...(request.changes.track === null && { track: undefined }),
         });
-        validatePolicy(config, config.policy);
-        const rewired =
-          old.listenerId !== config.listenerId ||
-          old.sourceDeviceReference !== config.sourceDeviceReference ||
-          old.sourceTrackReference !== config.sourceTrackReference;
+        validatePolicy(config);
         cancel(item, "Configuration updated");
-        if (!covered(old, config)) view.granted = false;
-        if (!isDeepStrictEqual(old.track, config.track))
-          view.playing = view.queued = null;
+        if (!covered(old, config) || decisionChoiceIssue(config))
+          view.granted = false;
+        const remap = (role: string | null) => {
+          if (!role || !isDeepStrictEqual(old.track, config.track)) return null;
+          const previous = old.clips.find((clip) => clip.role === role);
+          return (
+            config.clips.find(
+              (clip) =>
+                clip.expectedClipReference === previous?.expectedClipReference,
+            )?.role ?? null
+          );
+        };
+        view.playing = remap(view.playing);
+        view.queued = remap(view.queued);
         view.configuration = config;
         view.version++;
-        if (old.model !== config.model) warm(item);
-        if (rewired) await release(item, old.listenerId);
-        if (
-          rewired ||
-          !monitoring
-            .snapshot()
-            .tracks.some((t) => t.listenerId === config.listenerId)
-        )
-          await wire(item);
+        warm(item);
+        await wire(item, old);
         break;
       }
       case "grant-decision-agent-actions": {
@@ -329,9 +447,11 @@ export function createDecisionAgents(
           ...(context.sessionSignal ? [context.sessionSignal] : []),
         ]);
         try {
-          await item.evaluator.validate(signal);
+          const playing = await item.evaluator.validate(signal);
           if (item.approval !== token)
             throw new Error("Launch approval expired");
+          view.playing = playing;
+          view.queued = null;
         } finally {
           if (item.approval === token) delete item.approval;
         }
@@ -362,7 +482,7 @@ export function createDecisionAgents(
     });
     if (request.action !== "delete-decision-agent") changed(owner);
     return {
-      agents: item.lifetime.signal.aborted ? [] : [structuredClone(view)],
+      agents: item.lifetime.signal.aborted ? [] : [snapshot(item)],
       availableEvents,
     };
   }
@@ -385,6 +505,7 @@ export function createDecisionAgents(
     ) {
       if (instances.has(saved.id)) return;
       const item = create(owner, saved.configuration, saved.id, saved.version);
+      warm(item);
       void wire(item);
     },
     reconnect() {
@@ -394,9 +515,20 @@ export function createDecisionAgents(
     },
     disconnect() {
       for (const item of instances.values()) {
+        if (
+          !item.view.configuration.wires.some((w) => w.enabled) &&
+          !item.view.granted &&
+          !item.approval &&
+          !item.approvedVersion
+        )
+          continue;
         cancel(item, "Live disconnected", "reconnecting");
-        item.view.granted = false;
-        item.view.version++;
+        item.unsubscribe?.();
+        delete item.unsubscribe;
+        if (item.view.granted) {
+          item.view.granted = false;
+          item.view.version++;
+        }
         item.view.queued = item.view.playing = null;
       }
       changed();
@@ -406,7 +538,7 @@ export function createDecisionAgents(
         .filter((i) => i.owner.sessionId === sessionId)
         .map((i) => ({
           agentInstanceId: i.owner.agentId,
-          agent: structuredClone(i.view),
+          agent: snapshot(i),
         }));
     },
     bind(
@@ -432,7 +564,11 @@ export function createDecisionAgents(
     },
     interrupt(reason: string, listenerId?: string, failed = false) {
       for (const item of instances.values())
-        if (!listenerId || listenerId === item.view.configuration.listenerId) {
+        if (
+          monitors(item.view.configuration).some(
+            (w) => !listenerId || w.listenerId === listenerId,
+          )
+        ) {
           if (
             !failed &&
             (item.view.status === "blocked" ||

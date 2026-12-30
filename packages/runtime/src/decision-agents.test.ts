@@ -10,7 +10,10 @@ import {
 import { createSyntheticMetricListeningObservation } from "@ableton-agent/protocol/testing";
 import {
   decisionOperationSchema,
+  synthDrumPreset,
   type DecisionConfiguration,
+  type DecisionMonitor,
+  type LiveEventOccurrence,
   type DecisionView,
 } from "@ableton-agent/agent-config/schemas";
 import { createDecisionEvaluator } from "./decision-evaluator.js";
@@ -38,21 +41,27 @@ const clip = {
   role: "sparse",
   description: "Two kicks",
 };
-const scope: DecisionConfiguration = {
-  name: "Accompaniment",
+const monitor: DecisionMonitor = {
+  kind: "monitor",
+  enabled: true,
+  responseMode: "automatic",
   listenerId: "lead",
   sourceDeviceReference: randomUUID(),
   sourceTrackReference: lead,
+  trigger: "event",
+  events: ["pattern-established"],
+  inputs: [],
+  historyBars: 1,
+};
+const scope: DecisionConfiguration = {
+  name: "Accompaniment",
+  wires: [monitor],
   clips: [clip],
   track: { index: 1, expectedReference: randomUUID(), expectedName: "Drums" },
   model: "tev1:0.8b",
   policy: {
-    trigger: "event",
-    events: ["pattern-established"],
-    inputs: [],
-    historyBars: 1,
     minDwellBars: 1,
-    choices: ["sparse"],
+    emptyClip: "Leave space",
     instructions: "Enter on a repeat",
   },
 };
@@ -63,7 +72,7 @@ const plan: MonitoringPassPlan = {
     {
       listenerId: "lead",
       trackReference: lead,
-      deviceReference: scope.sourceDeviceReference,
+      deviceReference: monitor.sourceDeviceReference,
     },
   ],
   alignment: {
@@ -127,8 +136,12 @@ function bar(n: number): MonitoringBarReport {
   };
 }
 
-const answer = { choice: "sparse", probabilities: { hold: 0, sparse: 1 } };
-async function setup(start = scope, granted = true) {
+const answer = { choice: "sparse", probabilities: { empty: 0, sparse: 1 } };
+async function setup(
+  start = scope,
+  granted = true,
+  checkInstalled?: DecisionProvider["checkInstalled"],
+) {
   const state = {
     transportPlaying: false,
     globalBeat: 0,
@@ -140,7 +153,7 @@ async function setup(start = scope, granted = true) {
     playingSlotIndex: -1,
     arrangementEmpty: true,
     firedSlotIndex: -1,
-    selectedClipReference: null,
+    selectedClipReference: null as string | null,
   };
   const decide = vi.fn<DecisionProvider["decide"]>().mockResolvedValue(answer);
   const record = vi.fn();
@@ -178,7 +191,15 @@ async function setup(start = scope, granted = true) {
       },
     };
   });
+  const stop =
+    vi.fn<
+      NonNullable<
+        Parameters<typeof createDecisionEvaluator>[0]["executeTracksOperation"]
+      >
+    >();
   const live: Parameters<typeof createDecisionEvaluator>[0] = {
+    executeTracksOperation: stop,
+    inspectMidiNotes: vi.fn(),
     getLiveIdentity: async () => ({
       liveSetId: "Set",
       liveSetName: "Set",
@@ -259,12 +280,14 @@ async function setup(start = scope, granted = true) {
     liveContext,
   );
   const eventSource = vi.fn<Parameters<typeof createDecisionAgents>[3]>();
+  const arm = vi.fn(async () => snapshot());
+  const disarm = vi.fn(async () => snapshot());
   const agents = createDecisionAgents(
     live,
-    { snapshot, arm: async () => snapshot(), disarm: async () => snapshot() },
+    { snapshot, arm, disarm },
     record,
     eventSource,
-    { decide },
+    { decide, ...(checkInstalled && { checkInstalled }) },
   );
   state.transportPlaying = true;
   state.globalBeat = 13;
@@ -275,15 +298,68 @@ async function setup(start = scope, granted = true) {
     view,
     agents,
     eventSource,
+    stop,
     launch,
     record,
     liveContext,
     inspecting,
+    arm,
+    disarm,
     delayInspection,
+    inspectMidiNotes: vi.mocked(live.inspectMidiNotes),
   };
 }
 
 describe("Wiring decision agents", () => {
+  it("requires empty MIDI for silence and never interprets missing measurements as silence", async () => {
+    const preset = synthDrumPreset(
+      Array.from({ length: 4 }, (_, sceneIndex) => ({
+        ...clip,
+        sceneIndex,
+        expectedClipReference: randomUUID(),
+      })),
+    );
+    const config = {
+      ...scope,
+      ...preset,
+      wires: [{ ...monitor, ...preset.monitor }],
+    };
+    validatePolicy(config);
+    const { evaluator, inspectMidiNotes, decide, launch, view } =
+      await setup(config);
+    const silent = preset.clips[3]!;
+    inspectMidiNotes.mockResolvedValue({
+      clip: {
+        reference: silent.expectedClipReference,
+        trackReference: scope.track!.expectedReference,
+        trackIndex: 1,
+        sceneIndex: 3,
+        name: "Sparse",
+        length: 4,
+        noteCount: 1,
+      },
+      notes: [],
+      offset: 0,
+      limit: 1,
+      totalNotes: 1,
+      truncated: true,
+    });
+    await expect(
+      evaluator.validate(new AbortController().signal),
+    ).rejects.toThrow("empty looping MIDI");
+    expect(inspectMidiNotes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sceneIndex: 3,
+        expectedClipReference: silent.expectedClipReference,
+      }),
+    );
+    evaluator.onBar(bar(3), "pass", plan);
+    await vi.waitFor(() =>
+      expect(view.decisions[0]?.outcome).toContain("Missing synth"),
+    );
+    expect(decide).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
   const context = {
     ...owner,
     trace: {
@@ -292,6 +368,228 @@ describe("Wiring decision agents", () => {
       causationId: randomUUID(),
     },
   };
+  it("requires a model and instructions without requiring wiring or running the model", async () => {
+    const { agents, arm, inspecting, decide } = await setup();
+    const action = "create-decision-agent";
+    for (const configuration of [
+      { name: "Selector", policy: scope.policy },
+      { name: "Selector", model: scope.model },
+      { name: "Selector", model: scope.model, policy: { instructions: " " } },
+    ])
+      expect(
+        decisionOperationSchema.safeParse({ action, configuration }).success,
+      ).toBe(false);
+    const result = await agents.execute(
+      decisionOperationSchema.parse({
+        action,
+        configuration: {
+          name: "Selector",
+          model: scope.model,
+          policy: { instructions: "Follow the bass." },
+        },
+      }),
+      owner,
+      context,
+    );
+    expect(result.agents[0]).toMatchObject({
+      granted: false,
+      configuration: { wires: [], clips: [] },
+      readiness: ["Connect a trigger", "Add a clip choice"],
+    });
+    expect(arm).not.toHaveBeenCalled();
+    expect(inspecting).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    agents.disconnect();
+    agents.disconnect();
+    expect(agents.list(owner.sessionId)[0]!.agent.version).toBe(
+      result.agents[0]!.version,
+    );
+  });
+  it("keeps one clip editable but does not call Ollama until there is a second choice", async () => {
+    const checkInstalled = vi.fn(async () => {});
+    const { agents, decide } = await setup(scope, false, checkInstalled);
+    const agent = (
+      await agents.execute(
+        {
+          action: "create-decision-agent",
+          configuration: {
+            ...scope,
+            policy: { ...scope.policy, emptyClip: undefined },
+          },
+        },
+        owner,
+        context,
+      )
+    ).agents[0]!;
+    expect(agent.readiness).toContain("Select at least two choices");
+    agents.onBar(bar(2), "pass", plan);
+    await Promise.resolve();
+    expect(checkInstalled).not.toHaveBeenCalled();
+    expect(decide).not.toHaveBeenCalled();
+    await agents.execute(
+      {
+        action: "update-decision-agent",
+        ...revision(agent),
+        changes: { policy: scope.policy },
+      },
+      owner,
+      context,
+    );
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
+    expect(decide.mock.calls[0]![0].state).toBe("Warmup only.");
+    agents.onBar(bar(2), "pass", plan);
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
+  });
+  it("does not invalidate an edit twice for repeated disconnect notices", async () => {
+    const { agents } = await setup();
+    const agent = await createGranted(agents);
+    agents.disconnect();
+    agents.disconnect();
+    expect(agents.list(owner.sessionId)[0]!.agent).toMatchObject({
+      granted: false,
+      version: agent.version + 1,
+      status: "reconnecting",
+    });
+  });
+  it("rewires to an event-only trigger, retaining scope and ignoring stopped playback", async () => {
+    const { agents, eventSource, state, launch, decide, disarm } =
+      await setup();
+    const first = await createGranted(agents);
+    const eventId = `live-event.${randomUUID()}`;
+    const subscribeOccurrence = vi.fn<
+      (
+        receive: (event: LiveEventOccurrence) => void,
+      ) => ReturnType<typeof vi.fn>
+    >(() => vi.fn());
+    eventSource.mockReturnValue({
+      subscribeOccurrence,
+      getState: () => undefined,
+      listStates: () => [],
+    });
+    const updated = (
+      await agents.execute(
+        decisionOperationSchema.parse({
+          action: "update-decision-agent",
+          ...revision(first),
+          changes: {
+            wires: [
+              {
+                kind: "event",
+                eventId,
+                enabled: true,
+                responseMode: "automatic",
+              },
+            ],
+          },
+        }),
+        owner,
+        context,
+      )
+    ).agents[0]!;
+    expect(updated.granted).toBe(true);
+    expect(updated.configuration.clips).toEqual(scope.clips);
+    expect(disarm).toHaveBeenCalledWith(
+      ["lead"],
+      expect.anything(),
+      first.agentId,
+    );
+    const emit = subscribeOccurrence.mock.calls[0]![0];
+    const event: LiveEventOccurrence = {
+      eventId,
+      occurrenceId: randomUUID(),
+      sequence: 1,
+      observedAt: new Date().toISOString(),
+      kind: "track.playing_clip_changed",
+      target: { trackReference: lead, track: { name: "Keys" } },
+      current: { state: "stopped" },
+      summary: "Keys stopped",
+    };
+    state.transportPlaying = false;
+    emit(event);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(decide).not.toHaveBeenCalled();
+    state.transportPlaying = true;
+    state.globalBeat = 1;
+    emit({ ...event, occurrenceId: randomUUID(), sequence: 2 });
+    await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+    expect(launch.mock.calls[0]![0].jam?.targetBeat).toBe(4);
+    expect(decide.mock.calls[0]![0].state).toContain(eventId);
+    await agents.execute(
+      {
+        action: "update-decision-agent",
+        ...revision(updated),
+        changes: { wires: [] },
+      },
+      owner,
+      context,
+    );
+    expect(subscribeOccurrence.mock.results[0]!.value).toHaveBeenCalledOnce();
+    expect(agents.list(owner.sessionId)[0]!.agent).toMatchObject({
+      granted: true,
+      readiness: ["Connect a trigger"],
+    });
+  });
+  it.each([true, false])(
+    "combines simultaneous trigger reports once, first source leads: %s",
+    async (first) => {
+      const other: DecisionMonitor = {
+        ...monitor,
+        listenerId: "second",
+        sourceDeviceReference: randomUUID(),
+        sourceTrackReference: randomUUID(),
+      };
+      const multi = {
+        ...plan,
+        tracks: [
+          ...plan.tracks,
+          {
+            listenerId: other.listenerId,
+            deviceReference: other.sourceDeviceReference,
+            trackReference: other.sourceTrackReference,
+          },
+        ],
+      };
+      const { evaluator, decide, launch } = await setup(
+        { ...scope, wires: [monitor, other] },
+        false,
+      );
+      const sources = first ? [monitor, other] : [other, monitor];
+      for (const source of sources)
+        evaluator.onBar(
+          { ...bar(2), listenerId: source.listenerId },
+          "pass",
+          multi,
+        );
+      await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
+      expect(decide.mock.calls[0]![0].state).toMatch(
+        /Monitor lead .*Monitor second/s,
+      );
+      expect(launch).not.toHaveBeenCalled();
+    },
+  );
+  it("labels lagging context, never waits for it or carries it into another pass", async () => {
+    const other: DecisionMonitor = {
+      ...monitor,
+      listenerId: "other",
+      responseMode: "next-prompt",
+    };
+    const multi = {
+      ...plan,
+      tracks: [...plan.tracks, { ...plan.tracks[0]!, listenerId: "other" }],
+    };
+    const { evaluator, decide, view } = await setup(
+      { ...scope, wires: [monitor, other] },
+      false,
+    );
+    evaluator.onBar({ ...bar(1), listenerId: "other" }, "pass", multi);
+    expect(decide).not.toHaveBeenCalled();
+    evaluator.onBar(bar(2), "pass", multi);
+    await vi.waitFor(() => expect(view.decisions).toHaveLength(1));
+    expect(view.decisions[0]!.input).toContain("Monitor other (1 bar old)");
+    evaluator.onBar(bar(2), "next", multi);
+    await vi.waitFor(() => expect(view.decisions).toHaveLength(2));
+    expect(view.decisions[1]!.input).toContain("Monitor other: unknown");
+  });
   it.each(["unresolved", "disabled", "resolved"])(
     "routes a %s event into one decision and dispatches only its delegated clip",
     async (status) => {
@@ -340,9 +638,17 @@ describe("Wiring decision agents", () => {
       ).toMatchObject(
         status === "disabled" ? [] : [{ id, name: "Bass playback" }],
       );
-      const request = {
+      const request: DecisionConfiguration = {
         ...scope,
-        policy: { ...scope.policy, liveEventIds: [id] },
+        wires: [
+          monitor,
+          {
+            kind: "event",
+            eventId: id,
+            enabled: true,
+            responseMode: "next-prompt",
+          },
+        ],
       };
       const started = await createGranted(agents, request);
       state.transportPlaying = true;
@@ -388,6 +694,48 @@ describe("Wiring decision agents", () => {
     await agents.authorize(owner, grant, async () => true);
     return (await agents.execute(grant, owner, context)).agents[0]!;
   }
+  it("requires a new grant before a launch-only agent can stop the track", async () => {
+    const { agents, state, stop, decide } = await setup();
+    state.playingSlotIndex = clip.sceneIndex;
+    state.selectedClipReference = clip.expectedClipReference;
+    const authorized = await createGranted(agents, {
+      ...scope,
+      clips: [
+        clip,
+        {
+          ...clip,
+          role: "drive",
+          expectedClipReference: randomUUID(),
+          sceneIndex: 2,
+        },
+      ],
+      policy: { ...scope.policy, emptyClip: undefined },
+    });
+    expect(authorized.playing).toBe(clip.role);
+    const {
+      agents: [updated],
+    } = await agents.execute(
+      {
+        action: "update-decision-agent",
+        ...revision(authorized),
+        changes: { policy: scope.policy },
+      },
+      owner,
+      context,
+    );
+    expect(updated?.granted).toBe(false);
+    decide.mockResolvedValueOnce({
+      choice: "empty",
+      probabilities: { empty: 1 },
+    });
+    agents.onBar(bar(2), "pass", plan);
+    await vi.waitFor(() =>
+      expect(agents.list(owner.sessionId)[0]?.agent.decisions[0]?.outcome).toBe(
+        "shadow",
+      ),
+    );
+    expect(stop).not.toHaveBeenCalled();
+  });
   it("allows two independent targets and drops only the changed bank's permission", async () => {
     const { agents, launch } = await setup();
     const first = await createGranted(agents);
@@ -406,8 +754,8 @@ describe("Wiring decision agents", () => {
     expect(
       launch.mock.calls.map(([params]) => params.expectedReference),
     ).toEqual([
-      first.configuration.track.expectedReference,
-      second.configuration.track.expectedReference,
+      first.configuration.track!.expectedReference,
+      second.configuration.track!.expectedReference,
     ]);
     await agents.execute(
       {
@@ -437,18 +785,19 @@ describe("Wiring decision agents", () => {
     await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
     expect(launch).not.toHaveBeenCalled();
   });
-  it("budgets projected numbers per channel and limits only windowed sources to supported windows", () => {
+  it("allows large projections but still checks summary windows and formats", () => {
     const input = {
       feature: "mel-grid/v1",
       channel: "all",
       format: "mean",
       source: "statistics",
     } as const;
-    const check = (
-      inputs: DecisionConfiguration["policy"]["inputs"],
-      historyBars = 4,
-    ) => validatePolicy(scope, { ...scope.policy, inputs, historyBars });
-    expect(() => check([input])).toThrow("128");
+    const check = (inputs: DecisionMonitor["inputs"], historyBars = 4) =>
+      validatePolicy({
+        ...scope,
+        wires: [{ ...monitor, inputs, historyBars }],
+      });
+    expect(() => check([input])).not.toThrow();
     expect(() => check([{ ...input, channel: "right" }])).not.toThrow();
     expect(() => check([{ ...input, source: "trends" }], 3)).not.toThrow();
     expect(() => check([{ ...input, source: "deviations" }], 3)).toThrow(
@@ -456,6 +805,90 @@ describe("Wiring decision agents", () => {
     );
     expect(() => check([{ ...input, format: "change" }])).toThrow(
       "format mean",
+    );
+  });
+  it("delivers rich instructions, clip choices and longer history without clipping", async () => {
+    const clips = Array.from({ length: 9 }, (_, sceneIndex) => ({
+      ...clip,
+      sceneIndex,
+      expectedClipReference: randomUUID(),
+      role: `beat${sceneIndex}`,
+      description: "syncopated hats and soft kicks; ".repeat(6).trim(),
+    }));
+    const instructions = "Follow the synth, leaving space for fills. "
+      .repeat(32)
+      .trim();
+    const { agents, decide, state } = await setup();
+    const config = decisionOperationSchema.parse({
+      action: "create-decision-agent",
+      configuration: {
+        ...scope,
+        clips,
+        policy: { ...scope.policy, instructions },
+        wires: [
+          {
+            ...monitor,
+            historyBars: 9,
+            inputs: Array.from({ length: 9 }, () => ({
+              feature: "level-grid/v1",
+              channel: "left",
+              format: "values",
+            })),
+          },
+        ],
+      },
+    });
+    await agents.execute(config, owner, context);
+    state.globalBeat = 41;
+    const recent = [];
+    const feature = extractListeningFeature(
+      "level-grid/v1",
+      createSyntheticMetricListeningObservation(),
+    );
+    for (let n = 1; n <= 10; n++) {
+      const report = bar(n);
+      const measured = {
+        ...report.measured!,
+        features: [{ ...feature, values: Array<number>(32).fill(n / 10) }],
+      };
+      recent.push({ bar: n, songBeat: report.songBeat, features: measured });
+      agents.onBar(
+        {
+          ...report,
+          measured,
+          memory: { recent: recent.slice(-8), reference: null },
+          episodes:
+            n === 10
+              ? [
+                  {
+                    kind: "pattern-established",
+                    bar: n,
+                    songBeat: report.songBeat,
+                    periodBars: 1,
+                    patternVersion: 1,
+                    maxDistance: 0,
+                  },
+                ]
+              : [],
+        },
+        "pass",
+        plan,
+      );
+    }
+    await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
+    const request = decide.mock.calls[0]![0];
+    expect(request.instructions).toBe(instructions);
+    expect(request.criteria.beat8).toBe(clips[8]!.description);
+    const rows = request.state
+      .split("\n")
+      .filter((line) => line.startsWith("history "));
+    expect(rows).toHaveLength(9);
+    expect(rows[0]!.split(": ")[1]!.split(" / ")).toEqual(
+      Array.from({ length: 9 }, (_, i) =>
+        Array(16)
+          .fill((i + 2) / 10)
+          .join(" "),
+      ),
     );
   });
   it("shares one snapshot across agents but isolates projections and launch authority", async () => {
@@ -467,12 +900,14 @@ describe("Wiring decision agents", () => {
     } as const;
     const first = await createGranted(agents, {
       ...scope,
-      policy: {
-        ...scope.policy,
-        trigger: "both",
-        historyBars: 2,
-        inputs: [{ ...input, source: "statistics" }],
-      },
+      wires: [
+        {
+          ...monitor,
+          trigger: "both",
+          historyBars: 2,
+          inputs: [{ ...input, source: "statistics" }],
+        },
+      ],
     });
     const other = (
       await agents.execute(
@@ -481,19 +916,21 @@ describe("Wiring decision agents", () => {
           configuration: {
             ...scope,
             name: "Other",
-            policy: {
-              ...scope.policy,
-              inputs: [
-                { ...input, source: "trends", channel: "right" },
-                { ...input, source: "deviations", channel: "all" },
-                {
-                  ...input,
-                  source: "trends",
-                  feature: "centroid-grid/v1",
-                  channel: "all",
-                },
-              ],
-            },
+            wires: [
+              {
+                ...monitor,
+                inputs: [
+                  { ...input, source: "trends", channel: "right" },
+                  { ...input, source: "deviations", channel: "all" },
+                  {
+                    ...input,
+                    source: "trends",
+                    feature: "centroid-grid/v1",
+                    channel: "all",
+                  },
+                ],
+              },
+            ],
           },
         },
         owner,
@@ -665,6 +1102,105 @@ describe("Wiring decision agents", () => {
   );
 });
 describe("Decision evaluator", () => {
+  it("keeps the playing clip without firing it or offering a duplicate option", async () => {
+    const { evaluator, state, view, launch, stop, decide } = await setup();
+    state.playingSlotIndex = clip.sceneIndex;
+    state.selectedClipReference = clip.expectedClipReference;
+    view.playing = await evaluator.validate(new AbortController().signal);
+    evaluator.onBar(bar(2), "pass", plan);
+    await vi.waitFor(() => expect(view.decisions[0]?.outcome).toBe("hold"));
+    expect(decide.mock.calls[0]![0].criteria).toEqual({
+      sparse: "Two kicks",
+      empty: "Leave space",
+    });
+    expect(launch).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+  });
+  it.each([true, false])(
+    "verifies quantized Empty clip stop on only the delegated track (confirmed: %s)",
+    async (confirmed) => {
+      const { evaluator, state, view, launch, stop, decide } = await setup();
+      state.playingSlotIndex = clip.sceneIndex;
+      state.selectedClipReference = clip.expectedClipReference;
+      view.playing = clip.role;
+      decide.mockResolvedValueOnce({
+        choice: "empty",
+        probabilities: { empty: 1 },
+      });
+      stop.mockImplementationOnce(async () => {
+        if (confirmed) {
+          state.playingSlotIndex = -2;
+          state.selectedClipReference = null;
+        }
+        const summary = {
+          reference: scope.track!.expectedReference,
+          index: scope.track!.index,
+          kind: "regular",
+          name: "Drums",
+          trackType: "midi",
+          colorIndex: null,
+          isGroup: false,
+          isFolded: false,
+          monitoringState: null,
+          canBeArmed: true,
+          isArmed: false,
+          isMuted: false,
+          isSoloed: false,
+          backToArrangement: false,
+        } as const;
+        return {
+          action: "stop-clips",
+          result: { before: summary, after: summary, verified: true },
+        };
+      });
+      evaluator.onBar(bar(2), "pass", plan);
+      await vi.waitFor(() =>
+        expect(view.decisions[0]?.outcome).toBe(
+          confirmed ? "stopped" : "Unconfirmed track stop",
+        ),
+      );
+      expect(stop).toHaveBeenCalledExactlyOnceWith({
+        action: "stop-clips",
+        target: { kind: "regular", ...scope.track },
+        quantized: true,
+        jam: {
+          targetBeat: 16,
+          tempo: 120,
+          liveSetId: "Set",
+          playing: clip.expectedClipReference,
+          playingSlotIndex: clip.sceneIndex,
+          clipName: clip.expectedClipName,
+        },
+      });
+      expect(launch).not.toHaveBeenCalled();
+      expect(view.granted).toBe(confirmed);
+      expect(view.playing).toBe(confirmed ? null : clip.role);
+    },
+  );
+  it("keeps the trigger's context while waiting for launch readback", async () => {
+    const { evaluator, view, delayInspection, state } = await setup({
+      ...scope,
+      wires: [
+        monitor,
+        { ...monitor, listenerId: "context", responseMode: "next-prompt" },
+      ],
+    });
+    const multi = {
+      ...plan,
+      tracks: [...plan.tracks, { ...plan.tracks[0]!, listenerId: "context" }],
+    };
+    view.queued = clip.role;
+    state.playingSlotIndex = clip.sceneIndex;
+    state.selectedClipReference = clip.expectedClipReference;
+    const release = delayInspection();
+    evaluator.onBar({ ...bar(1), listenerId: "context" }, "pass", multi);
+    evaluator.onBar(bar(2), "pass", multi);
+    await Promise.resolve();
+    evaluator.onBar({ ...bar(2), listenerId: "context" }, "pass", multi);
+    release();
+    await vi.waitFor(() => expect(view.decisions).toHaveLength(1));
+    expect(view.decisions[0]!.input).toContain("Monitor context (1 bar old)");
+  });
   it("keeps pulse, silence, and unavailable measurements distinct", () => {
     const intensity = {
       waitForPattern: true,
@@ -693,11 +1229,10 @@ describe("Decision evaluator", () => {
     expect(cue([0, 4], null)).toContain("mean RMS ?; intensity match: sparse");
   });
   it("asks the model about a loud rise with no attacks during acquisition, with every delegated choice", async () => {
-    const policy: typeof scope.policy = {
-      ...scope.policy,
+    const policy: DecisionMonitor = {
+      ...monitor,
       trigger: "bar",
       historyBars: 2,
-      liveEventIds: ["bass"],
       inputs: [
         {
           source: "current",
@@ -720,12 +1255,19 @@ describe("Decision evaluator", () => {
           { role: "sparse", minAttacks: 1, minLevel: 0.01 },
         ],
       },
-      choices: ["sparse", "driving"],
     };
     const { evaluator, view, decide, launch, liveContext } = await setup(
       {
         ...scope,
-        policy,
+        wires: [
+          policy,
+          {
+            kind: "event",
+            enabled: true,
+            responseMode: "next-prompt",
+            eventId: "bass",
+          },
+        ],
         clips: [
           clip,
           {
@@ -790,7 +1332,7 @@ describe("Decision evaluator", () => {
     expect(decide).toHaveBeenCalledOnce();
     const request = decide.mock.calls[0]![0];
     expect(request.criteria).toEqual({
-      hold: "Stay silent or keep the current groove",
+      empty: "Leave space",
       sparse: "Two kicks",
       driving: "Full kit",
     });
@@ -810,7 +1352,7 @@ describe("Decision evaluator", () => {
     expect(view.decisions[0]?.input).toBe(request.state);
     const historyOnly = decisionState(
       {
-        ...scope.policy,
+        ...monitor,
         trigger: "bar",
         historyBars: 2,
         inputs: [
@@ -882,7 +1424,7 @@ describe("Decision evaluator", () => {
   it("keeps a completed choice when the next snapshot arrives during launch readback", async () => {
     const { evaluator, inspecting, state, launch, view } = await setup({
       ...scope,
-      policy: { ...scope.policy, trigger: "bar" },
+      wires: [{ ...monitor, trigger: "bar" }],
     });
     state.globalBeat = 11.9;
     inspecting

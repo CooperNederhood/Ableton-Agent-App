@@ -56,7 +56,6 @@ import {
   abletonCompatibilityAliases,
   abletonToolMetadata,
   abletonToolOperationPatterns,
-  resolveAbletonToolMetadata,
   type SetHistoryQueryService,
   type ToolApprovalRequest,
 } from "@ableton-agent/tools";
@@ -961,7 +960,7 @@ export async function createDesktopComposition(
     return decisions.authorize(
       { sessionId, liveSetId: session.liveSetId, agentId },
       scope,
-      async ({ name, track, clips }) =>
+      async ({ name, track, clips, policy }) =>
         (await approvalPolicy.request({
           ...request,
           arguments: {
@@ -969,6 +968,7 @@ export async function createDesktopComposition(
             name,
             track,
             clips,
+            ...(policy.emptyClip && { emptyClip: policy.emptyClip }),
           },
         })) &&
         serviceRef.current?.activeSessionId === sessionId &&
@@ -994,18 +994,19 @@ export async function createDesktopComposition(
     };
     const resolved = await host.resolveListeningOperation(operation, context);
     if (resolved.action === "grant-decision-agent-actions") {
-      const metadata = resolveAbletonToolMetadata(
-        "ableton_decision_agents",
-        resolved,
-      );
+      // Only Wiring sends this IPC after the user saves the playback checkbox.
+      // Tool calls still require a separate, explicit approval above.
+      const session = await serviceRef.current?.getSessionForContext(sessionId);
       if (
-        !metadata ||
-        !(await requestToolApproval({
-          metadata,
-          agentInstanceId,
-          arguments: resolved,
-          trace: context.trace,
-        }))
+        !session?.liveSetId ||
+        !session.activeAgents.some((agent) => agent.id === agentInstanceId) ||
+        !(await host.monitors?.decisions?.authorize(
+          { sessionId, liveSetId: session.liveSetId, agentId: agentInstanceId },
+          resolved,
+          async () =>
+            serviceRef.current?.activeSessionId === sessionId &&
+            approvalPolicy.permitsDecisions,
+        ))
       )
         throw new Error("Session launch permission was not granted");
     }

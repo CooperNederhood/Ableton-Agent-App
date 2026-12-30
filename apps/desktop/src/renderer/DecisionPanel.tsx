@@ -1,30 +1,24 @@
 import {
   decisionConfigurationSchema,
+  decisionChoiceIssue,
+  synthDrumPreset,
   type DecisionConfiguration as Configuration,
+  type DecisionMonitor,
+  type DecisionWire,
 } from "@ableton-agent/agent-config/schemas";
-import { listeningFeatureTypeSchema } from "@ableton-agent/protocol";
 import { useEffect, useState } from "react";
 import type {
-  DesktopLiveEventState,
   DesktopMonitor,
-  DesktopTrack,
   DecisionOperation,
   DecisionView,
   MonitorInspection,
   MonitorReadout,
 } from "../contracts";
-import { latestStateLabel, monitorContextLabels } from "./live-event-drafts";
 import { activeSession, type DesktopState } from "./state";
+import { Icon } from "./Icon";
+import "./clip-launching.css";
 
 type Policy = Configuration["policy"];
-type Input = Policy["inputs"][number];
-const summaryWindows = [1, 2, 4, 8];
-const needsWindow = ({ source }: Input) =>
-  source === "statistics" || source === "deviations";
-type Connection =
-  | { kind: "monitor"; monitor: DesktopMonitor }
-  | { kind: "event"; event: DesktopLiveEventState };
-
 export function decisionStatus(agent: DecisionView): string {
   return {
     waiting: "Waiting for input",
@@ -34,65 +28,18 @@ export function decisionStatus(agent: DecisionView): string {
   }[agent.status];
 }
 
-function monitorTarget(monitor?: DesktopMonitor) {
-  return {
-    listenerId: monitor?.listenerId ?? "",
-    sourceDeviceReference: monitor?.deviceReference ?? "",
-    sourceTrackReference: monitor?.trackReference ?? "",
-  };
-}
-
-function trackTarget(track?: DesktopTrack) {
-  return {
-    expectedReference: track?.id ?? "",
-    expectedName: track?.name ?? "",
-    index: track?.index ?? -1,
-  };
-}
-
-function withoutChoice(policy: Policy, role: string): Policy {
-  const bands = policy.intensity?.bands.filter((band) => band.role !== role);
-  return {
-    ...policy,
-    choices: policy.choices.filter((choice) => choice !== role),
-    intensity:
-      policy.intensity && bands?.length
-        ? { ...policy.intensity, bands }
-        : undefined,
-  };
-}
-
-function newConfiguration(): Configuration {
-  return {
-    name: "",
-    model: "tev1:0.8b",
-    ...monitorTarget(),
-    track: trackTarget(),
-    clips: [],
-    policy: {
-      instructions:
-        "Follow the source’s rhythm and level. Choose a matching clip or hold when the current clip fits.",
-      trigger: "bar",
-      events: [],
-      historyBars: 4,
-      minDwellBars: 1,
-      choices: [],
-      inputs: [
-        {
-          source: "current",
-          feature: "attack-activity-grid/v1",
-          channel: "all",
-          format: "values",
-        },
-        {
-          source: "current",
-          feature: "level-grid/v1",
-          channel: "all",
-          format: "mean",
-        },
-      ],
-    },
-  };
+export function DecisionReadiness({ agent }: { agent: DecisionView }) {
+  return (
+    <>
+      <strong>{decisionStatus(agent)}</strong>
+      {agent.readiness?.map((reason) => (
+        <span key={reason}>{reason}</span>
+      ))}
+      {agent.reason && !agent.readiness?.includes(agent.reason) && (
+        <span>{agent.reason}</span>
+      )}
+    </>
+  );
 }
 
 export function MonitorEvidence({
@@ -176,168 +123,12 @@ export function MonitorEvidence({
   );
 }
 
-function Measurements({
+export function DecisionTrigger({
   policy,
   update,
 }: {
-  policy: Policy;
-  update: (change: Partial<Policy>) => void;
-}) {
-  const { inputs } = policy;
-  const windowed = inputs.some(needsWindow);
-  return (
-    <fieldset className="wiring-fieldset">
-      <legend className="wiring-sub">What to include</legend>
-      {inputs.map((input, i) => {
-        const edit = (change: Partial<Input>) =>
-          update({
-            inputs: inputs.map((row, j) =>
-              j === i ? { ...row, ...change } : row,
-            ),
-          });
-        const source = input.source ?? "history";
-        const summary = needsWindow(input) || source === "trends";
-        return (
-          <div key={i} className="decision-input">
-            <select
-              aria-label={`Measurement ${i + 1}`}
-              value={input.feature}
-              onChange={(e) =>
-                edit({ feature: e.target.value as Input["feature"] })
-              }
-            >
-              {listeningFeatureTypeSchema.options.map((feature) => (
-                <option key={feature} value={feature}>
-                  {feature.split("/")[0]?.replaceAll("-", " ")}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={`Source ${i + 1}`}
-              value={source}
-              onChange={(e) => {
-                const next = e.target.value as Input["source"];
-                const row = { ...input, source: next };
-                if (
-                  needsWindow(row) ||
-                  next === "trends" ||
-                  (next === "current" && input.format === "change")
-                )
-                  row.format = "mean";
-                update({
-                  inputs: inputs.map((item, j) => (i === j ? row : item)),
-                  ...(needsWindow(row) &&
-                  !summaryWindows.includes(policy.historyBars)
-                    ? { historyBars: 4 }
-                    : {}),
-                });
-              }}
-            >
-              <option value="current">This bar</option>
-              <option value="history">History</option>
-              <option value="pattern">Pattern</option>
-              {(["statistics", "trends", "deviations"] as const).map((key) => (
-                <option key={key} value={key}>
-                  {monitorContextLabels[key]}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label={`Channel ${i + 1}`}
-              value={input.channel}
-              onChange={(e) =>
-                edit({ channel: e.target.value as Input["channel"] })
-              }
-            >
-              <option value="all">All</option>
-              <option value="left">Left</option>
-              <option value="right">Right</option>
-            </select>
-            <select
-              aria-label={`Format ${i + 1}`}
-              disabled={summary}
-              value={input.format}
-              onChange={(e) =>
-                edit({ format: e.target.value as Input["format"] })
-              }
-            >
-              <option value="values">Values</option>
-              <option value="mean">Mean</option>
-              <option value="change" disabled={source === "current"}>
-                Change
-              </option>
-            </select>
-            <button
-              type="button"
-              aria-label={`Remove measurement ${i + 1}`}
-              onClick={() =>
-                update({ inputs: inputs.filter((_, j) => i !== j) })
-              }
-            >
-              ×
-            </button>
-          </div>
-        );
-      })}
-      <button
-        type="button"
-        disabled={inputs.length >= 8}
-        onClick={() =>
-          update({
-            inputs: [
-              ...inputs,
-              {
-                source: "history",
-                feature: "level-grid/v1",
-                format: "change",
-                channel: "all",
-              },
-            ],
-          })
-        }
-      >
-        Add measurement
-      </button>
-      <label>
-        History (bars){" "}
-        {windowed ? (
-          <select
-            aria-label="History (bars)"
-            value={policy.historyBars}
-            onChange={(e) => update({ historyBars: Number(e.target.value) })}
-          >
-            {summaryWindows.map((bars) => (
-              <option key={bars}>{bars}</option>
-            ))}
-          </select>
-        ) : (
-          <input
-            type="number"
-            min={1}
-            max={8}
-            value={policy.historyBars}
-            onChange={(e) => update({ historyBars: Number(e.target.value) })}
-          />
-        )}
-      </label>
-      <label className="wiring-check">
-        <input
-          type="checkbox"
-          checked={!!policy.includePattern}
-          onChange={(e) => update({ includePattern: e.target.checked })}
-        />
-        Include pattern state
-      </label>
-    </fieldset>
-  );
-}
-
-function DecisionTrigger({
-  policy,
-  update,
-}: {
-  policy: Policy;
-  update: (change: Partial<Policy>) => void;
+  policy: DecisionMonitor;
+  update: (change: Partial<DecisionMonitor>) => void;
 }) {
   return (
     <fieldset className="wiring-fieldset">
@@ -346,7 +137,7 @@ function DecisionTrigger({
         aria-label="Decision trigger"
         value={policy.trigger}
         onChange={(e) =>
-          update({ trigger: e.target.value as Policy["trigger"] })
+          update({ trigger: e.target.value as DecisionMonitor["trigger"] })
         }
       >
         <option value="bar">Each bar</option>
@@ -380,57 +171,31 @@ function DecisionTrigger({
   );
 }
 
-function Results({
-  agent,
-  canAuthorize,
-  run,
-}: {
-  agent: DecisionView;
-  canAuthorize: boolean;
-  run: (operation: DecisionOperation) => void;
-}) {
-  const revision = { agentId: agent.agentId, expectedVersion: agent.version };
+function Results({ agent }: { agent: DecisionView }) {
   const latest = agent.decisions.at(-1);
+  const name = (role: string | null | undefined) =>
+    role === "empty"
+      ? "Empty clip"
+      : agent.configuration.clips.find((c) => c.role === role)
+          ?.expectedClipName;
   return (
     <>
       <div role="status">
-        <strong>{decisionStatus(agent)}</strong> · Revision {agent.version}
-        <div>Permission: {agent.granted ? "Authorized" : "Shadow"}</div>
+        <div className="decision-readiness">
+          <DecisionReadiness agent={agent} />
+        </div>
+        <div>Revision {agent.version}</div>
         <div className="tabular">Skipped bars: {agent.skippedBars}</div>
-        {agent.reason && <p className="wiring-help">{agent.reason}</p>}
         {latest && (
           <div>
-            Last input: bar {latest.bar} · {latest.choice ?? "No choice"} ·{" "}
-            {latest.outcome}
+            Last input: bar {latest.bar} · {name(latest.choice) ?? "No choice"}{" "}
+            · {latest.outcome === "hold" ? "unchanged" : latest.outcome}
           </div>
         )}
         <div>
-          Playing: {agent.playing ?? "—"} · Queued: {agent.queued ?? "—"}
+          Playing: {name(agent.playing) ?? "—"} · Queued:{" "}
+          {name(agent.queued) ?? "—"}
         </div>
-      </div>
-      <div>
-        {agent.configuration.name} → {agent.configuration.track.expectedName}
-        {agent.configuration.clips.map((clip) => (
-          <div key={clip.expectedClipReference}>
-            Scene {clip.sceneIndex + 1} · {clip.expectedClipName}
-          </div>
-        ))}
-      </div>
-      <div className="wiring-chips">
-        <button
-          type="button"
-          disabled={!agent.granted && !canAuthorize}
-          onClick={() =>
-            run({
-              action: agent.granted
-                ? "revoke-decision-agent-actions"
-                : "grant-decision-agent-actions",
-              ...revision,
-            })
-          }
-        >
-          {agent.granted ? "Revoke permission" : "Authorize launches…"}
-        </button>
       </div>
       {!!agent.decisions.length && (
         <details className="wiring-advanced">
@@ -441,7 +206,8 @@ function Results({
             .map((row) => (
               <details key={row.snapshotId} className="wiring-advanced">
                 <summary>
-                  Bar {row.bar} · {row.choice ?? "No choice"} · {row.outcome}
+                  Bar {row.bar} · {name(row.choice) ?? "No choice"} ·{" "}
+                  {row.outcome === "hold" ? "unchanged" : row.outcome}
                 </summary>
                 <div>
                   Snapshot <code>{row.snapshotId}</code> · Revision{" "}
@@ -460,119 +226,227 @@ function Results({
   );
 }
 
+function ClipChoice({
+  name,
+  description,
+  playing,
+  stop,
+  onChange,
+}: {
+  name: string;
+  description: string | undefined;
+  playing?: boolean;
+  stop?: boolean;
+  onChange: (description: string | undefined) => void;
+}) {
+  return (
+    <div className="clip-choice">
+      <label className="wiring-check">
+        <input
+          type="checkbox"
+          aria-label={name}
+          checked={description !== undefined}
+          onChange={(e) => onChange(e.target.checked ? "" : undefined)}
+        />
+        <span className={stop ? "clip-stop" : "clip-swatch"} />
+        <strong title={name}>{name}</strong>
+        {playing && <span className="clip-playing">▶ Playing</span>}
+        {stop && <span>Stop track</span>}
+      </label>
+      {description !== undefined && (
+        <div className="wiring-field">
+          <textarea
+            rows={2}
+            aria-label={`Musical description for ${name}`}
+            placeholder="Describe this clip’s musical role…"
+            required
+            value={description}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DecisionPanel({
   state,
   owner,
-  agentId,
-  created,
-  connect,
+  agent,
+  wireName,
+  onWire,
+  onSaved,
   onSelect,
   onClose,
   onError,
 }: {
   state: DesktopState;
   owner: string;
-  agentId: string | undefined;
-  created: DecisionView | undefined;
-  connect: Connection | undefined;
-  onSelect: (owner: string, agent?: DecisionView) => void;
+  agent: DecisionView | undefined;
+  wireName: (wire: DecisionWire) => string;
+  onWire: (wire: DecisionWire) => void;
+  onSaved: (agent: DecisionView | undefined) => void;
+  onSelect: (owner: string) => void;
   onClose: () => void;
   onError: (error: unknown, fallback: string) => void;
 }) {
   const agents = activeSession(state)?.activeAgents ?? [];
-  const observed =
-    state.events.decisions?.find(
-      (d) => d.agentInstanceId === owner && d.agent.agentId === agentId,
-    )?.agent ?? created;
-  const [response, setResponse] = useState<{
-    agent: DecisionView;
-    observed: DecisionView | undefined;
-  }>();
-  const agent =
-    response && observed === response.observed ? response.agent : observed;
   const version = agent?.version ?? 0;
   const [draft, setDraft] = useState<{
     version: number;
     changes: Partial<Configuration>;
+    playback?: boolean;
+    descriptions?: Record<string, string>;
   }>();
   const [busy, setBusy] = useState(false);
+  const [presetIndex, setPresetIndex] = useState<number>();
+  const [defaults] = useState(() => ({
+    name: "",
+    ...decisionConfigurationSchema
+      .omit({ name: true, model: true, policy: true })
+      .parse({}),
+    policy: { instructions: "", minDwellBars: 1 },
+    model: undefined,
+  }));
   const config = {
-    ...(agent?.configuration ?? newConfiguration()),
+    ...(agent?.configuration ?? defaults),
     ...draft?.changes,
   };
-  const { policy, clips } = config;
-  const ids = policy.liveEventIds ?? [];
-  const monitors = state.events.monitors.listeners;
-  const monitor = monitors.find(
-    (m) =>
-      m.listenerId === config.listenerId &&
-      m.deviceReference === config.sourceDeviceReference &&
-      m.trackReference === config.sourceTrackReference,
-  );
+  const { clips, wires } = config;
+  const policy: Policy = config.policy;
+  const choiceIssue = decisionChoiceIssue(config);
+  const monitors = wires.filter((wire) => wire.kind === "monitor");
+  const presetWire = monitors[presetIndex ?? 0] ?? monitors[0];
   const tracks =
     state.snapshot?.tracks.filter(
       (t) => t.kind === "midi" && t.index !== undefined,
     ) ?? [];
   const track = tracks.find(
     (t) =>
-      t.id === config.track.expectedReference &&
+      t.id === config.track?.expectedReference &&
       t.index === config.track.index &&
       t.name === config.track.expectedName,
   );
-  const events = state.events.events.filter(
-    (e) => e.definition.kind !== "track.pattern_changed",
-  );
-  const edit = (change: Partial<Configuration>) =>
+  const eligible =
+    track?.clips.filter((clip) => {
+      const details = state.snapshot?.sessionClips?.find(
+        (c) => c.id === clip.id,
+      );
+      return (
+        clip.name.trim() &&
+        clip.name.length <= 128 &&
+        details?.kind !== "audio" &&
+        details?.looping !== false &&
+        !details?.muted
+      );
+    }) ?? [];
+  const playbackEdited =
+    !!draft?.playback ||
+    !!draft?.changes.track ||
+    !!draft?.changes.clips ||
+    policy.emptyClip !== agent?.configuration.policy.emptyClip;
+  const playback =
+    draft?.playback ?? (agent?.configuration.track ? agent.granted : true);
+  const edit = (
+    change: Partial<Configuration>,
+    extra: Pick<NonNullable<typeof draft>, "playback" | "descriptions"> = {},
+  ) =>
     setDraft({
+      ...draft,
+      ...extra,
       changes: { ...draft?.changes, ...change },
       version: draft?.version ?? version,
     });
   const update = (change: Partial<Policy>) =>
     edit({ policy: { ...policy, ...change } });
   const stale = !!draft && draft.version !== version;
-  const invalid =
-    draft && !decisionConfigurationSchema.safeParse(config).success;
-  const missing = clips.some(
+  const parsed = decisionConfigurationSchema.safeParse(config);
+  const invalid = !parsed.success;
+  const changeClips = (next: Configuration["clips"]) => {
+    const mapped = wires.map((wire) => {
+      if (wire.kind !== "monitor" || !wire.intensity) return wire;
+      const bands = wire.intensity.bands.flatMap((band) => {
+        const previous = clips.find((clip) => clip.role === band.role);
+        const replacement = next.find(
+          (clip) =>
+            clip.expectedClipReference === previous?.expectedClipReference,
+        );
+        return replacement ? [{ ...band, role: replacement.role }] : [];
+      });
+      return {
+        ...wire,
+        intensity: bands.length ? { ...wire.intensity, bands } : undefined,
+      };
+    });
+    return {
+      clips: next,
+      ...(mapped.some((wire, i) => wire !== wires[i]) && { wires: mapped }),
+    };
+  };
+  const missing = clips.filter(
     (c) =>
-      !track?.clips.some(
+      !eligible.some(
         (t) =>
           t.id === c.expectedClipReference &&
           t.sceneIndex === c.sceneIndex &&
           t.name === c.expectedClipName,
       ),
   );
-  const run = (operation: DecisionOperation) => {
+  const save = async (remove = false) => {
     setBusy(true);
-    void window.desktop.events
-      .decision(owner, operation)
-      .then(({ agents: [result] }) => {
-        if (operation.action === "delete-decision-agent") return onClose();
-        if (!result) return;
-        if (operation.action === "create-decision-agent")
-          return onSelect(owner, result);
-        setResponse({ agent: result, observed });
-        if (operation.action === "update-decision-agent") setDraft(undefined);
-      })
-      .catch((error: unknown) =>
-        onError(error, "Decision agent command failed"),
-      )
-      .finally(() => setBusy(false));
+    let saved = agent;
+    const send = async (operation: DecisionOperation) => {
+      const {
+        agents: [result],
+      } = await window.desktop.events.decision(owner, operation);
+      saved = result;
+    };
+    try {
+      if (!agent) {
+        await send({
+          action: "create-decision-agent",
+          configuration: parsed.data!,
+        });
+      } else if (remove) {
+        await send({
+          action: "delete-decision-agent",
+          agentId: agent.agentId,
+          expectedVersion: version,
+        });
+        onClose();
+      } else if (draft) {
+        const revision = () => ({
+          agentId: agent.agentId,
+          expectedVersion: saved!.version,
+        });
+        if (!playback && agent.granted)
+          await send({
+            action: "revoke-decision-agent-actions",
+            ...revision(),
+          });
+        if (Object.keys(draft.changes).length)
+          await send({
+            action: "update-decision-agent",
+            ...revision(),
+            changes: {
+              ...draft.changes,
+              ...("track" in draft.changes && { track: config.track ?? null }),
+            },
+          });
+        if (playback && track && !saved?.granted && playbackEdited)
+          await send({ action: "grant-decision-agent-actions", ...revision() });
+      }
+    } catch (error) {
+      onError(error, "Decision agent command failed");
+    } finally {
+      if (saved !== agent) {
+        onSaved(saved);
+        setDraft(undefined);
+      }
+      setBusy(false);
+    }
   };
-  useEffect(() => {
-    if (
-      connect?.kind === "monitor" &&
-      connect.monitor.listenerId !== monitor?.listenerId
-    )
-      edit(monitorTarget(connect.monitor));
-    if (
-      connect?.kind === "event" &&
-      connect.event.definition.kind !== "track.pattern_changed" &&
-      !ids.includes(connect.event.definition.id)
-    )
-      update({ liveEventIds: [...ids, connect.event.definition.id] });
-  }, [connect]);
-
-  if ((agentId && !agent) || !agents.some((a) => a.id === owner))
+  if (!agents.some((a) => a.id === owner))
     return (
       <p role="status">
         This decision agent or its controller is no longer available.
@@ -581,27 +455,7 @@ export function DecisionPanel({
 
   return (
     <fieldset className="wiring-fieldset decision-panel" disabled={busy}>
-      <label className="wiring-field">
-        Type 2 controller
-        <select
-          value={owner}
-          disabled={!!agent}
-          onChange={(e) => onSelect(e.target.value)}
-        >
-          {agents.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {agent.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {agent && (
-        <Results
-          agent={agent}
-          canAuthorize={!draft && !!monitor?.connected && !!track && !missing}
-          run={run}
-        />
-      )}
+      {agent && <strong>{agent.configuration.name}</strong>}
       {stale && (
         <div role="alert">
           The decision agent changed. Reload before editing.
@@ -610,298 +464,328 @@ export function DecisionPanel({
           </button>
         </div>
       )}
-      <fieldset className="wiring-fieldset" disabled={stale}>
+      <details className="wiring-advanced" open={!agent}>
+        <summary>Agent settings · {config.model ?? "Choose a model"}</summary>
         <label className="wiring-field">
-          Name
-          <input
-            maxLength={64}
-            value={config.name}
-            onChange={(e) => edit({ name: e.target.value })}
-          />
-        </label>
-        <label className="wiring-field">
-          Local model
+          Type 2 controller
           <select
-            value={config.model}
-            onChange={(e) =>
-              edit({ model: e.target.value as Configuration["model"] })
-            }
+            value={owner}
+            disabled={!!agent}
+            onChange={(e) => onSelect(e.target.value)}
           >
-            {decisionConfigurationSchema.shape.model
-              .removeDefault()
-              .options.map((model) => (
-                <option key={model}>{model}</option>
-              ))}
-          </select>
-        </label>
-        <label className="wiring-field">
-          Monitor
-          <select
-            aria-label="Monitor"
-            value={monitor?.listenerId ?? ""}
-            onChange={(e) =>
-              edit(
-                monitorTarget(
-                  monitors.find((m) => m.listenerId === e.target.value),
-                ),
-              )
-            }
-          >
-            <option value="" disabled>
-              {config.listenerId
-                ? `Missing: ${config.listenerId}`
-                : "Select a listener"}
-            </option>
-            {monitors.map((m) => (
-              <option key={m.listenerId} value={m.listenerId}>
-                {m.displayName} · {m.listenerId}
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.label}
               </option>
             ))}
           </select>
         </label>
-        {config.listenerId && (!monitor?.connected || !monitor.ready) && (
-          <p className="wiring-help">
-            Waiting for the selected monitor to reconnect.
-          </p>
-        )}
-        {monitor && (
-          <MonitorEvidence
-            monitor={monitor}
-            sessionId={state.activeSessionId}
-          />
-        )}
-        <label className="wiring-field">
-          Target track
-          <select
-            aria-label="Target track"
-            value={track?.id ?? ""}
-            onChange={(e) =>
-              edit({
-                track: trackTarget(tracks.find((t) => t.id === e.target.value)),
-                clips: [],
-                policy: { ...policy, choices: [], intensity: undefined },
-              })
-            }
-          >
-            <option value="" disabled>
-              {config.track.expectedName
-                ? `Missing: ${config.track.expectedName}`
-                : "Select a MIDI track"}
-            </option>
-            {tracks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.index! + 1} · {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <select
-          aria-label="Add clip"
-          disabled={!track || clips.length >= 8}
-          value=""
-          onChange={(e) => {
-            const clip = track?.clips.find((c) => c.id === e.target.value);
-            if (!clip) return;
-            const role = `clip${clip.sceneIndex + 1}`;
-            edit({
-              clips: [
-                ...clips,
-                {
-                  role,
-                  description: clip.name,
-                  sceneIndex: clip.sceneIndex,
-                  expectedClipName: clip.name,
-                  expectedClipReference: clip.id,
-                },
-              ],
-              policy: { ...policy, choices: [...policy.choices, role] },
-            });
-          }}
-        >
-          <option value="" disabled>
-            Add a looping Session clip…
-          </option>
-          {track?.clips.map((c) => (
-            <option
-              key={c.id}
-              value={c.id}
-              disabled={
-                !c.name.trim() ||
-                clips.some((k) => k.expectedClipReference === c.id)
+        <fieldset className="wiring-fieldset" disabled={stale}>
+          <label className="wiring-field">
+            Name
+            <input
+              maxLength={64}
+              value={config.name}
+              aria-invalid={!config.name.trim()}
+              onChange={(e) => edit({ name: e.target.value })}
+            />
+          </label>
+          {!config.name.trim() && (
+            <p className="wiring-help">
+              Enter a name. You can connect sources and choose actions later.
+            </p>
+          )}
+          <label className="wiring-field">
+            Local model
+            <select
+              required
+              aria-label="Local model"
+              value={config.model ?? ""}
+              onChange={(e) =>
+                edit({
+                  model: decisionConfigurationSchema.shape.model.parse(
+                    e.target.value,
+                  ),
+                })
               }
             >
-              Scene {c.sceneIndex + 1} · {c.name || "Name this clip in Live"}
-            </option>
-          ))}
-        </select>
-      </fieldset>
-      {missing && (
-        <p role="alert">
-          A clip changed or is missing. Remove it and choose the correct clip
-          again.
-        </p>
-      )}
-      {clips.map((clip, index) => {
-        const change = (patch: Partial<typeof clip>) => {
-          const role = patch.role ?? clip.role;
-          edit({
-            clips: clips.map((c) => (c === clip ? { ...c, ...patch } : c)),
-            policy: {
-              ...policy,
-              choices: policy.choices.map((r) => (r === clip.role ? role : r)),
-              ...(policy.intensity && {
-                intensity: {
-                  ...policy.intensity,
-                  bands: policy.intensity.bands.map((b) =>
-                    b.role === clip.role ? { ...b, role } : b,
-                  ),
-                },
-              }),
-            },
-          });
-        };
-        const selected = policy.choices.includes(clip.role);
-        return (
-          <fieldset
-            key={clip.expectedClipReference}
-            className="wiring-fieldset"
-            disabled={stale}
-          >
+              <option disabled value="">
+                Choose a model…
+              </option>
+              {decisionConfigurationSchema.shape.model.options.map((model) => (
+                <option key={model}>{model}</option>
+              ))}
+            </select>
+          </label>
+          <label className="wiring-field">
+            Standing instructions
+            <textarea
+              required
+              placeholder="Describe how the agent should choose an action."
+              value={policy.instructions}
+              onChange={(e) => update({ instructions: e.target.value })}
+            />
+          </label>
+          {!policy.instructions.trim() &&
+            (agent || policy.instructions.length > 0) && (
+              <p role="alert">Explain how to choose an action.</p>
+            )}
+        </fieldset>
+      </details>
+      {agent && (
+        <fieldset className="wiring-fieldset" disabled={stale}>
+          <>
+            <details className="wiring-advanced">
+              <summary>
+                Inputs · {wires.map(wireName).join(", ") || "Not connected"}
+              </summary>
+              {!wires.length && (
+                <p className="wiring-help">
+                  Drag a monitor or Live event to this agent to connect it.
+                </p>
+              )}
+              {wires.map((wire, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  disabled={!!draft}
+                  onClick={() => onWire(wire)}
+                >
+                  Edit {wireName(wire)} ·{" "}
+                  {!wire.enabled
+                    ? "Paused"
+                    : wire.responseMode === "automatic"
+                      ? "Trigger"
+                      : "Context only"}
+                </button>
+              ))}
+            </details>
+            <div className="wiring-sub">Decisions</div>
+            <section
+              className="clip-launching"
+              style={{ "--row-color": track?.color } as React.CSSProperties}
+            >
+              <h3>
+                <Icon name="clip" /> Clip launching
+              </h3>
+              <label className="wiring-check">
+                Track
+                <select
+                  aria-label="Target track"
+                  value={track?.id ?? (config.track ? "missing" : "")}
+                  onChange={(e) => {
+                    const target = tracks.find((t) => t.id === e.target.value);
+                    edit({
+                      track: target && {
+                        expectedReference: target.id,
+                        expectedName: target.name,
+                        index: target.index!,
+                      },
+                      ...changeClips([]),
+                      policy: { ...policy, emptyClip: undefined },
+                    });
+                  }}
+                >
+                  {config.track && !track && (
+                    <option disabled value="missing">
+                      Missing: {config.track.expectedName}
+                    </option>
+                  )}
+                  <option value="">No launch target</option>
+                  {tracks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.index! + 1} · {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {track && (
+                <>
+                  <strong>Clip choices</strong>
+                  <div className="wiring-help">
+                    Select clips and describe their musical roles.
+                  </div>
+                  <div className="clip-bank">
+                    {eligible.map((c) => {
+                      const selected = clips.find(
+                        (clip) =>
+                          clip.expectedClipReference === c.id &&
+                          !missing.includes(clip),
+                      );
+                      return (
+                        <ClipChoice
+                          key={c.id}
+                          name={c.name}
+                          description={selected?.description}
+                          playing={c.status === "playing"}
+                          onChange={(description) => {
+                            if (selected) {
+                              if (description === undefined)
+                                edit(
+                                  changeClips(
+                                    clips.filter((k) => k !== selected),
+                                  ),
+                                  {
+                                    descriptions: {
+                                      ...draft?.descriptions,
+                                      [c.id]: selected.description,
+                                    },
+                                  },
+                                );
+                              else
+                                edit({
+                                  clips: clips.map((k) =>
+                                    k === selected ? { ...k, description } : k,
+                                  ),
+                                });
+                              return;
+                            }
+                            let n = c.sceneIndex + 1;
+                            while (clips.some((k) => k.role === `clip${n}`))
+                              n++;
+                            edit({
+                              clips: [
+                                ...clips,
+                                {
+                                  role: `clip${n}`,
+                                  description:
+                                    draft?.descriptions?.[c.id] ?? "",
+                                  expectedClipReference: c.id,
+                                  expectedClipName: c.name,
+                                  sceneIndex: c.sceneIndex,
+                                },
+                              ],
+                            });
+                          }}
+                        />
+                      );
+                    })}
+                    <ClipChoice
+                      name="Empty clip"
+                      stop
+                      description={policy.emptyClip}
+                      onChange={(value) => {
+                        const key = `stop:${track.id}`;
+                        const emptyClip =
+                          value === undefined
+                            ? undefined
+                            : policy.emptyClip === undefined
+                              ? (draft?.descriptions?.[key] ??
+                                "Stop playback on this track only.")
+                              : value;
+                        edit(
+                          { policy: { ...policy, emptyClip } },
+                          {
+                            descriptions: {
+                              ...draft?.descriptions,
+                              [key]: emptyClip ?? policy.emptyClip ?? "",
+                            },
+                          },
+                        );
+                      }}
+                    />
+                  </div>
+                  {!eligible.length && (
+                    <p className="wiring-help">
+                      Add a named looping MIDI Session clip in Live.
+                    </p>
+                  )}
+                </>
+              )}
+              {clips.length === 4 && presetWire && !policy.emptyClip && (
+                <details className="wiring-advanced">
+                  <summary>Synth preset</summary>
+                  <p className="wiring-help">
+                    Add loops in order: sparse, steady, dense, then empty for
+                    silence. This replaces roles, descriptions and listening
+                    settings.
+                  </p>
+                  <label className="wiring-field">
+                    Preset monitor
+                    <select
+                      aria-label="Preset monitor"
+                      value={monitors.indexOf(presetWire)}
+                      onChange={(e) => setPresetIndex(Number(e.target.value))}
+                    >
+                      {monitors.map((wire, i) => (
+                        <option key={i} value={i}>
+                          {wireName(wire)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { monitor, ...preset } = synthDrumPreset(clips);
+                      edit({
+                        ...preset,
+                        wires: wires.map((wire) =>
+                          wire === presetWire
+                            ? {
+                                ...presetWire,
+                                ...monitor,
+                                stateProjection: undefined,
+                                intensity: undefined,
+                                includePattern: false,
+                              }
+                            : wire,
+                        ),
+                      });
+                    }}
+                  >
+                    Use Tev 4B synth preset
+                  </button>
+                </details>
+              )}
+              {missing.map((clip) => (
+                <button
+                  key={clip.expectedClipReference}
+                  type="button"
+                  onClick={() =>
+                    edit(changeClips(clips.filter((c) => c !== clip)))
+                  }
+                >
+                  Remove missing clip · {clip.expectedClipName}
+                </button>
+              ))}
+              <label className="wiring-check clip-timing">
+                Minimum bars between changes
+                <input
+                  type="number"
+                  min={1}
+                  max={32}
+                  value={policy.minDwellBars}
+                  onChange={(e) =>
+                    update({ minDwellBars: Number(e.target.value) })
+                  }
+                />
+              </label>
+              {(!Number.isInteger(policy.minDwellBars) ||
+                policy.minDwellBars < 1 ||
+                policy.minDwellBars > 32) && (
+                <p role="alert">Choose a whole number from 1 to 32 bars.</p>
+              )}
+            </section>
+            <div className="wiring-sub">Playback</div>
             <label className="wiring-check">
               <input
                 type="checkbox"
-                checked={selected}
-                onChange={() =>
-                  update(
-                    selected
-                      ? withoutChoice(policy, clip.role)
-                      : { choices: [...policy.choices, clip.role] },
-                  )
-                }
+                checked={playback}
+                disabled={!track && !agent.granted}
+                onChange={(e) => edit({}, { playback: e.target.checked })}
               />
-              Allow scene {clip.sceneIndex + 1} · {clip.expectedClipName}
+              Allow clip launches and stops in Live
             </label>
-            <div className="wiring-chips">
-              <input
-                aria-label={`Role ${index + 1}`}
-                maxLength={24}
-                value={clip.role}
-                onChange={(e) => change({ role: e.target.value })}
-              />
-              <button
-                type="button"
-                aria-label={`Remove ${clip.expectedClipName}`}
-                onClick={() =>
-                  edit({
-                    clips: clips.filter((c) => c !== clip),
-                    policy: withoutChoice(policy, clip.role),
-                  })
-                }
-              >
-                ×
-              </button>
-            </div>
-            <input
-              aria-label={`Description ${index + 1}`}
-              maxLength={128}
-              value={clip.description}
-              onChange={(e) => change({ description: e.target.value })}
-            />
-          </fieldset>
-        );
-      })}
-      <fieldset className="wiring-fieldset" disabled={stale}>
-        <label className="wiring-field">
-          Standing instructions
-          <textarea
-            maxLength={1200}
-            value={policy.instructions}
-            onChange={(e) => update({ instructions: e.target.value })}
-          />
-        </label>
-        {policy.intensity && (
-          <details className="wiring-advanced">
-            <summary>Intensity cues</summary>
-            <pre>{JSON.stringify(policy.intensity, null, 2)}</pre>
-            <button
-              type="button"
-              onClick={() => update({ intensity: undefined })}
-            >
-              Remove cues
-            </button>
-          </details>
-        )}
-        <Measurements policy={policy} update={update} />
-        <div className="wiring-sub">Live events</div>
-        <p className="wiring-help">
-          {events.length
-            ? "Context for the next decision, not a trigger."
-            : "Use Add event… to watch a clip or knob."}
-        </p>
-        {events.map((event) => {
-          const { id, name } = event.definition;
-          const selected = ids.includes(id);
-          return (
-            <label key={id} className="wiring-check">
-              <input
-                type="checkbox"
-                checked={selected}
-                disabled={!selected && ids.length >= 8}
-                onChange={() =>
-                  update({
-                    liveEventIds: selected
-                      ? ids.filter((i) => i !== id)
-                      : [...ids, id],
-                  })
-                }
-              />
-              {name} ·{" "}
-              {event.definition.enabled ? latestStateLabel(event) : "Disabled"}
-            </label>
-          );
-        })}
-        {ids
-          .filter((id) => !events.some((e) => e.definition.id === id))
-          .map((id) => (
-            <button
-              type="button"
-              key={id}
-              onClick={() =>
-                update({ liveEventIds: ids.filter((i) => i !== id) })
-              }
-            >
-              Remove missing event {id}
-            </button>
-          ))}
-        <DecisionTrigger policy={policy} update={update} />
-        <div className="wiring-sub">When to respond</div>
-        <p className="wiring-help">
-          Decide on each matching bar. If busy, use the latest pending bar.
-        </p>
-        <label>
-          Minimum stay (bars){" "}
-          <input
-            type="number"
-            min={1}
-            max={32}
-            value={policy.minDwellBars}
-            onChange={(e) => update({ minDwellBars: Number(e.target.value) })}
-          />
-        </label>
-      </fieldset>
-      <p className="wiring-help">
-        Shadow makes choices without launching clips. Authorization lasts across
-        transport stops. Revoking permission or deleting the agent leaves
-        playback unchanged.
-      </p>
-      {invalid && !stale && (
-        <p role="status">
-          Name the agent, choose a monitor and at least one named clip. Check
-          the instructions and clip roles. Roles start with a lowercase letter,
-          use lowercase letters, digits, - or _, and cannot be “hold”.
-        </p>
+            <details className="wiring-advanced">
+              <summary>Activity · {decisionStatus(agent)}</summary>
+              <Results agent={agent} />
+            </details>
+          </>
+        </fieldset>
       )}
       <div className="wiring-footer">
+        {track && choiceIssue && <span role="status">{choiceIssue}.</span>}
         {(draft || !agent) && (
           <button
             type="button"
@@ -910,20 +794,11 @@ export function DecisionPanel({
               stale ||
               !draft ||
               invalid ||
-              (missing && (!agent || !!draft.changes.clips))
+              (!!config.track &&
+                (!!choiceIssue || !!missing.length || !track) &&
+                playbackEdited)
             }
-            onClick={() =>
-              run(
-                agent
-                  ? {
-                      action: "update-decision-agent",
-                      agentId: agent.agentId,
-                      changes: draft!.changes,
-                      expectedVersion: version,
-                    }
-                  : { action: "create-decision-agent", configuration: config },
-              )
-            }
+            onClick={() => void save()}
           >
             {agent ? "Save changes" : "Create decision agent"}
           </button>
@@ -934,16 +809,7 @@ export function DecisionPanel({
           </button>
         )}
         {agent && !draft && (
-          <button
-            type="button"
-            onClick={() =>
-              run({
-                action: "delete-decision-agent",
-                agentId: agent.agentId,
-                expectedVersion: agent.version,
-              })
-            }
-          >
+          <button type="button" onClick={() => void save(true)}>
             Delete decision agent
           </button>
         )}

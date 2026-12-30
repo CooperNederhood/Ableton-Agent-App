@@ -14,6 +14,9 @@ import {
 } from "@ableton-agent/protocol";
 import { summarizeListeningFeatures } from "@ableton-agent/tools";
 import { decisionState } from "./decision-model.js";
+import { formatStateProjection } from "./state-projection.js";
+import { projectionPreviews } from "./projection-example.js";
+import { projectionRow } from "@ableton-agent/agent-config/schemas";
 import {
   createMonitoringStreamSink,
   monitoringBarDistance,
@@ -273,6 +276,53 @@ describe("monitoring stream sink", () => {
     ]);
   });
 
+  it("projects the same attack totals, grids and unavailable baselines for preview and decisions", async () => {
+    const reports = await run();
+    const report = reports[1]!;
+    const rows = [
+      projectionRow(["attack-activity-grid/v1"], 2),
+      projectionRow(["attack-positions"]),
+      projectionRow(["correlation-grid/v1"]),
+    ];
+    rows[0]!.compare = ["baseline"];
+    const preview = formatStateProjection(report, rows);
+    expect(projectionPreviews([report], rows)).toMatchObject([
+      { id: report.snapshot.id, bar: report.bar, text: preview },
+    ]);
+    expect(preview).toMatch(
+      /Attack count: \d+ → 1\n {2}vs prior 2-bar mean: \?/,
+    );
+    expect(preview).toMatch(/Attack positions \(sixteenths\): [1-4]/);
+    expect(preview).toContain(
+      "[Stereo image]\nLeft/right channel correlation:",
+    );
+    expect(preview).not.toContain("[Volume]");
+    expect(
+      decisionState(
+        {
+          inputs: [],
+          historyBars: 4,
+          events: [],
+          trigger: "bar",
+          stateProjection: rows,
+        },
+        report,
+        null,
+        0,
+        [],
+      ),
+    ).toContain(preview);
+    const beats = formatStateProjection(report, [
+      { ...projectionRow(["attack-activity-grid/v1"]), resolution: "beat" },
+    ]);
+    expect(beats.split(": ")[1]!.split(" ").sort()).toEqual([
+      "0",
+      "0",
+      "0",
+      "1",
+    ]);
+  });
+
   it("keeps finite and streamed bar evidence identical across chunk boundaries", async () => {
     const finite: MonitoringBarFeatures[] = [];
     const a = await run({ pitchGap: true, silentBar: 4, finite });
@@ -492,9 +542,6 @@ describe("monitoring stream sink", () => {
             { source: "current", feature, channel: "left", format: "values" },
           ],
           historyBars: 1,
-          minDwellBars: 1,
-          choices: ["beat"],
-          instructions: "Follow dynamics",
         },
         first,
         null,

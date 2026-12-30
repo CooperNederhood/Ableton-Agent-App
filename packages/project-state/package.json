@@ -14,7 +14,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && cp src/decision-recording-worker.mjs dist/decision-recording-worker.mjs",
     "clean": "rm -rf dist",
     "format:check": "prettier --check package.json tsconfig.json \"src/**/*.ts\"",
     "lint": "eslint src",

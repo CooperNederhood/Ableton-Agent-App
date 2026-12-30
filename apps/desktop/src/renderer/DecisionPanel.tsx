@@ -345,8 +345,8 @@ export function DecisionPanel({
     !!draft?.changes.track ||
     !!draft?.changes.clips ||
     policy.emptyClip !== agent?.configuration.policy.emptyClip;
-  const playback =
-    draft?.playback ?? (agent?.configuration.track ? agent.granted : true);
+  const playback = draft?.playback ?? agent?.playbackEnabled ?? true;
+  const pendingPlayback = agent && playback && config.track && !agent.granted;
   const edit = (
     change: Partial<Configuration>,
     extra: Pick<NonNullable<typeof draft>, "playback" | "descriptions"> = {},
@@ -414,17 +414,17 @@ export function DecisionPanel({
           expectedVersion: version,
         });
         onClose();
-      } else if (draft) {
+      } else {
         const revision = () => ({
           agentId: agent.agentId,
           expectedVersion: saved!.version,
         });
-        if (!playback && agent.granted)
+        if (!playback && agent.playbackEnabled)
           await send({
             action: "revoke-decision-agent-actions",
             ...revision(),
           });
-        if (Object.keys(draft.changes).length)
+        if (draft && Object.keys(draft.changes).length)
           await send({
             action: "update-decision-agent",
             ...revision(),
@@ -433,7 +433,7 @@ export function DecisionPanel({
               ...("track" in draft.changes && { track: config.track ?? null }),
             },
           });
-        if (playback && track && !saved?.granted && playbackEdited)
+        if (playback && track && !saved?.granted && (playbackEdited || !draft))
           await send({ action: "grant-decision-agent-actions", ...revision() });
       }
     } catch (error) {
@@ -772,11 +772,20 @@ export function DecisionPanel({
               <input
                 type="checkbox"
                 checked={playback}
-                disabled={!track && !agent.granted}
+                disabled={!track && !agent.playbackEnabled}
                 onChange={(e) => edit({}, { playback: e.target.checked })}
               />
               Allow clip launches and stops in Live
             </label>
+            {pendingPlayback && !draft && (
+              <button
+                type="button"
+                disabled={!track || !!choiceIssue || !!missing.length}
+                onClick={() => void save()}
+              >
+                Approve playback for these clips
+              </button>
+            )}
             <details className="wiring-advanced">
               <summary>Activity · {decisionStatus(agent)}</summary>
               <Results agent={agent} />

@@ -79,17 +79,23 @@ across transport stops, rewiring and policy changes. Removing a trigger
 stops new decisions without expanding or revoking permission. Narrowing
 the clip list keeps approval if two choices remain. Changing targets, adding clips
 or adding the optional **Empty clip** track stop
-requires fresh approval. Manual takeover, disconnection or revocation returns
-the agent to shadow: it can still decide, but cannot launch or stop clips.
+requires fresh approval. A playback mismatch or disconnection cancels the
+affected action, not the saved permission. The agent can act again on fresh
+evidence once playback is safe. Revocation keeps it in shadow until re-enabled.
+Reopening a Set can give its tracks and clips new IDs. Restoring a clip bank
+with new IDs requires fresh approval, even when names and slots match.
 Creating and editing clips uses normal edit approvals.
 The local model returns a role, never a tool call. The runtime maps that role
 back to an approved clip and Live checks playback, the target, recording,
-quantization and the beat window before firing. For **Empty clip**, Live
+quantization and the beat window on its main thread before firing. A
+`silence` clip must still contain no notes at that point. Cached playback
+and estimated beats guide scheduling, not authorization. For **Empty clip**, Live
 checks the currently playing delegated clip and calls `stop_all_clips(True)`
-only on that track. The runtime verifies the stop before changing its playback
-state. A late decision cannot restart
+only on that track. Live verifies the stop, including that no Arrangement
+material took over, before the runtime reports the track as stopped. A late decision cannot restart
 stopped transport. Revoking in Wiring or deleting the agent does not recall
-an already accepted launch or stop a playing clip. Grants are not saved to disk.
+an already accepted launch or stop a playing clip. Playback approval is saved
+with the decision agent and restored only for the same Live Set.
 
 ## The checks, in order
 

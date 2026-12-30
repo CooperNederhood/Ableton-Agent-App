@@ -76,7 +76,7 @@ export function toDesktopApproval(
     summary:
       name === "ableton_decision_agents" &&
       action === "grant-decision-agent-actions"
-        ? `Allow this decision agent to launch only the listed MIDI clips${request.arguments.emptyClip ? " and stop playback on the listed track" : ""} while you play, including after transport stops and restarts in this session. Revoke in Wiring; playing and queued clips are unaffected.`
+        ? `Allow this decision agent to launch only the listed MIDI clips${request.arguments.emptyClip ? " and stop playback on the listed track" : ""} while you play, including after transport stops and when you reopen this session with the same Set. Revoke in Wiring; playing and queued clips are unaffected.`
         : name === "ableton_listening" && action === "play-scene-and-listen"
           ? "Fires the selected Scene once and measures the requested tracks together. Stops transport on release only while the scene playback is still owned."
           : sessionLaunch

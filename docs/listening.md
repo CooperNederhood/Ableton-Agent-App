@@ -301,6 +301,10 @@ runs the loop:
    playback and still stops analysis after two seconds without a heartbeat.
    Shortly before the wait expires the controller cancels and re-arms,
    so the device never times out and disconnects while the user is idle.
+   Each arm still requires 32 coherent clock readings within one second.
+   The Max patch sends measurement commands only to analysis, not the clock
+   or watchdog. Its placement watcher reuses one LiveAPI handle and timer
+   while resolving the current device and parent track on each refresh.
 2. Arm the listeners with a streaming sink
    (`packages/runtime/src/monitoring-stream.ts`). Once every measurement has
    arrived for a bar, it seals the bar and derives that bar's listening
@@ -394,6 +398,25 @@ silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
 
+## Review a performance
+
+In Wiring, choose **Record decisions** before playing, then **Stop recording**.
+Starting a take saves the Signature session, even for an untitled Set. It
+does not save or change the Live Set. Reopening the session leaves recording
+off. Each controlling agent can review only its own decisions and the monitor
+observations connected to them.
+Ask the controlling agent, for example:
+
+> I opened the DFAM filter and added attacks, but the beat stayed sparse.
+> Did the model see that change? Try a better projection on this take.
+
+The agent can compare what the monitor measured, the exact text shown to the
+model and the choices and probabilities it returned. That does not prove a clip
+actually played. **Independent** replay keeps the original playing clip at each
+decision. **Sequential** replay carries simulated choices forward, so you can
+hear the performance once and still check how a change affects later decisions.
+Neither plays Live. Ask explicitly to apply a proposed edit.
+
 ## Decision agents
 
 In Wiring, name the agent, choose a local model and give it standing instructions.
@@ -420,9 +443,18 @@ For example:
 
 Wiring and the controlling agent edit the same definition. Changes apply
 to fresh evidence without a restart. **Allow clip launches and stops in Live**
-starts checked for manual setup. Clear it before saving to audition decisions
-in shadow without changing playback. Tool-created and restored agents start
-in shadow. The musician controls transport.
+starts checked. Clear it and save to audition decisions without changing
+playback. The session remembers your choice. For a clip bank that has not
+been approved yet, choose **Approve playback for these clips** in Wiring.
+Recording decisions never changes playback permission. The musician controls transport.
+
+Live assigns new object IDs when it reopens a Set. On resume, Signature
+matches the saved MIDI track by unique name and position, its clips by
+scene and name, and its monitors by device path. If a match is missing or
+ambiguous, the saved configuration stays intact for review in Wiring.
+When IDs change, the descriptions and playback preference carry over,
+but choose **Approve playback for these clips** before the agent can act.
+
 Each listening device owns one State Machine. Wires choose current measurements,
 recent history, or the matching phase of the established
 pattern **before** the current bar updates it. A change compares bar means
@@ -480,14 +512,21 @@ can delay entry until the observer is tracking. Other policies still use the
 agent's chosen features and roles directly.
 
 After approval, press Play. Choosing **Empty clip** on a stopped track
-or reselecting the playing clip sends no command. Live queues launches; the runtime
-starts the model while Live checks playback, using the last confirmed clip
-and bars held through the observed bar. A queued launch needs confirmation
-first. A takeover discards the prediction. The scheduler uses Live's playhead
+or reselecting the playing clip sends no command. On a Monitor pass, the
+runtime watches the target track's playing and triggered slots. Once subscribed,
+it reuses a confirmed playback snapshot and advances its beat from elapsed time
+and the measured bar boundary. A slot change or command clears that snapshot.
+Until the watches are active, or if they fail, it reads Live directly. Event-only
+triggers reuse their initial clock read. A queued launch needs confirmation
+before it counts as playing. A takeover discards the prediction.
+
+The scheduler uses the playhead
 to select a future bar independently of when the model finishes. If the next
 boundary is too close, it selects the following one. A new bar replaces an
-unfinished prediction. Once a choice is ready, the bar that opens its launch
-window waits for readback instead of cancelling the launch. It never retargets a late
+unfinished prediction. The runtime sends one conditional command without a
+second preflight. Live checks the actual beat before acting. The next bar can
+start inference during confirmation, but cannot issue a competing command.
+The runtime never retargets a late
 answer. `capture-failed` means the input pass failed, not that you pressed Stop.
 This is not beat-by-beat accompaniment. Ask for
 shadow mode to see decisions without sending launches, or ask what the

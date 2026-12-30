@@ -9,6 +9,7 @@ var RETRY_DELAY_MS = 250;
 var generation = 0;
 var retryTask = null;
 var refreshTask = null;
+var placementApi = null;
 var lastIdentity = null;
 var watchPlacement =
   typeof jsarguments !== "undefined" && jsarguments[1] === "watch";
@@ -81,10 +82,19 @@ function makeApi(path) {
   }
 }
 
+function resolveApi(path) {
+  if (!watchPlacement) return makeApi(path);
+  // Resolve the current parent even after a move, without allocating LiveAPI
+  // objects for every ancestor on every timer tick.
+  if (!placementApi) placementApi = makeApi(path);
+  else placementApi.goto(path);
+  return placementApi;
+}
+
 function findTrack() {
   var path = "live_set this_device canonical_parent";
   for (var depth = 0; depth < 16; depth += 1) {
-    var api = makeApi(path);
+    var api = resolveApi(path);
     if (!numericId(api)) {
       return null;
     }
@@ -97,7 +107,7 @@ function findTrack() {
 }
 
 function buildIdentity() {
-  var deviceApi = makeApi("live_set this_device");
+  var deviceApi = resolveApi("live_set this_device");
   var deviceId = numericId(deviceApi);
   if (!deviceId) {
     return null;
@@ -158,14 +168,15 @@ function publishIdentity(identity, force) {
 
 function refresh(requestGeneration) {
   if (requestGeneration !== generation) return;
-  refreshTask = null;
   try {
     publishIdentity(buildIdentity(), false);
   } catch (error) {
+    placementApi = null;
     publishIdentity(null, false);
     post("[producer_identity] placement refresh failed\n");
   }
-  scheduleRefresh(requestGeneration);
+  if (requestGeneration === generation && refreshTask)
+    refreshTask.schedule(REFRESH_DELAY_MS);
 }
 
 function scheduleRefresh(requestGeneration) {
@@ -234,6 +245,7 @@ function bang() {
 
 function notifydeleted() {
   generation += 1;
+  placementApi = null;
   cancelRetry();
   if (refreshTask) {
     refreshTask.cancel();

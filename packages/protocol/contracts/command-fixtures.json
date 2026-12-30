@@ -5898,6 +5898,8 @@
           "expectedClipReference": "00000000-0000-4000-8000-000000000099",
           "jam": {
             "targetBeat": 4,
+            "notBeforeBeat": 0,
+            "requireSilence": false,
             "liveSetId": "x",
             "playingSlotIndex": -2,
             "tempo": 1,

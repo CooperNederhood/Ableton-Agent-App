@@ -3205,6 +3205,7 @@ class ExecutorTests(unittest.TestCase):
             "index": 0, "expectedName": "Drums", "sceneIndex": 0,
             "expectedReference": str(uuid.uuid4()), "expectedClipReference": str(uuid.uuid4()),
             "jam": {"tempo": song.tempo, "targetBeat": 8, "playing": None, "clipName": "Sparse",
+                    "requireSilence": False, "notBeforeBeat": 4,
                     "playingSlotIndex": -1, "liveSetId": build_live_identity(song)["liveSetId"]},
         }
         context._track_references = [(track, target["expectedReference"])]
@@ -3220,6 +3221,18 @@ class ExecutorTests(unittest.TestCase):
                     errors = []
                     pending.start(self.fail, errors.append)
                     self.assertEqual(len(errors), 1)
+                    self.assertEqual(slot.fire_calls, 0)
+            with mock.patch.dict(target["jam"], notBeforeBeat=5):
+                errors = []
+                launch_session_clip(context, target).start(self.fail, errors.append)
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(slot.fire_calls, 0)
+            with mock.patch.dict(target["jam"], requireSilence=True):
+                pending = launch_session_clip(context, target)
+                with mock.patch.object(slot.clip, "get_all_notes_extended", return_value=[object()]):
+                    errors = []
+                    pending.start(self.fail, errors.append)
+                    self.assertIn("Silence requires", str(errors[0]))
                     self.assertEqual(slot.fire_calls, 0)
             track.playing_slot_index = -2
             target["jam"]["playingSlotIndex"] = -2

@@ -1893,17 +1893,19 @@ def _launch_session_clip_params(params):
 
 def _jam_params(jam):
     if not isinstance(jam, dict) or set(jam) != {
-        "targetBeat", "tempo", "playing", "clipName", "liveSetId", "playingSlotIndex"
+        "targetBeat", "tempo", "playing", "clipName", "liveSetId", "playingSlotIndex",
+        "requireSilence", "notBeforeBeat",
     }:
         return "Invalid jam launch scope"
-    if (not isinstance(jam["liveSetId"], str) or not jam["liveSetId"]
+    if (type(jam["requireSilence"]) is not bool
+            or not isinstance(jam["liveSetId"], str) or not jam["liveSetId"]
             or type(jam["playingSlotIndex"]) is not int
             or not -2 <= jam["playingSlotIndex"] <= 255):
         return "Invalid jam Set or slot"
-    for key in ("targetBeat", "tempo"):
+    for key in ("targetBeat", "tempo", "notBeforeBeat"):
         value = jam[key]
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or value <= 0):
+                or not math.isfinite(value) or value < 0 or (key != "notBeforeBeat" and value == 0)):
             return "Invalid jam timing"
     if jam["targetBeat"] % 4 or not isinstance(jam["clipName"], str) or not jam["clipName"]:
         return "Expected a named clip and a bar boundary"
@@ -1929,7 +1931,7 @@ def _check_jam_launch(context, track, slot, params):
     song = context.song
     jam = params["jam"]
     if not song.is_playing or not (
-        jam["targetBeat"] - 4 <= song.current_song_time < jam["targetBeat"] - 0.25
+        max(jam["notBeforeBeat"], jam["targetBeat"] - 4) <= song.current_song_time < jam["targetBeat"] - 0.25
         and song.signature_numerator == song.signature_denominator == 4
         and abs(song.tempo - jam["tempo"]) < 0.001
     ):
@@ -1949,6 +1951,8 @@ def _check_jam_launch(context, track, slot, params):
     quantization = _clip_launch_quantization(slot.clip, ClipLaunchQuantization)
     if not (quantization == 5 or (quantization == 0 and song.clip_trigger_quantization == 4)):
         raise ProtocolFailure("conflict", "Jam requires One Bar quantization")
+    if jam["requireSilence"] and _clip_notes(slot.clip):
+        raise ProtocolFailure("conflict", "Silence requires an empty looping MIDI clip")
     if (build_live_identity(song)["liveSetId"] != jam["liveSetId"]
             or track.playing_slot_index != jam["playingSlotIndex"]
             or (track.playing_slot_index == -2 and not _jam_stopped_track(track, params))
@@ -1995,6 +1999,8 @@ def launch_session_clip(context, params):
             "Cannot safely replace a pending Session clip launch",
         )
     before = _session_clip_launch_state(context, track, target)
+    if "jam" in params and (before["targetIsPlaying"] or before["targetIsTriggered"]):
+        raise ProtocolFailure("conflict", "Jam playback was taken over")
     # After Stop, Live keeps the clip marked as playing; launching must still
     # fire it to restart the transport.
     if (

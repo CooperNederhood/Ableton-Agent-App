@@ -145,6 +145,13 @@ before release. Never fit to validation quizzes.
 
 ### Local drummer decision benchmark (opt-in, macOS)
 
+For session recording and replay, run `pnpm exec vitest run packages/runtime/src/decision-agents.test.ts`.
+The deterministic provider checks the stored request, alternate projections,
+and how simulated clip changes affect later bars. Use the Wiring control in an
+isolated Desktop session to try [musical feedback](listening.md#review-a-performance)
+with a local model. Unlike the benchmark below, recorded takes have no fixed
+correct answer.
+
 This script feeds synthetic observations to local decision providers, **not**
 audio. A test situation appears under three playing instructions. Use `dev`
 to select a format, then `held` to evaluate untouched situations. Compare

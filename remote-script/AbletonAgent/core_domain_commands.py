@@ -1572,6 +1572,10 @@ def execute_tracks(context, params):
                         raise ProtocolFailure(
                             "conflict", "Track clips did not stop as requested"
                         )
+                    if jam and playing == -2:
+                        from .session_listening_source import _empty_arrangement
+                        if not _empty_arrangement(track):
+                            raise ProtocolFailure("conflict", "Arrangement playback after track stop")
                     on_success(
                         {
                             "action": action,

@@ -624,6 +624,7 @@ export function WiringView({
 }): React.JSX.Element {
   const session = activeSession(state);
   const sessionActive = session !== undefined;
+  const recording = state.events.recording;
   const agents = session?.activeAgents ?? [];
   const sources = useMemo(() => buildSources(state), [state]);
   const wires = useMemo(() => buildWires(sources, agents), [sources, agents]);
@@ -1002,6 +1003,35 @@ export function WiringView({
             disabled={!sessionActive}
             onError={onError}
           />
+        )}
+        {session && recording && (
+          <>
+            <button
+              type="button"
+              aria-pressed={recording.active}
+              disabled={recording.pending}
+              title="Save monitor measurements and model decisions for this session. Does not record audio, arm monitors or launch clips."
+              onClick={() =>
+                void window.desktop.events
+                  .recordDecisions(session.id, !recording.active)
+                  .catch((error: unknown) =>
+                    onError(error, "Decision recording failed"),
+                  )
+              }
+            >
+              {recording.active ? "Stop recording" : "Record decisions"}
+            </button>
+            {recording.active && (
+              <span role="status" className="tabular">
+                Take {recording.take}
+              </span>
+            )}
+            {recording.error && (
+              <span role="alert" title={recording.error}>
+                Recording failed: {recording.error}
+              </span>
+            )}
+          </>
         )}
         <span className="wiring-spacer" />
         {state.connection.state === "connected" && !state.connection.saved && (

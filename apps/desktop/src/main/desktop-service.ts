@@ -261,6 +261,10 @@ export interface DesktopService {
     processingPolicyIds: string[],
   ): Promise<DesktopOutputAssignment>;
   listLiveEvents(): Promise<DesktopEventsState>;
+  recordDecisions(
+    sessionId: string,
+    active: boolean,
+  ): Promise<DesktopEventsState>;
   decision(
     agentInstanceId: string,
     operation: DecisionOperation,

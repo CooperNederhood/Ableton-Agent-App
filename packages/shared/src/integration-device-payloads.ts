@@ -340,6 +340,8 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
     owned("ml_identity", "js producer_identity_common.js watch");
     owned("ml_guard", "js audio_listener_guard.js 5");
     owned("ml_scoped_native_control", "route native_control");
+    owned("ml_scoped_native_lifecycle", "routepass begin release stop");
+    owned("ml_native_clockRelease", "prepend release");
     owned("ml_native_melControlRoute", "route mel_native_control");
     for (const text of [
       "plugin~",
@@ -424,11 +426,12 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
     for (const [from, outlet, to, inlet] of [
       [input, 0, smoke, 0],
       [input, 1, smoke, 1],
-      [runtime, 0, smokeControl, 0],
+      [byName("ml_scoped_native_control"), 1, smokeControl, 0],
       [smokeControl, 0, smoke, 2],
       [smoke, 0, flatnessOutput, 0],
       [byName("ml_guard"), 2, guardRoute, 0],
       [guardRoute, 0, guardStop, 0],
+      [guardRoute, 0, byName("ml_native_clockRelease"), 0],
       [guardStop, 0, smoke, 2],
     ] as const)
       if (!connected(from, outlet, to, inlet))
@@ -516,7 +519,8 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
     const pitchEdges = [
       [input, 0, pitch, 0],
       [input, 1, pitch, 1],
-      [runtime, 0, pitchControl, 0],
+      [smokeControl, 1, pitchControl, 0],
+      [pitchControl, 1, adapter, 0],
       [pitchControl, 0, pitch, 2],
       [pitch, 0, pitchOutput, 0],
       [pitchOutput, 0, runtime, 0],
@@ -596,7 +600,6 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
       [dsp, 1, dspPack, 2],
       [dsp, 2, dspPack, 3],
       [dspPack, 0, runtime, 0],
-      [byName("ml_scoped_native_control"), 1, adapter, 0],
       [adapter, 0, startup, 0],
       [startup, 0, init, 0],
     ] as const)
@@ -624,12 +627,17 @@ function validateWiring(raw: Buffer, id: IntegrationDeviceId): void {
       ["ml_runtime", 0, "ml_native_melControlRoute", 0],
       ["ml_native_melControlRoute", 1, "ml_scoped_native_control", 0],
       ["ml_native_melControlRoute", 0, "ml_scoped_native_analysis", 4],
-      ["ml_scoped_native_control", 0, "ml_scoped_native_clock", 0],
+      ["ml_scoped_native_control", 0, "ml_scoped_native_lifecycle", 0],
+      ["ml_scoped_native_lifecycle", 0, "ml_scoped_native_clock", 0],
+      ["ml_scoped_native_lifecycle", 1, "ml_scoped_native_clock", 0],
+      ["ml_scoped_native_lifecycle", 0, "ml_guard", 0],
+      ["ml_scoped_native_lifecycle", 1, "ml_guard", 0],
+      ["ml_scoped_native_lifecycle", 2, "ml_guard", 0],
       ["ml_scoped_native_control", 0, "ml_scoped_native_analysis", 0],
       ["ml_scoped_native_clock", 0, "ml_scoped_native_analysis", 3],
       ["ml_scoped_native_clock", 1, "ml_runtime", 0],
       ["ml_scoped_native_analysis", 1, "ml_runtime", 0],
-      ["ml_guard", 2, "ml_scoped_native_clock", 0],
+      ["ml_native_clockRelease", 0, "ml_scoped_native_clock", 0],
       ["ml_guard", 2, "ml_scoped_native_analysis", 0],
     ] as const) {
       if (!connected(byName(from), outlet, byName(to), inlet))

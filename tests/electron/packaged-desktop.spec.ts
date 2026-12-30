@@ -186,6 +186,27 @@ test("launches the generated production application", async () => {
       await readFile(storage.signalIngressDescriptorPath, "utf8"),
     );
     expect(descriptor).toMatchObject({ listenerVersions: [5] });
+    const recording = await window.evaluate(async () => {
+      const { events } = globalThis.window.desktop;
+      const { activeSessionId } = await events.list();
+      if (!activeSessionId) throw new Error("Missing startup session");
+      const started = await events.recordDecisions(activeSessionId, true);
+      const stopped = await events.recordDecisions(activeSessionId, false);
+      return {
+        activeSessionId,
+        states: [started.recording, stopped.recording],
+      };
+    });
+    expect(recording.states).toMatchObject([
+      { active: true, take: 1 },
+      { active: false, pending: false },
+    ]);
+    expect(recording.states[1]?.error).toBeUndefined();
+    expect(
+      JSON.parse(await readFile(storage.sessionsPath, "utf8")),
+    ).toContainEqual(
+      expect.objectContaining({ id: recording.activeSessionId }),
+    );
   } finally {
     await application?.close();
     if (signal.listening)

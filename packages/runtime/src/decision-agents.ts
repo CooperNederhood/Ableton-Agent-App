@@ -14,12 +14,101 @@ import {
 } from "@ableton-agent/agent-config/schemas";
 import { createDecisionEvaluator } from "./decision-evaluator.js";
 import {
+  DecisionRecorder,
+  type RecordingStorage,
+} from "./decision-recording.js";
+import {
   monitors,
   validatePolicy,
   type DecisionProvider,
 } from "./decision-model.js";
 import type { LiveEventRuntime } from "./live-event-runtime.js";
-import type { MonitoringRegistry } from "./monitoring-controller.js";
+import type {
+  MonitoringPassPlan,
+  MonitoringRegistry,
+} from "./monitoring-controller.js";
+import type { SessionSnapshot } from "@ableton-agent/protocol";
+
+type RestoreBindings = {
+  tracks: Pick<
+    SessionSnapshot["tracks"][number],
+    "reference" | "index" | "name" | "kind"
+  >[];
+  clips: Pick<
+    NonNullable<SessionSnapshot["clips"]>[number],
+    | "reference"
+    | "trackReference"
+    | "sceneIndex"
+    | "name"
+    | "kind"
+    | "muted"
+    | "looping"
+  >[];
+  listeners: MonitoringPassPlan["tracks"];
+};
+
+function restoredBank(
+  config: DecisionConfiguration,
+  bindings: RestoreBindings,
+) {
+  const { tracks, clips, listeners } = bindings;
+  const target = config.track;
+  // A surviving reference is not a restart. Never follow a replacement
+  // device or clip in a running Set just because it occupies the same slot.
+  if (!target || tracks.some((t) => t.reference === target.expectedReference))
+    return;
+  const candidates = tracks.filter(
+    (t) => t.kind === "midi" && t.name === target.expectedName,
+  );
+  const track = candidates[0];
+  if (!track || candidates.length !== 1 || track.index !== target.index)
+    throw new Error("Check the saved MIDI track in Wiring");
+  const bank = config.clips.map((saved) => {
+    const matches = clips.filter(
+      (c) =>
+        c.trackReference === track.reference &&
+        c.sceneIndex === saved.sceneIndex,
+    );
+    const clip = matches[0];
+    if (
+      !clip ||
+      matches.length !== 1 ||
+      clip.kind !== "midi" ||
+      clip.name !== saved.expectedClipName ||
+      clip.muted ||
+      clip.looping === false ||
+      clips.some((c) => c.reference === saved.expectedClipReference)
+    )
+      throw new Error(
+        `Check the saved clip in scene ${saved.sceneIndex + 1} in Wiring`,
+      );
+    return { ...saved, expectedClipReference: clip.reference };
+  });
+  const wires = config.wires.map((w) => {
+    if (w.kind !== "monitor") return w;
+    const matches = listeners.filter((l) => l.listenerId === w.listenerId);
+    const listener = matches[0];
+    if (
+      !listener ||
+      matches.length !== 1 ||
+      !tracks.some((t) => t.reference === listener.trackReference) ||
+      tracks.some((t) => t.reference === w.sourceTrackReference) ||
+      listeners.some((l) => l.deviceReference === w.sourceDeviceReference)
+    )
+      throw new Error("Reconnect the saved monitor in Wiring");
+    return {
+      ...w,
+      sourceDeviceReference: listener.deviceReference,
+      sourceTrackReference: listener.trackReference,
+    };
+  });
+  return decisionConfigurationSchema.parse({
+    ...config,
+    track: { ...target, expectedReference: track.reference },
+    clips: bank,
+    wires,
+  });
+}
 
 type Grant = Extract<
   DecisionOperation,
@@ -35,6 +124,7 @@ type Instance = {
   approvedVersion?: number;
   unsubscribe?: () => void;
   modelError?: string;
+  restoring?: symbol;
 };
 const sameOwner = (a: ListeningOwner, b: ListeningOwner) =>
   a.sessionId === b.sessionId &&
@@ -65,11 +155,17 @@ export function createDecisionAgents(
         Partial<Pick<LiveEventRuntime, "subscribeOccurrence">>)
     | undefined,
   provider?: DecisionProvider,
+  storage?: RecordingStorage,
+  inspectBindings?: (
+    context: ListeningExecutionContext,
+    config: DecisionConfiguration,
+  ) => Promise<RestoreBindings>,
 ) {
   const instances = new Map<string, Instance>();
   const listeners = new Set<(owner?: ListeningOwner) => void>();
   const changed = (owner?: ListeningOwner) =>
     listeners.forEach((notify) => notify(owner));
+  const recording = storage && new DecisionRecorder(storage, changed, provider);
   function liveContext(ids: readonly string[]) {
     return ids
       .map((id) => {
@@ -133,6 +229,7 @@ export function createDecisionAgents(
       configuration: structuredClone(configuration),
       agentId,
       version,
+      playbackEnabled: true,
       granted: false,
       status: "waiting",
       playing: null,
@@ -152,11 +249,11 @@ export function createDecisionAgents(
           version: view.version,
           ...values,
         });
-        if (!lifetime.signal.aborted)
-          changed(event === "yielded" ? owner : undefined);
+        if (!lifetime.signal.aborted) changed();
       },
       provider,
       liveContext,
+      recording,
     );
     const item: Instance = { owner, view, lifetime, evaluator };
     instances.set(agentId, item);
@@ -208,6 +305,60 @@ export function createDecisionAgents(
       reasons.push("Waiting for fresh evidence");
     view.readiness = reasons;
     return view;
+  }
+  async function resume(item: Instance) {
+    const { view, owner } = item;
+    if (inspectBindings && view.configuration.track) {
+      const token = Symbol();
+      item.restoring = token;
+      const version = view.version;
+      const current = () =>
+        !item.lifetime.signal.aborted &&
+        item.restoring === token &&
+        view.version === version;
+      record("restore-started", { agentId: view.agentId, version });
+      try {
+        const bindings = await inspectBindings(
+          contextFor(item),
+          view.configuration,
+        );
+        const identity = await live.getLiveIdentity();
+        if (!current()) return;
+        if (identity.liveSetId !== owner.liveSetId)
+          throw new Error("Live Set changed");
+        const next = restoredBank(view.configuration, bindings);
+        if (next) {
+          validatePolicy(next);
+          cancel(item, "Restored wiring");
+          view.granted = false;
+          view.configuration = next;
+          view.version++;
+          view.queued = view.playing = null;
+          changed(owner);
+        }
+        record("restore-completed", {
+          agentId: view.agentId,
+          version: view.version,
+          rebound: !!next,
+        });
+      } catch (error) {
+        if (!current()) return;
+        cancel(
+          item,
+          error instanceof Error ? error.message : String(error),
+          "blocked",
+        );
+        record("restore-failed", {
+          agentId: view.agentId,
+          reason: view.reason,
+        });
+        changed();
+        return;
+      } finally {
+        if (item.restoring === token) delete item.restoring;
+      }
+    }
+    await wire(item);
   }
   async function wire(item: Instance, previous?: DecisionConfiguration) {
     const { view } = item;
@@ -365,6 +516,15 @@ export function createDecisionAgents(
   ): Promise<DecisionResult> {
     context.signal?.throwIfAborted();
     context.sessionSignal?.throwIfAborted();
+    if (
+      request.action === "inspect-decision-recording" ||
+      request.action === "replay-decisions" ||
+      request.action === "compare-decisions"
+    ) {
+      if (!recording) throw new Error("Session recording storage unavailable");
+      const review = await recording.review(owner, request, context);
+      return { agents: [], availableEvents: [], review };
+    }
     const availableEvents =
       events()
         ?.listStates()
@@ -458,12 +618,14 @@ export function createDecisionAgents(
         lookup(owner, request);
         checkTarget(item);
         cancel(item, "Launch permission granted");
+        view.playbackEnabled = true;
         view.granted = true;
         view.version++;
         break;
       }
       case "revoke-decision-agent-actions":
         cancel(item, "Launch permission revoked");
+        view.playbackEnabled = false;
         view.granted = false;
         view.version++;
         break;
@@ -488,6 +650,7 @@ export function createDecisionAgents(
   }
   return {
     execute,
+    recording,
     authorize,
     subscribe(notify: (owner?: ListeningOwner) => void) {
       listeners.add(notify);
@@ -501,20 +664,41 @@ export function createDecisionAgents(
         id: string;
         version: number;
         configuration: DecisionConfiguration;
+        playbackEnabled: boolean;
+        approvedLiveSetId?: string | undefined;
       },
     ) {
       if (instances.has(saved.id)) return;
       const item = create(owner, saved.configuration, saved.id, saved.version);
+      item.view.playbackEnabled = saved.playbackEnabled;
+      if (
+        item.view.playbackEnabled &&
+        saved.approvedLiveSetId === owner.liveSetId
+      ) {
+        try {
+          checkTarget(item);
+          item.view.granted = true;
+        } catch (error) {
+          record("restore-playback-failed", {
+            agentId: saved.id,
+            reason: String(error),
+          });
+        }
+      }
       warm(item);
-      void wire(item);
+      void resume(item);
     },
     reconnect() {
       for (const item of instances.values())
-        if (["reconnecting", "blocked"].includes(item.view.status))
-          void wire(item);
+        if (
+          item.restoring ||
+          ["reconnecting", "blocked"].includes(item.view.status)
+        )
+          void resume(item);
     },
     disconnect() {
       for (const item of instances.values()) {
+        delete item.restoring;
         if (
           !item.view.configuration.wires.some((w) => w.enabled) &&
           !item.view.granted &&
@@ -525,10 +709,6 @@ export function createDecisionAgents(
         cancel(item, "Live disconnected", "reconnecting");
         item.unsubscribe?.();
         delete item.unsubscribe;
-        if (item.view.granted) {
-          item.view.granted = false;
-          item.view.version++;
-        }
         item.view.queued = item.view.playing = null;
       }
       changed();
@@ -546,6 +726,7 @@ export function createDecisionAgents(
       liveSetId: string | undefined,
       agents: readonly string[],
     ) {
+      recording?.bind(sessionId);
       for (const item of instances.values())
         if (
           item.owner.sessionId !== sessionId ||
@@ -560,6 +741,8 @@ export function createDecisionAgents(
           );
     },
     onBar(...args: Parameters<Evaluator["onBar"]>) {
+      if (recording?.active)
+        recording.observe(args[0], args[1], args[2], instances.values());
       for (const item of instances.values()) item.evaluator.onBar(...args);
     },
     interrupt(reason: string, listenerId?: string, failed = false) {
@@ -576,10 +759,6 @@ export function createDecisionAgents(
           )
             continue;
           cancel(item, reason, failed ? "blocked" : "waiting");
-          if (failed && item.view.granted) {
-            item.view.granted = false;
-            item.view.version++;
-          }
         }
       changed();
     },

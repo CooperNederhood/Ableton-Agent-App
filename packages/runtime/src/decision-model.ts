@@ -7,11 +7,12 @@ import type {
   DecisionConfiguration,
   DecisionMonitor,
 } from "@ableton-agent/agent-config/schemas";
-import type {
-  MonitoringBarFeatures,
-  MonitoringBarReport,
-} from "./monitoring-stream.js";
-import { formatStateProjection } from "./state-projection.js";
+import type { MonitoringBarReport } from "./monitoring-stream.js";
+import {
+  formatStateProjection,
+  type ProjectionEvidence,
+  type ProjectionFeatures,
+} from "./state-projection.js";
 
 type Policy = DecisionMonitor;
 type Input = Policy["inputs"][number];
@@ -227,7 +228,10 @@ export function intensityCue(
   return `attacks ${count ?? "?"} ${grid ?? "?"}; mean RMS ${level === undefined ? "?" : Number(level.toPrecision(4))}; intensity match: ${role ?? "none"}`;
 }
 
-function project(input: Input, feature: ListeningFeature) {
+function project(
+  input: Input,
+  feature: Pick<ListeningFeature, "type" | "values">,
+) {
   const width = listeningFeatureDefinition(input.feature).dimensions;
   const selected = columns(input);
   if (input.format === "values")
@@ -265,10 +269,10 @@ export function decisionState(
     | "intensity"
     | "historyBars"
   >,
-  latest: MonitoringBarReport,
+  latest: ProjectionEvidence,
   playing: string | null,
   dwell: number,
-  episodes: MonitoringBarReport["episodes"],
+  episodes: readonly DecisionEpisode[],
   contextOnly = false,
 ) {
   const { recent, reference } = latest.memory;
@@ -343,7 +347,7 @@ export function decisionState(
       );
       continue;
     }
-    const read = (bar?: MonitoringBarFeatures) => {
+    const read = (bar?: ProjectionFeatures) => {
       const feature = bar?.features.find((f) => f.type === input.feature);
       return feature ? project(input, feature) : undefined;
     };
@@ -376,6 +380,56 @@ export function decisionState(
   if (policy.intensity)
     state.push(intensityCue(policy.intensity, latest.measured?.features ?? []));
   return state.join("\n");
+}
+
+type DecisionEpisode = {
+  kind: MonitoringBarReport["episodes"][number]["kind"];
+  bar?: number | null;
+  startBar?: number;
+};
+export type DecisionContext = {
+  playing: string | null;
+  held: number;
+  trigger: string;
+  fromMonitor: boolean;
+  eventContext: string;
+  sources: {
+    listenerId: string;
+    age: number;
+    episodes: readonly DecisionEpisode[];
+  }[];
+};
+
+export function buildDecisionRequest(
+  scope: DecisionConfiguration,
+  context: DecisionContext,
+  evidence: ReadonlyMap<string, ProjectionEvidence>,
+) {
+  const { playing, held, trigger, fromMonitor, eventContext, sources } =
+    context;
+  const parts = monitors(scope).map((w) => {
+    const latest = evidence.get(w.listenerId);
+    const source = sources.find((s) => s.listenerId === w.listenerId);
+    if (!latest?.measured || !source) return `Monitor ${w.listenerId}: unknown`;
+    const { age, episodes } = source;
+    const text = decisionState(
+      w,
+      latest,
+      playing,
+      held,
+      episodes,
+      !fromMonitor || w.listenerId !== trigger,
+    );
+    return sources.length > 1 || age || !fromMonitor
+      ? `Monitor ${w.listenerId} (${age} ${age === 1 ? "bar" : "bars"} old): ${text}`
+      : text;
+  });
+  if (!fromMonitor)
+    parts.unshift(
+      `Live event ${trigger}; current clip ${playing ?? "none"}; held ${held}`,
+    );
+  if (eventContext) parts.push(eventContext);
+  return decisionRequest(scope, scope.policy, parts.join("\n"));
 }
 
 export function decisionRequest(

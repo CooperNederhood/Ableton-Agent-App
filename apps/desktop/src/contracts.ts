@@ -824,6 +824,14 @@ export const desktopMonitorsStateSchema = z.object({
 export type DesktopMonitorsState = z.infer<typeof desktopMonitorsStateSchema>;
 
 export const desktopEventsStateSchema = z.object({
+  recording: z
+    .strictObject({
+      active: z.boolean(),
+      pending: z.boolean(),
+      take: z.number().int().positive().optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
   decisions: z
     .array(
       z.object({
@@ -1220,8 +1228,9 @@ const forkedAgentHistoryMessageSchema = z.object({
 const storedDecisionAgent = z.strictObject({
   id: z.string().uuid(),
   version: z.number().int().positive(),
+  playbackEnabled: z.boolean().default(true),
+  approvedLiveSetId: z.string().min(1).optional(),
   // Retired policy fields must not invalidate the entire saved session list.
-  // Live operations remain strict and playback grants are never persisted.
   configuration: decisionConfigurationSchema.extend({
     policy: decisionConfigurationSchema.shape.policy.strip(),
   }),
@@ -2810,6 +2819,13 @@ const appIpcSchemas = {
       ),
     response: desktopAgentEventListenerSchema,
   },
+  "events:record-decisions": {
+    request: z.strictObject({
+      sessionId: z.string().min(1),
+      active: z.boolean(),
+    }),
+    response: desktopEventsStateSchema,
+  },
   "events:decision": {
     request: z.strictObject({
       agentInstanceId: z.string().uuid(),
@@ -3188,6 +3204,10 @@ export interface DesktopApi {
   };
   events: {
     list(): Promise<DesktopEventsState>;
+    recordDecisions(
+      sessionId: string,
+      active: boolean,
+    ): Promise<DesktopEventsState>;
     decision(
       agentInstanceId: string,
       operation: DecisionOperation,

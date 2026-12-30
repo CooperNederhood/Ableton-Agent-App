@@ -4715,7 +4715,48 @@
                 ],
                 "additionalProperties": false
               },
-              "quantized": { "default": true, "type": "boolean" }
+              "quantized": { "default": true, "type": "boolean" },
+              "jam": {
+                "type": "object",
+                "properties": {
+                  "targetBeat": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "multipleOf": 4
+                  },
+                  "notBeforeBeat": { "type": "number", "minimum": 0 },
+                  "requireSilence": { "type": "boolean" },
+                  "liveSetId": { "type": "string", "minLength": 1 },
+                  "playingSlotIndex": {
+                    "type": "integer",
+                    "minimum": -2,
+                    "maximum": 255
+                  },
+                  "tempo": { "type": "number", "exclusiveMinimum": 0 },
+                  "playing": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "clipName": { "type": "string", "minLength": 1 }
+                },
+                "required": [
+                  "targetBeat",
+                  "notBeforeBeat",
+                  "requireSilence",
+                  "liveSetId",
+                  "playingSlotIndex",
+                  "tempo",
+                  "playing",
+                  "clipName"
+                ],
+                "additionalProperties": false
+              }
             },
             "required": ["action", "target", "quantized"],
             "additionalProperties": false
@@ -36194,6 +36235,8 @@
                 "exclusiveMinimum": 0,
                 "multipleOf": 4
               },
+              "notBeforeBeat": { "type": "number", "minimum": 0 },
+              "requireSilence": { "type": "boolean" },
               "liveSetId": { "type": "string", "minLength": 1 },
               "playingSlotIndex": {
                 "type": "integer",
@@ -36215,6 +36258,8 @@
             },
             "required": [
               "targetBeat",
+              "notBeforeBeat",
+              "requireSilence",
               "liveSetId",
               "playingSlotIndex",
               "tempo",

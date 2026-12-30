@@ -73,6 +73,7 @@ directories with owner-only (`0700`) permissions.
         ├── live-set.json
         └── session-state/{app-session-id}/
             ├── session.json                    session manifest
+            ├── decision-recordings.sqlite      optional musical feedback takes
             ├── artifacts/plan.md               shared plan document
             ├── context/entity-context.sqlite   listening observations
             └── agents/  skills/  artifact-state/  memory/
@@ -129,6 +130,12 @@ To get a session's folder, you must pass all three IDs as a
 `sessionId`) to `resolveNestedSessionStorage()`. A session ID alone is not
 enough. `relocateLiveSetStorage()` moves a Set's folder when it gets assigned
 to a project.
+
+**Record decisions** creates the SQLite file only on the first take. A worker
+batches observations and inferences outside the live callback. Closing a session
+keeps its takes; removing the session directory removes them. An interrupted
+take is incomplete, never resumed. The file contains no audio, transport log,
+chat or replay results. It is separate from Desktop History.
 
 ## Scoped agents and skills
 

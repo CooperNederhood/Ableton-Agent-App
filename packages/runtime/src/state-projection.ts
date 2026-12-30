@@ -2,6 +2,7 @@ import {
   listeningChannelIndices,
   listeningFeatureDefinition,
   type ListeningFeatureType,
+  type ListeningFeature,
 } from "@ableton-agent/protocol";
 import {
   projectionLabels,
@@ -11,14 +12,40 @@ import {
 } from "@ableton-agent/agent-config/schemas";
 import type {
   MonitoringBarReport,
-  MonitoringBarFeatures,
+  MonitoringSnapshot,
 } from "./monitoring-stream.js";
+
+export type ProjectionFeatures = {
+  features: readonly (Pick<ListeningFeature, "type" | "values"> & {
+    grid?: { cells: { length: number } } | null | undefined;
+  })[];
+};
+type ProjectionBar = { bar: number; features: ProjectionFeatures };
+export interface ProjectionEvidence {
+  listenerId: string;
+  bar: number;
+  measured?: ProjectionFeatures;
+  episodes: readonly Pick<MonitoringBarReport["episodes"][number], "kind">[];
+  snapshot: Pick<
+    MonitoringSnapshot,
+    "projection" | "state" | "periodBars" | "patternVersion" | "lastDistance"
+  >;
+  memory: {
+    recent: readonly ProjectionBar[];
+    reference: {
+      phase: number;
+      periodBars: number;
+      patternVersion: number;
+      expected: ProjectionBar;
+    } | null;
+  };
+}
 
 const show = (v: number | null | undefined) =>
   v == null ? "?" : String(Number(v.toPrecision(4)));
 const steps = { beat: 4, eighth: 2, sixteenth: 1 };
 
-function positions(bar: MonitoringBarFeatures) {
+function positions(bar: ProjectionFeatures) {
   const values = bar.features.find(
     (f) => f.type === "attack-activity-grid/v1",
   )?.values;
@@ -37,7 +64,7 @@ function positions(bar: MonitoringBarFeatures) {
 }
 
 function measurement(
-  report: MonitoringBarReport,
+  report: ProjectionEvidence,
   row: ProjectionRow,
   type: ListeningFeatureType,
 ) {
@@ -130,7 +157,7 @@ function measurement(
 
 /** One rendering for the wire preview and both agent types. No prompt-specific judgments. */
 export function formatStateProjection(
-  report: MonitoringBarReport,
+  report: ProjectionEvidence,
   rows: StateProjection,
 ) {
   const { pattern, quality } = report.snapshot.projection;

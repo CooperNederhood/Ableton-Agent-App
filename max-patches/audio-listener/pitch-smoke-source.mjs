@@ -3,7 +3,13 @@ import { FLUCOMA_DEPENDENCY_DIRECTORY } from "../../packages/shared/dist/flucoma
 const wire = (source, outlet, destination, inlet = 0) => ({
   patchline: { source: [source, outlet], destination: [destination, inlet] },
 });
-export function appendPitchSmokeGraph(document, inputId, runtimeId, guardId) {
+export function appendPitchSmokeGraph(
+  document,
+  inputId,
+  runtimeId,
+  guardId,
+  [controlId, outlet] = [runtimeId, 0],
+) {
   const patcher = document.patcher;
   if (patcher.boxes.some(({ box }) => box.id === "pitch-smoke"))
     throw new Error("duplicate_pitch_smoke_graph");
@@ -98,7 +104,7 @@ export function appendPitchSmokeGraph(document, inputId, runtimeId, guardId) {
   patcher.lines.push(
     wire(inputId, 0, "pitch-smoke", 0),
     wire(inputId, 1, "pitch-smoke", 1),
-    wire(runtimeId, 0, "pitch-smoke-control"),
+    wire(controlId, outlet, "pitch-smoke-control"),
     wire("pitch-smoke-control", 0, "pitch-smoke", 2),
     wire("pitch-smoke", 0, "pitch-smoke-output"),
     wire("pitch-smoke-output", 0, runtimeId),

@@ -513,6 +513,9 @@ export function appendNativeRuntimeGraph(
     ["clock_sink", "snapshot~ 100", 1, 1],
     ["analysis_sink", "snapshot~ 100", 1, 1],
     ["control", "route native_control", 1, 2],
+    ...(nativeVersion === 5
+      ? [["lifecycle", "routepass begin release stop", 1, 4]]
+      : []),
   ];
   for (const [index, [name, text, inlets, outlets]] of specs.entries()) {
     const id = `scoped-native-${name}`;
@@ -530,12 +533,14 @@ export function appendNativeRuntimeGraph(
     patcher.lines.push({
       patchline: {
         ...route.patchline,
-        source: ["scoped-native-control", 1],
+        source: [
+          nativeVersion === 5 ? "pitch-smoke-control" : "scoped-native-control",
+          1,
+        ],
       },
     });
   patcher.lines.push(
     wire(runtime.id, 0, "scoped-native-control"),
-    wire("scoped-native-control", 0, "scoped-native-clock"),
     wire("scoped-native-control", 0, "scoped-native-analysis"),
     wire(input.id, 0, "scoped-native-analysis", 1),
     wire(input.id, 1, "scoped-native-analysis", 2),
@@ -544,29 +549,66 @@ export function appendNativeRuntimeGraph(
     wire("scoped-native-analysis", 0, "scoped-native-analysis_sink"),
     wire("scoped-native-clock", 1, runtime.id),
     wire("scoped-native-analysis", 1, runtime.id),
-    wire("scoped-native-control", 0, guard.id),
-    wire(guard.id, 2, "scoped-native-clock"),
     wire(guard.id, 2, "scoped-native-analysis"),
   );
+  if (nativeVersion === 5) {
+    // Only lifecycle commands belong to the clock and watchdog. The clock
+    // releases by generation; it does not implement the guard's stop selector.
+    add(result, "clockRelease", "prepend release", 1);
+    box(result, "clockRelease").patching_rect = [320, bottom + 275, 120, 22];
+    patcher.lines.push(
+      wire("scoped-native-control", 0, "scoped-native-lifecycle"),
+      wire("scoped-native-lifecycle", 2, guard.id),
+      wire("flatness-smoke-guard-route", 0, "clockRelease"),
+      wire("clockRelease", 0, "scoped-native-clock"),
+    );
+    for (const outlet of [0, 1]) {
+      patcher.lines.push(
+        wire("scoped-native-lifecycle", outlet, "scoped-native-clock"),
+        wire("scoped-native-lifecycle", outlet, guard.id),
+      );
+    }
+  } else {
+    patcher.lines.push(
+      wire("scoped-native-control", 0, "scoped-native-clock"),
+      wire("scoped-native-control", 0, guard.id),
+      wire(guard.id, 2, "scoped-native-clock"),
+    );
+  }
   for (const { patchline } of patcher.lines) {
+    if (
+      patchline.source[0] === "scoped-native-lifecycle" &&
+      patchline.source[1] < 2
+    )
+      patchline.order = patchline.destination[0] === guard.id ? 1 : 0;
     if (
       patchline.source[0] === "scoped-native-control" &&
       patchline.source[1] === 0
     )
-      patchline.order =
-        patchline.destination[0] === "scoped-native-clock"
-          ? 0
-          : patchline.destination[0] === "scoped-native-analysis"
-            ? 1
-            : 2;
+      patchline.order = [
+        "scoped-native-clock",
+        "scoped-native-lifecycle",
+      ].includes(patchline.destination[0])
+        ? 0
+        : patchline.destination[0] === "scoped-native-analysis"
+          ? 1
+          : 2;
   }
   if (Array.isArray(patcher.rect))
-    patcher.rect[3] = Math.max(patcher.rect[3], bottom + 300);
-  if (nativeVersion === 5)
-    appendFlatnessSmokeGraph(result, input.id, runtime.id, guard.id);
-  if (nativeVersion === 5)
-    appendPitchSmokeGraph(result, input.id, runtime.id, guard.id);
+    patcher.rect[3] = Math.max(
+      patcher.rect[3],
+      bottom + (nativeVersion === 5 ? 330 : 300),
+    );
   if (nativeVersion === 5) {
+    // Consume smoke selectors before the adapter forwards leftovers to the guard.
+    appendFlatnessSmokeGraph(result, input.id, runtime.id, guard.id, [
+      "scoped-native-control",
+      1,
+    ]);
+    appendPitchSmokeGraph(result, input.id, runtime.id, guard.id, [
+      "flatness-smoke-control",
+      1,
+    ]);
     add(result, "melControlRoute", "route mel_native_control", 1, 2);
     box(result, "melControlRoute").patching_rect = [10, 350, 220, 22];
     const control = patcher.lines.find(

@@ -845,10 +845,11 @@ describe("desktop component interactions", () => {
 
   it("routes shared monitor wires, live edits and permission changes by decision ID and revision", async () => {
     const previous = window.desktop;
+    const recordDecisions = vi.fn<DesktopApi["events"]["recordDecisions"]>();
     const decision = vi.fn<DesktopApi["events"]["decision"]>();
     window.desktop = {
       ...desktopApi(),
-      events: { ...desktopApi().events, decision },
+      events: { ...desktopApi().events, decision, recordDecisions },
       monitors: {
         ...desktopApi().monitors,
         inspect: vi.fn().mockResolvedValue({}),
@@ -942,6 +943,7 @@ describe("desktop component interactions", () => {
       status: "waiting" as const,
       version: 1,
       granted: false,
+      playbackEnabled: true,
       playing: null,
       queued: null,
       skippedBars: 0,
@@ -987,6 +989,20 @@ describe("desktop component interactions", () => {
       return { agents: [current], availableEvents: [] };
     });
     try {
+      state.events.recording = { active: false, pending: false };
+      recordDecisions.mockResolvedValue(state.events);
+      await render();
+      await click(container, "Record decisions");
+      expect(recordDecisions).toHaveBeenCalledWith(state.activeSessionId, true);
+      state.events.recording = { active: true, pending: false, take: 2 };
+      await render();
+      expect(container.textContent).toContain("Take 2");
+      await click(container, "Stop recording");
+      expect(recordDecisions).toHaveBeenLastCalledWith(
+        state.activeSessionId,
+        false,
+      );
+      expect(decision).not.toHaveBeenCalled();
       await render();
       await click(container, "Add decision agent…");
       expect(button(container, "Create decision agent").disabled).toBe(true);
@@ -1233,6 +1249,7 @@ describe("desktop component interactions", () => {
         button(inspector(), "Context only").getAttribute("aria-pressed"),
       ).toBe("true");
       await clickAria(container, "Edit Bass");
+      expect(permission().checked).toBe(true);
       expect(container.textContent).not.toContain("Permission:");
       expect(container.textContent).toContain("Waiting for input");
       await clickAria(container, "Edit Pocket");
@@ -1269,7 +1286,9 @@ describe("desktop component interactions", () => {
         },
       });
       decision.mockResolvedValueOnce({
-        agents: [{ ...agent, version: 4, granted: false }],
+        agents: [
+          { ...agent, version: 4, granted: false, playbackEnabled: false },
+        ],
         availableEvents: [],
       });
       await act(async () => permission().click());
@@ -1279,6 +1298,7 @@ describe("desktop component interactions", () => {
         agentId: agent.agentId,
         expectedVersion: 3,
       });
+      expect(permission().checked).toBe(false);
       decision.mockResolvedValueOnce({
         agents: [{ ...agent, version: 5, granted: true }],
         availableEvents: [],

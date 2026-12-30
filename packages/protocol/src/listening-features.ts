@@ -17,7 +17,9 @@ type Columns = readonly (number | null)[];
 type ListeningRow = Readonly<Record<string, Columns>>;
 
 /** One mean per native column, never averaging channels or filling missing cells. */
-export function listeningColumnMeans(feature: ListeningFeature): Columns {
+export function listeningColumnMeans(
+  feature: Pick<ListeningFeature, "type" | "values">,
+): Columns {
   const width = listeningFeatureDefinition(feature.type).dimensions;
   const values = feature.values;
   return Array.from({ length: width }, (_, column) => {

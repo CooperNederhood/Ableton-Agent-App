@@ -1311,6 +1311,53 @@ for (const action of [
   }
 }
 
+test("records separate decision takes from Wiring without Live", async () => {
+  const { application, profile } = await launchIsolatedDesktop(
+    {},
+    undefined,
+    seedListeningContext,
+  );
+  try {
+    const window = await application.firstWindow();
+    await expect(
+      window.getByRole("combobox", { name: "Active Agent", exact: true }),
+    ).toBeEnabled({ timeout: 30000 });
+    await openView(window, "Wiring");
+    await window.getByRole("button", { name: "Add decision agent…" }).click();
+    const panel = window.locator(".decision-panel");
+    await panel.getByLabel("Name", { exact: true }).fill("Pulse");
+    await panel.getByLabel("Local model").selectOption("tev1:4b");
+    await panel.getByLabel("Standing instructions").fill("Follow the bass.");
+    await panel.getByRole("button", { name: "Create decision agent" }).click();
+    const playback = panel.getByLabel("Allow clip launches and stops in Live");
+    await expect(playback).toBeChecked();
+    const record = window.getByRole("button", {
+      name: "Record decisions",
+      exact: true,
+    });
+    await record.click();
+    await expect(window.getByText("Take 1", { exact: true })).toBeVisible();
+    await expect(playback).toBeChecked();
+    await playback.scrollIntoViewIfNeeded();
+    await window.screenshot({ path: test.info().outputPath("wiring.png") });
+    await window
+      .getByRole("button", { name: "Stop recording", exact: true })
+      .click();
+    await expect(playback).toBeChecked();
+    await playback.uncheck();
+    await panel.getByRole("button", { name: "Save changes" }).click();
+    await expect(
+      panel.getByRole("button", { name: "Save changes" }),
+    ).toHaveCount(0);
+    await record.click();
+    await expect(window.getByText("Take 2", { exact: true })).toBeVisible();
+    await expect(playback).not.toBeChecked();
+  } finally {
+    await application.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test("reopens the current stream context through typed IPC after restart", async () => {
   const launched = await launchIsolatedDesktop(
     {},

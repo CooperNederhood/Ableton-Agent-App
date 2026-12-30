@@ -224,6 +224,11 @@ it does not rediscover devices or refresh the whole session on each bar.
 
 ### Decision agents
 
+**Record decisions** in Wiring starts a new [feedback take](listening.md#review-a-performance)
+for all decision agents in this session. It starts off, does not arm monitors or
+grant playback permission, and stops when you leave the session. A recording
+failure ends only the take, not the performance.
+
 To create a [Type 1 decision agent](listening.md#decision-agents), enter a name,
 choose a local model and write standing instructions. You can edit all three later.
 Drag a Monitor or Live Event onto its card. The first wire defaults to
@@ -244,9 +249,8 @@ its own memory, even on the same track. Choosing more inputs does not create
 more captures. A Live Event can trigger a decision without a Monitor.
 The agent uses the latest completed evidence available for that boundary,
 labels older bars and reports unavailable context as unknown.
-The controlling agent's session stores named definitions and wires, not
-decisions or permissions. Reopening restores the wires but never starts
-playback or authorizes a launch.
+The controlling agent's session stores definitions, wires and playback
+approval for the same Set. Reopening never starts transport or recording.
 
 ### Graph controls
 

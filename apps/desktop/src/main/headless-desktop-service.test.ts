@@ -691,6 +691,7 @@ describe("desktop persistence stores", () => {
     });
     await mkdir(source.skillsDirectory, { recursive: true });
     await writeFile(join(source.skillsDirectory, "interview-me.md"), "Updated");
+    await writeFile(source.decisionRecordingsPath, "recording fixture");
 
     await store.save([
       {
@@ -708,6 +709,9 @@ describe("desktop persistence stores", () => {
     await expect(
       readFile(join(destination.skillsDirectory, "interview-me.md"), "utf8"),
     ).resolves.toBe("Updated");
+    await expect(
+      readFile(destination.decisionRecordingsPath, "utf8"),
+    ).resolves.toBe("recording fixture");
     await expect(
       readFile(join(source.skillsDirectory, "interview-me.md"), "utf8"),
     ).rejects.toMatchObject({ code: "ENOENT" });

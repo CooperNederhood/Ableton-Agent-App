@@ -1863,6 +1863,8 @@ export const launchSessionClipParamsSchema = sessionClipTargetSchema.extend({
   jam: z
     .strictObject({
       targetBeat: z.number().positive().multipleOf(4),
+      notBeforeBeat: z.number().nonnegative(),
+      requireSilence: z.boolean(),
       liveSetId: z.string().min(1),
       playingSlotIndex: z.number().int().min(-2).max(255),
       tempo: z.number().positive(),

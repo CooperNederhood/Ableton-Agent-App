@@ -11,6 +11,7 @@ import {
 } from "@ableton-agent/application";
 import {
   SqliteMcQuizStore,
+  decisionRecordingStore,
   type McQuizStore,
 } from "@ableton-agent/project-state";
 import {
@@ -871,9 +872,10 @@ export async function createDesktopComposition(
           },
         });
   if (contextManager !== undefined) {
-    sessionStore.setSessionContextTransitionHandler(
-      contextManager.prepareSessionTransition,
-    );
+    sessionStore.setSessionContextTransitionHandler(async (...args) => {
+      await listeningHost?.monitors?.decisions?.recording?.stop();
+      return contextManager.prepareSessionTransition(...args);
+    });
   }
   const contextHost =
     contextManager === undefined
@@ -1113,6 +1115,24 @@ export async function createDesktopComposition(
             dependencies: Parameters<typeof createListeningRuntimeHost>[0],
           ) => {
             const host = createListeningRuntimeHost(dependencies, {
+              ...(storage && {
+                recordingStorage: {
+                  store: decisionRecordingStore,
+                  path: async (sessionId: string) => {
+                    const session =
+                      await serviceRef.current?.getSessionForContext(sessionId);
+                    if (!session)
+                      throw new Error("Recording session unavailable");
+                    return resolveNestedSessionStorage(storage, {
+                      sessionId,
+                      liveSetId: session.liveSetId,
+                      ...(session.liveProjectId !== undefined && {
+                        liveProjectId: session.liveProjectId,
+                      }),
+                    }).decisionRecordingsPath;
+                  },
+                },
+              }),
               createMetricStreamPublication:
                 createStorageMetricStreamPublication,
               independentMetricListeners:

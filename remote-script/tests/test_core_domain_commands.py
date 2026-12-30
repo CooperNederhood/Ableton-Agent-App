@@ -739,7 +739,7 @@ class CoreDomainCommandTests(unittest.TestCase):
         params = {
             "action": "stop-clips", "target": target(self.tracks()[0]),
             "quantized": True,
-            "jam": {"tempo": song.tempo, "targetBeat": 8,
+            "jam": {"tempo": song.tempo, "targetBeat": 8, "requireSilence": False, "notBeforeBeat": 4,
                     "playing": self._clip_reference(clip), "clipName": clip.name,
                     "playingSlotIndex": 0, "liveSetId": build_live_identity(song)["liveSetId"]},
         }
@@ -760,6 +760,12 @@ class CoreDomainCommandTests(unittest.TestCase):
             self.assertTrue(result["ok"], result)
             track.stop_all_clips.assert_called_once_with(True)
             self.assertEqual(track.playing_slot_index, -1)
+            track.playing_slot_index = 0
+            track.arrangement_clips = [object()]
+            track.stop_all_clips.side_effect = lambda quantized: setattr(track, "playing_slot_index", -2)
+            result = self.execute("tracks.mutate", params)
+            self.assertFalse(result["ok"])
+            self.assertIn("Arrangement playback after track stop", str(result))
 
     def test_track_stop_waits_for_next_tick_without_repeating_mutation(self):
         regular = self.tracks()[0]

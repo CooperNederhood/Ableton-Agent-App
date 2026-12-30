@@ -12,12 +12,16 @@ import type {
 import type { MonitoringPassPlan } from "./monitoring-controller.js";
 import type { MonitoringBarReport } from "./monitoring-stream.js";
 import {
+  buildDecisionRequest,
   decisionRequest,
-  decisionState,
+  type DecisionContext,
   monitors,
   ollamaDecisionProvider,
   type DecisionProvider,
 } from "./decision-model.js";
+import type { DecisionRecorder } from "./decision-recording.js";
+import type { LiveEventBridge } from "./live-event-runtime.js";
+import type { InspectSessionListeningSourceResult } from "@ableton-agent/protocol";
 
 type Clip = DecisionConfiguration["clips"][number];
 type Decision = DecisionView["decisions"][number];
@@ -32,6 +36,7 @@ type Frame = {
   wire?: DecisionMonitor;
   eventContext?: string;
   evidence?: Map<string, MonitoringBarReport>;
+  source?: InspectSessionListeningSourceResult;
 };
 type Evaluation = {
   abort: AbortController;
@@ -43,6 +48,10 @@ type Evaluation = {
   pass?: string;
   lastChange: number;
   busy: boolean;
+  dispatching?: boolean;
+  watching?: boolean;
+  revision: number;
+  anchor?: { source: InspectSessionListeningSourceResult; at: number };
   pending?: Frame;
 };
 const message = (error: unknown) =>
@@ -56,12 +65,19 @@ export function createDecisionEvaluator(
     | "launchSessionClip"
     | "executeTracksOperation"
     | "inspectMidiNotes"
-  >,
+  > &
+    Partial<
+      Pick<
+        LiveEventBridge,
+        "subscribeLiveEvent" | "unsubscribeLiveEvent" | "subscribeLiveEvents"
+      >
+    >,
   view: DecisionView,
   owner: ListeningOwner,
   record: (event: string, values: Record<string, unknown>) => void,
   provider: DecisionProvider = ollamaDecisionProvider,
   liveContext?: (ids: readonly string[]) => string,
+  recorder?: DecisionRecorder,
 ) {
   const fresh = (): Evaluation => ({
     abort: new AbortController(),
@@ -69,8 +85,65 @@ export function createDecisionEvaluator(
     events: new Map(),
     lastChange: 0,
     busy: false,
+    revision: 0,
   });
   let current = fresh();
+  function watchPlayback(
+    run: Evaluation,
+    track: NonNullable<DecisionConfiguration["track"]>,
+  ) {
+    if (
+      run.watching !== undefined ||
+      !live.subscribeLiveEvent ||
+      !live.unsubscribeLiveEvent ||
+      !live.subscribeLiveEvents
+    )
+      return;
+    run.watching = false;
+    const kinds = [
+      "track.playing_clip_changed",
+      "track.triggered_clip_changed",
+    ] as const;
+    const ids = kinds.map(() => `live-event.${randomUUID()}`);
+    let invalidated = false;
+    const detach = live.subscribeLiveEvents(({ event, payload }) => {
+      if (!ids.includes(payload.eventId)) return;
+      run.revision++;
+      delete run.anchor;
+      if (event === "live_event.invalidated") {
+        invalidated = true;
+        run.watching = false;
+        record("watch-invalidated", { reason: payload.reason });
+      }
+    });
+    run.abort.signal.addEventListener(
+      "abort",
+      () => {
+        detach();
+        for (const id of ids)
+          void live.unsubscribeLiveEvent!(id).catch((error: unknown) =>
+            record("unsubscribe-failed", { reason: message(error) }),
+          );
+      },
+      { once: true },
+    );
+    void Promise.all(
+      kinds.map((kind, index) =>
+        live.subscribeLiveEvent!({
+          ...track,
+          kind,
+          eventId: ids[index]!,
+          liveSetId: owner.liveSetId,
+        }),
+      ),
+    )
+      .then(() => {
+        run.watching = !invalidated;
+      })
+      .catch((error: unknown) => {
+        record("watch-failed", { reason: message(error) });
+      });
+  }
   function interrupt(
     reason: string,
     status: DecisionView["status"] = "waiting",
@@ -89,12 +162,10 @@ export function createDecisionEvaluator(
       skippedBars: ++view.skippedBars,
     });
   }
-  function yieldControl(reason: string) {
+  function yieldControl(reason: string, details?: Record<string, unknown>) {
     if (view.granted) {
-      view.granted = false;
-      view.version++;
       view.reason = reason;
-      record("yielded", { reason });
+      record("yielded", { reason, ...details });
     }
     view.queued = null;
   }
@@ -151,7 +222,7 @@ export function createDecisionEvaluator(
     return source;
   }
 
-  async function decide(run: Evaluation, report: Frame) {
+  async function decide(run: Evaluation, report: Frame, release: () => void) {
     let { sealedAt, tempo } = report;
     const { signal } = run.abort;
     const scope = view.configuration;
@@ -187,56 +258,73 @@ export function createDecisionEvaluator(
         "tracking";
     async function predict() {
       let start = performance.now();
+      let finish: ReturnType<DecisionRecorder["infer"]>;
       try {
         // Report bars actually held at the observation, not a future launch.
         const held = view.playing
           ? Math.max(0, report.boundaryBeat / 4 - run.lastChange)
           : 0;
-        const inputs = monitors(scope);
-        const parts = inputs.map((w) => {
-          const latest = report.evidence?.get(w.listenerId);
-          if (!latest?.measured) return `Monitor ${w.listenerId}: unknown`;
-          const age = (report.boundaryBeat - 4 - latest.songBeat) / 4;
-          const label = `Monitor ${w.listenerId} (${age} ${age === 1 ? "bar" : "bars"} old)`;
-          const text = decisionState(
-            w,
-            latest,
-            view.playing,
-            held,
-            run.events.get(w.listenerId) ?? latest.episodes,
-            w !== report.wire,
-          );
-          return inputs.length > 1 || age || !report.wire
-            ? `${label}: ${text}`
-            : text;
-        });
-        if (!report.wire)
-          parts.unshift(
-            `Live event ${report.trigger}; current clip ${view.playing ?? "none"}; held ${held}`,
-          );
-        if (report.eventContext) parts.push(report.eventContext);
-        row.input = parts.join("\n");
-        const request = decisionRequest(scope, policy, row.input);
+        const evidence =
+          report.evidence ?? new Map<string, MonitoringBarReport>();
+        const context: DecisionContext = {
+          playing: view.playing,
+          held,
+          trigger: report.trigger,
+          fromMonitor: !!report.wire,
+          eventContext: report.eventContext ?? "",
+          sources: monitors(scope).map(({ listenerId }) => {
+            const latest = evidence.get(listenerId);
+            return {
+              listenerId,
+              age: latest ? (report.boundaryBeat - 4 - latest.songBeat) / 4 : 0,
+              episodes: run.events.get(listenerId) ?? latest?.episodes ?? [],
+            };
+          }),
+        };
+        const request = buildDecisionRequest(scope, context, evidence);
+        row.input = request.state;
+        finish = recorder?.infer(
+          owner,
+          view,
+          run,
+          Math.round(report.boundaryBeat / 4),
+          request,
+          context,
+          evidence,
+        );
         start = performance.now();
         row.inferenceStartMs = Math.round(start - sealedAt);
         const result = await provider.decide(
           request,
           AbortSignal.any([signal, inference.signal]),
         );
+        finish?.(result);
         return {
           request,
           result,
           duration: Math.round(performance.now() - start),
         };
       } catch (error) {
+        finish?.({
+          error:
+            signal.aborted || inference.signal.aborted
+              ? "cancelled"
+              : message(error),
+        });
         return {
           error: message(error),
           duration: Math.round(performance.now() - start),
         };
       }
     }
+    const anchor =
+      report.wire && !view.queued && !run.dispatching ? run.anchor : undefined;
     try {
-      const reading = inspect(scope, scope.clips[0]!);
+      const revision = run.revision;
+      const watching = run.watching;
+      const reading =
+        report.source ?? anchor?.source ?? inspect(scope, scope.clips[0]!);
+      if (report.wire) watchPlayback(run, scope.track);
       // Coalesce synchronous bar bursts before spending a model call.
       await Promise.resolve();
       const playing = view.playing;
@@ -249,8 +337,21 @@ export function createDecisionEvaluator(
           report.boundaryBeat / 4 + 1 - run.lastChange >= policy.minDwellBars)
           ? predict()
           : undefined;
-      const { after, settings } = await reading;
+      const source = await reading;
+      const { settings } = source;
       row.inspectedAt = performance.now();
+      // Estimate only the scheduling clock. Live owns the actual fire window.
+      const after =
+        anchor && source.after.globalBeat !== null
+          ? {
+              ...source.after,
+              globalBeat: Math.max(
+                report.boundaryBeat,
+                source.after.globalBeat +
+                  ((row.inspectedAt - anchor.at) * tempo) / 60000,
+              ),
+            }
+          : source.after;
       if (
         !prediction &&
         !signal.aborted &&
@@ -271,6 +372,10 @@ export function createDecisionEvaluator(
         row.sealedAt = sealedAt;
       }
       if (stale()) return;
+      if (revision !== run.revision) {
+        row.outcome = "playback changed";
+        return;
+      }
       if (
         !after.transportPlaying ||
         after.globalBeat === null ||
@@ -282,8 +387,8 @@ export function createDecisionEvaluator(
       // Native records can arrive in bursts. Pick the boundary once, from Live,
       // independently of model completion; never roll a late answer forward.
       const nextBeat = 4 * (Math.floor(after.globalBeat / 4) + 1);
-      // Warm Tev1 took ~730 ms plus a bridge read and dispatch in Live.
       const msPerBeat = 60000 / tempo;
+      // Reserve the window before prediction, not from the completion time.
       const targetBeat = (row.targetBeat =
         (nextBeat - 0.25 - after.globalBeat) * msPerBeat < 1200
           ? nextBeat + 4
@@ -295,6 +400,14 @@ export function createDecisionEvaluator(
           c.sceneIndex === after.playingSlotIndex,
       );
       if (
+        run.dispatching &&
+        (after.firedSlotIndex !== -1 ||
+          (selected?.role ?? null) !== view.playing)
+      ) {
+        row.outcome = "confirmation pending";
+        return;
+      }
+      if (
         view.queued &&
         scope.clips.some(
           (c) =>
@@ -305,6 +418,7 @@ export function createDecisionEvaluator(
         return;
       }
       if (
+        after.targetRecording !== false ||
         (after.playingSlotIndex === -2 && !after.arrangementEmpty) ||
         after.playingSlotIndex === null ||
         (!selected &&
@@ -313,14 +427,18 @@ export function createDecisionEvaluator(
         (selected?.role ?? null) !== (view.queued ?? view.playing) ||
         after.firedSlotIndex !== -1
       ) {
-        yieldControl("Manual takeover or unconfirmed queue");
+        yieldControl("Playback changed or queue unconfirmed", {
+          expected: view.queued ?? view.playing,
+          observed: selected?.role ?? null,
+          playingSlotIndex: after.playingSlotIndex,
+          firedSlotIndex: after.firedSlotIndex,
+          targetRecording: after.targetRecording,
+          arrangementEmpty: after.arrangementEmpty,
+        });
         view.playing = selected?.role ?? null;
-        row.version = view.version;
-        if (prediction) {
-          run.events.clear();
-          row.outcome = "manual takeover";
-          return;
-        }
+        run.events.clear();
+        row.outcome = "playback changed";
+        return;
       }
       if (view.queued) {
         view.playing = view.queued;
@@ -330,6 +448,14 @@ export function createDecisionEvaluator(
           observedBeat: after.globalBeat,
         });
       }
+      if (
+        watching &&
+        !anchor &&
+        report.wire &&
+        !run.dispatching &&
+        revision === run.revision
+      )
+        run.anchor = { source, at: row.inspectedAt };
       if (!report.infer) {
         row.outcome = "readback";
         return;
@@ -358,6 +484,10 @@ export function createDecisionEvaluator(
       const answer = await (prediction ?? predict());
       row.inferenceMs = answer.duration;
       if (stale()) return;
+      if (run.revision !== revision) {
+        row.outcome = "playback changed";
+        return;
+      }
       run.events.clear();
       if (!answer.result) {
         row.outcome = `no decision: ${answer.error}`;
@@ -386,6 +516,10 @@ export function createDecisionEvaluator(
         row.outcome = "shadow";
         return;
       }
+      if (run.dispatching) {
+        row.outcome = "confirmation pending";
+        return;
+      }
       // The bar that opens a deferred launch window can arrive before Live
       // finishes readback. Keep that bar pending, not a veto on every launch.
       reserved = true;
@@ -394,55 +528,46 @@ export function createDecisionEvaluator(
         (performance.now() - row.inspectedAt);
       if (waitMs > 0) await sleep(Math.ceil(waitMs), undefined, { signal });
       if (stale() || !view.granted) return;
-      await verifySilence(scope, clip);
-      if (stale() || !view.granted) return;
-      const { after: now, settings: currentSettings } = await inspect(
-        scope,
-        clip,
-      );
-      if (stale() || !view.granted) return;
-      if (
-        !now.transportPlaying ||
-        currentSettings.tempoBpm !== tempo ||
-        now.targetRecording !== false ||
-        now.playingSlotIndex !== after.playingSlotIndex ||
-        now.firedSlotIndex !== -1 ||
-        now.selectedClipReference !== after.selectedClipReference
-      )
-        throw new Error("Playback changed before launch");
-      if (
-        now.globalBeat === null ||
-        now.globalBeat < after.globalBeat ||
-        now.globalBeat < targetBeat - 4 ||
-        now.globalBeat >= targetBeat - 0.25
-      ) {
+      if (run.revision !== revision) {
+        row.outcome = "playback changed";
+        return;
+      }
+      if (performance.now() - row.inspectedAt >= budget) {
         row.outcome = "missed window";
         return;
       }
-      row.dispatchBeat = now.globalBeat;
       row.dispatchAt = performance.now();
+      row.dispatchBeat =
+        after.globalBeat + (row.dispatchAt - row.inspectedAt) / msPerBeat;
       const jam = {
         targetBeat,
+        notBeforeBeat: Math.max(
+          report.boundaryBeat,
+          source.after.globalBeat ?? 0,
+        ),
+        requireSilence: clip.role === "silence",
         liveSetId: owner.liveSetId,
         playingSlotIndex: after.playingSlotIndex,
         tempo,
         playing: after.selectedClipReference,
         clipName: clip.expectedClipName,
       };
+      delete run.anchor;
+      run.dispatching = true;
+      // Release the inference lane, but never send a second unconfirmed action.
       if (stop) {
-        if (
-          !live.executeTracksOperation ||
-          currentSettings.globalQuantization !== 4
-        )
+        if (!live.executeTracksOperation)
           throw new Error(
             "Empty clip requires One Bar global quantization and track stop support",
           );
-        const stopped = await live.executeTracksOperation({
+        const confirmation = live.executeTracksOperation({
           action: "stop-clips",
           target: { kind: "regular", ...scope.track },
           quantized: true,
           jam,
         });
+        release();
+        const stopped = await confirmation;
         row.acceptedAt = performance.now();
         if (signal.aborted) return;
         if (
@@ -452,28 +577,19 @@ export function createDecisionEvaluator(
           stopped.result.after.index !== scope.track.index
         )
           throw new Error("Unconfirmed track stop");
-        const { after: readback } = await inspect(scope, clip);
-        if (signal.aborted) return;
-        if (
-          readback.selectedClipReference !== null ||
-          readback.firedSlotIndex !== -1 ||
-          !(
-            readback.playingSlotIndex === -1 ||
-            (readback.playingSlotIndex === -2 && readback.arrangementEmpty)
-          )
-        )
-          throw new Error("Unconfirmed track stop");
         run.lastChange = targetBeat / 4;
         view.playing = view.queued = null;
         row.outcome = "stopped";
         return;
       }
-      const launched = await live.launchSessionClip({
+      const confirmation = live.launchSessionClip({
         ...scope.track,
         sceneIndex: clip.sceneIndex,
         expectedClipReference: clip.expectedClipReference,
         jam,
       });
+      release();
+      const launched = await confirmation;
       row.acceptedAt = performance.now();
       if (signal.aborted) return;
       run.lastChange = targetBeat / 4;
@@ -517,6 +633,10 @@ export function createDecisionEvaluator(
       )
         yieldControl(row.outcome);
     } finally {
+      if (row.dispatchAt !== undefined) {
+        run.dispatching = false;
+        run.revision++;
+      }
       clearTimeout(deadline);
       inference.abort();
       if (stale() && row.dispatchBeat === undefined) {
@@ -525,10 +645,13 @@ export function createDecisionEvaluator(
           skip(report, "superseded");
       }
       row.elapsedMs = Math.round(performance.now() - sealedAt);
-      view.decisions = [...view.decisions.slice(-7), row];
+      view.decisions = [...view.decisions, row]
+        .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
+        .slice(-8);
       const { input, ...details } = row;
       record("decision", {
         ...details,
+        estimatedClock: !!anchor,
         inferenceRan: row.inferenceStartMs !== undefined,
         inputCharacters: input.length,
         features: monitors(scope).flatMap((w) => [
@@ -650,7 +773,8 @@ export function createDecisionEvaluator(
     if (run.readingEvent) return;
     run.readingEvent = true;
     void inspect(scope, scope.clips[0]!)
-      .then(({ after, settings }) => {
+      .then((source) => {
+        const { after, settings } = source;
         run.readingEvent = false;
         if (current !== run) return;
         if (
@@ -670,6 +794,7 @@ export function createDecisionEvaluator(
           bar: boundaryBeat / 4 + 1,
           boundaryBeat,
           tempo: settings.tempoBpm,
+          source,
           sealedAt,
           infer: true,
         });
@@ -708,19 +833,22 @@ export function createDecisionEvaluator(
       }
     });
     run.pending = frame;
-    if (run.busy) return;
+    drain(run);
+  }
+
+  function drain(run: Evaluation) {
+    if (run.busy || !run.pending || run.abort.signal.aborted) return;
+    const next = run.pending;
+    delete run.pending;
     run.busy = true;
-    void (async () => {
-      try {
-        while (run.pending && !run.abort.signal.aborted) {
-          const next = run.pending;
-          delete run.pending;
-          await decide(run, next);
-        }
-      } finally {
-        run.busy = false;
-      }
-    })();
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      run.busy = false;
+      drain(run);
+    }
+    void decide(run, next, release).finally(release);
   }
   return {
     onBar,

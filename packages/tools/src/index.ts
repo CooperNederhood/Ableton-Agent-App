@@ -166,6 +166,7 @@ import {
   type AgentContextOperationParams,
   type ListeningOperationParams,
   type DecisionOperation,
+  isDecisionReview,
   type ListeningToolServices,
 } from "./listening-tools.js";
 export * from "./listening-tools.js";
@@ -873,7 +874,11 @@ function requireConnectedTool<T extends Record<string, unknown>>(
     ...tool,
     handler: async (params, invocation) => {
       return withCorrelation(invocation.toolCallId, async () => {
-        await requireAbletonConnection(services);
+        if (
+          tool.name !== "ableton_decision_agents" ||
+          !isDecisionReview(params.action)
+        )
+          await requireAbletonConnection(services);
         return handler(params, invocation);
       });
     },

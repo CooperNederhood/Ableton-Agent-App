@@ -660,7 +660,61 @@ export function synthDrumPreset(clips: DecisionConfiguration["clips"]) {
     >;
   };
 }
+const takeId = z.number().int().positive();
+const recordingRange = {
+  fromBar: takeId.optional(),
+  throughBar: takeId.optional(),
+  afterId: z.number().int().nonnegative().optional(),
+  limit: takeId.max(128).optional(),
+};
+const candidateSchema = z.strictObject({
+  model: decisionConfigurationSchema.shape.model.optional(),
+  instructions: decisionPolicy.shape.instructions.optional(),
+  descriptions: z
+    .array(
+      z.strictObject({
+        role: decisionId,
+        description: z.string().trim().min(1),
+      }),
+    )
+    .optional(),
+  projections: z
+    .array(
+      z.strictObject({
+        listenerId: decisionId,
+        stateProjection: stateProjectionSchema,
+      }),
+    )
+    .optional(),
+});
+const replayFields = {
+  ...identity,
+  take: takeId,
+  ...recordingRange,
+  mode: z.enum(["independent", "sequential"]),
+  candidate: candidateSchema,
+};
+export const decisionReviewOperations = [
+  z.strictObject({
+    action: z.literal("inspect-decision-recording"),
+    take: takeId.optional(),
+    agentId: identity.agentId.optional(),
+    detail: z.enum(["summary", "decisions", "observations"]).optional(),
+    listenerId: decisionId.optional(),
+    fields: z.array(listeningFeatureTypeSchema).optional(),
+    ...recordingRange,
+  }),
+  z.strictObject({ action: z.literal("replay-decisions"), ...replayFields }),
+  z.strictObject({
+    action: z.literal("compare-decisions"),
+    replayId: z.string().uuid(),
+    againstReplayId: z.string().uuid().optional(),
+    ...recordingRange,
+  }),
+] as const;
+export type DecisionReview = z.infer<(typeof decisionReviewOperations)[number]>;
 export const decisionOperations = [
+  ...decisionReviewOperations,
   z.strictObject({
     action: z.literal("create-decision-agent"),
     configuration: decisionConfigurationSchema,
@@ -694,6 +748,7 @@ export type DecisionOperation = z.infer<typeof decisionOperationSchema>;
 export const decisionViewSchema = z.strictObject({
   configuration: decisionConfigurationSchema,
   ...identity,
+  playbackEnabled: z.boolean(),
   granted: z.boolean(),
   readiness: z.array(z.string()).optional(),
   status: z.enum(["waiting", "listening", "reconnecting", "blocked"]),
@@ -731,7 +786,88 @@ export const decisionViewSchema = z.strictObject({
     .max(8),
 });
 export type DecisionView = z.infer<typeof decisionViewSchema>;
+const recordedAnswer = z.union([
+  z.strictObject({
+    choice: z.string(),
+    probabilities: z.record(z.string(), z.number()),
+  }),
+  z.strictObject({ error: z.string() }),
+]);
+const recordedPosition = { id: takeId, bar: takeId };
+const reviewRow = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("decision"),
+    ...identity,
+    revision: takeId,
+    continuity: takeId,
+    trigger: z.string(),
+    playing: z.string().nullable(),
+    observations: z.record(z.string(), takeId),
+    answer: recordedAnswer,
+    request: z
+      .strictObject({
+        model: decisionConfigurationSchema.shape.model,
+        state: z.string(),
+        instructions: z.string(),
+        criteria: z.record(z.string(), z.string()),
+      })
+      .optional(),
+    configuration: decisionConfigurationSchema.optional(),
+    context: z.unknown().optional(),
+    sources: z
+      .array(z.strictObject({ listenerId: z.string(), measured: z.unknown() }))
+      .optional(),
+  }),
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("observation"),
+    segment: takeId,
+    monitor: z.string(),
+    missing: z.boolean(),
+    gaps: z.array(z.string()).readonly(),
+    pattern: z.unknown(),
+    episodes: z.array(z.unknown()).readonly(),
+    current: z.unknown().optional(),
+    quality: z.unknown(),
+    measurements: z.array(z.unknown()).optional(),
+    comparisons: z.unknown().optional(),
+  }),
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("comparison"),
+    playing: z.string().nullable(),
+    held: z.number(),
+    before: recordedAnswer,
+    after: recordedAnswer,
+    gap: z.boolean().optional(),
+    changed: z.boolean().optional(),
+    transition: z.boolean().optional(),
+    probabilityDelta: z.record(z.string(), z.number().nullable()).optional(),
+  }),
+]);
 export const decisionResultSchema = z.strictObject({
+  review: z
+    .strictObject({
+      takes: z
+        .array(
+          z.strictObject({
+            take: takeId,
+            status: z.enum(["open", "complete", "incomplete"]),
+            reason: z.string().nullable(),
+            observations: z.number(),
+            decisions: z.number(),
+          }),
+        )
+        .optional(),
+      take: takeId.optional(),
+      replayId: z.string().optional(),
+      mode: z.enum(["independent", "sequential"]).optional(),
+      nextAfterId: z.number().optional(),
+      changed: z.number().optional(),
+      rows: z.array(reviewRow),
+    })
+    .optional(),
   agents: z.array(decisionViewSchema),
   availableEvents: z.array(
     z.object({ id: liveEventIdSchema, name: z.string(), kind: z.string() }),

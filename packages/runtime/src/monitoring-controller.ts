@@ -17,6 +17,7 @@ import {
   createMonitoringStreamSink,
   MONITORING_MATCH_THRESHOLD,
   monitoringBarDistance,
+  monitoringPatternBar,
   summarizeMonitoringPattern,
   type MonitoringBarFeatures,
   type MonitoringBarReport,
@@ -101,11 +102,24 @@ export interface MonitoringControllerDependencies {
  */
 const REARM_MARGIN_MS = 30_000;
 
+interface PatternEvent {
+  kind: "pattern-established" | "pattern-changed" | "fill";
+  bar: number;
+  patternVersion: number;
+  periodBars?: number;
+}
+
 export interface MonitoringRegistry extends ListeningMonitoringPort {
+  patternState(listenerId: string):
+    | {
+        history: PatternEvent[];
+        pattern?: ReturnType<typeof monitoringPatternBar>[];
+      }
+    | undefined;
   recent(listenerId: string): readonly MonitoringBarReport[];
   /** Current state without waiting. */
   snapshot(): MonitoringView;
-  /** Receives every new episode and every status change. */
+  /** Receives every episode; undefined signals other bar or status updates. */
   subscribe(
     listener: (update: MonitoringUpdate | undefined) => void,
   ): () => void;
@@ -122,6 +136,7 @@ const MAX_EPISODES = 1024;
 const PAGE_EPISODES = 256;
 
 interface Monitor {
+  readonly history: PatternEvent[];
   readonly reports: MonitoringBarReport[];
   readonly listenerId: string;
   readonly observer: MonitoringObserver<MonitoringBarFeatures>;
@@ -295,6 +310,21 @@ export function createMonitoringController(
     report?: MonitoringBarReport,
   ) => {
     for (const episode of items) {
+      const { kind } = episode;
+      if (kind !== "uncertain" && kind !== "closed") {
+        monitor.history.push({
+          kind,
+          bar: kind === "fill" ? episode.startBar : episode.bar,
+          patternVersion:
+            kind === "pattern-changed"
+              ? episode.previousPatternVersion
+              : episode.patternVersion,
+          ...(kind === "pattern-established"
+            ? { periodBars: episode.periodBars }
+            : {}),
+        });
+        if (monitor.history.length > 16) monitor.history.shift();
+      }
       const item = {
         sequence: nextSequence++,
         listenerId: monitor.listenerId,
@@ -470,6 +500,7 @@ export function createMonitoringController(
             gaps,
           });
           append(monitor, report.episodes, report);
+          if (!report.episodes.length) notify();
           try {
             dependencies.onBar?.(report, passId, pass);
           } catch (cause) {
@@ -694,6 +725,7 @@ export function createMonitoringController(
       const playing = handle !== undefined && launched;
       for (const listenerId of added)
         monitors.set(listenerId, {
+          history: [],
           reports: [],
           listenerId,
           trackReference: null,
@@ -786,6 +818,15 @@ export function createMonitoringController(
       return view();
     },
     snapshot: () => view(),
+    patternState(listenerId) {
+      const monitor = monitors.get(listenerId);
+      if (!monitor) return undefined;
+      const bars = monitor.observer.pattern;
+      return {
+        history: monitor.history.map((event) => ({ ...event })),
+        ...(bars.length ? { pattern: bars.map(monitoringPatternBar) } : {}),
+      };
+    },
     recent: (listenerId) => monitors.get(listenerId)?.reports.slice() ?? [],
     subscribe(listener) {
       subscribers.add(listener);

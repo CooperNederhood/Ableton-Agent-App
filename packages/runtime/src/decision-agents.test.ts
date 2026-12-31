@@ -1095,6 +1095,7 @@ describe("Wiring decision agents", () => {
       expect(agents.list(owner.sessionId)[0]?.agent.decisions[0]).toMatchObject(
         {
           version: started.version,
+          choiceName: clip.expectedClipName,
           outcome: "queued",
         },
       );

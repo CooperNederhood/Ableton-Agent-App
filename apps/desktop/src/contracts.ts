@@ -755,6 +755,8 @@ const latestMonitorBarSchema = z.object({
   bar: z.number().int(),
 });
 
+const monitorLane = z.array(z.number().min(0).max(1).nullable()).max(16);
+
 export const desktopMonitorSchema = z.object({
   listenerId: z.string().min(1),
   deviceReference: z.string().min(1),
@@ -777,6 +779,29 @@ export const desktopMonitorSchema = z.object({
     ])
     .nullable(),
   periodBars: z.number().int().positive().nullable(),
+  patternVersion: z.number().int().nonnegative().optional(),
+  /** Oldest first; changes identify the departing version, fills their first bar. */
+  history: z
+    .array(
+      z.object({
+        kind: z.enum(["pattern-established", "pattern-changed", "fill"]),
+        bar: z.number().int(),
+        patternVersion: z.number().int().positive(),
+        periodBars: z.number().int().positive().optional(),
+      }),
+    )
+    .max(16)
+    .optional(),
+  /** Template phases: attack presence, pitch class C–B, RMS level −60..0 dBFS. */
+  pattern: z
+    .array(
+      z.object({
+        rhythm: monitorLane,
+        pitch: monitorLane,
+        energy: monitorLane,
+      }),
+    )
+    .optional(),
   lastBar: z.number().int().nullable(),
   latest: latestMonitorBarSchema.optional(),
 });

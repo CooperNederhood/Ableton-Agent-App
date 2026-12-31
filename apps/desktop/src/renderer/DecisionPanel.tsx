@@ -171,6 +171,20 @@ export function DecisionTrigger({
   );
 }
 
+export function decisionChoiceName(
+  agent: DecisionView,
+  row: DecisionView["decisions"][number],
+) {
+  if (row.choiceName) return row.choiceName;
+  if (!row.choice) return "No choice";
+  if (row.choice === "empty") return "Empty clip";
+  if (row.version !== agent.version) return "Previous choice";
+  return (
+    agent.configuration.clips.find((c) => c.role === row.choice)
+      ?.expectedClipName ?? "Unknown choice"
+  );
+}
+
 function Results({ agent }: { agent: DecisionView }) {
   const latest = agent.decisions.at(-1);
   const name = (role: string | null | undefined) =>
@@ -188,8 +202,8 @@ function Results({ agent }: { agent: DecisionView }) {
         <div className="tabular">Skipped bars: {agent.skippedBars}</div>
         {latest && (
           <div>
-            Last input: bar {latest.bar} · {name(latest.choice) ?? "No choice"}{" "}
-            · {latest.outcome === "hold" ? "unchanged" : latest.outcome}
+            Last input: bar {latest.bar} · {decisionChoiceName(agent, latest)} ·{" "}
+            {latest.outcome === "hold" ? "unchanged" : latest.outcome}
           </div>
         )}
         <div>
@@ -206,7 +220,7 @@ function Results({ agent }: { agent: DecisionView }) {
             .map((row) => (
               <details key={row.snapshotId} className="wiring-advanced">
                 <summary>
-                  Bar {row.bar} · {name(row.choice) ?? "No choice"} ·{" "}
+                  Bar {row.bar} · {decisionChoiceName(agent, row)} ·{" "}
                   {row.outcome === "hold" ? "unchanged" : row.outcome}
                 </summary>
                 <div>

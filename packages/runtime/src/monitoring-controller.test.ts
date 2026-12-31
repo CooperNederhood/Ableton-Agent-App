@@ -99,6 +99,59 @@ const appContext = {
 };
 
 describe("monitoring controller", () => {
+  it("publishes fills and changes before notifying and starts fresh on rearm", async () => {
+    const { controller, passes } = harness();
+    const fixture = await createSyntheticMetricRecordStreamFixture({
+      seconds: 16,
+      requestedMetrics: ["mel-bands"],
+    });
+    const id = fixture.descriptor.ownership.listenerId;
+    await controller.arm({ listenerIds: [id] }, context);
+    const { sink, launch } = passes[0]!;
+    const published: unknown[] = [];
+    controller.subscribe((update) => {
+      if (update) published.push(controller.patternState(id)?.history.at(-1));
+    });
+    launch.resolve();
+    await sink.begin(fixture.descriptor);
+    for await (const chunk of fixture.chunks()) {
+      if (chunk.metric !== "mel-bands") continue;
+      await sink.append({
+        ...chunk,
+        records: chunk.records.map((record) => {
+          const bar =
+            1 +
+            Math.floor(
+              (record.support.startSample -
+                fixture.descriptor.geometry.startSample) /
+                96000,
+            );
+          const frame = Array<number>(24).fill(0);
+          frame[bar === 3 || bar >= 6 ? 12 : 0] = 1;
+          return {
+            ...record,
+            magnitudes: [frame, frame],
+          };
+        }),
+      } as unknown as typeof chunk);
+    }
+    await sink.finalize(fixture.manifest);
+    expect(published).toEqual([
+      { kind: "pattern-established", bar: 2, patternVersion: 1, periodBars: 1 },
+      { kind: "fill", bar: 3, patternVersion: 1 },
+      { kind: "pattern-changed", bar: 6, patternVersion: 1 },
+      { kind: "pattern-established", bar: 7, patternVersion: 2, periodBars: 1 },
+    ]);
+    const missing = Array(16).fill(null);
+    expect(controller.patternState(id)).toEqual({
+      history: published,
+      pattern: [{ rhythm: missing, pitch: missing, energy: missing }],
+    });
+    await controller.disarm([id], context);
+    await controller.arm({ listenerIds: [id] }, context);
+    expect(controller.patternState(id)).toEqual({ history: [] });
+    await controller.shutdown();
+  });
   it("shares bounded publication across owners and clears it at Stop", async () => {
     const { controller, passes } = harness();
     const fixture = await createSyntheticMetricRecordStreamFixture({

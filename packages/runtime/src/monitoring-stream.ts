@@ -35,6 +35,45 @@ export interface MonitoringBarFeatures {
   readonly features: readonly ListeningFeature[];
 }
 
+/** At most 16 time bins per phase. Keep real zeros distinct from missing cells. */
+export function monitoringPatternBar({
+  features: { features },
+}: MonitoringBar<MonitoringBarFeatures>) {
+  const cells = features.find((f) => f.grid)?.grid?.cells.length ?? 0;
+  const bins = Math.min(16, cells);
+  const sample = (
+    type: ListeningFeature["type"],
+    width: number,
+    normalize: (value: number) => number,
+    first = false,
+  ) => {
+    const values = features.find((f) => f.type === type)?.values;
+    return Array.from({ length: bins }, (_, i) => {
+      const start = Math.floor((i * cells) / bins) * width;
+      const end = Math.floor(((i + 1) * cells) / bins) * width;
+      const measured = values?.slice(start, end).filter((v) => v !== null);
+      if (!measured?.length) return null;
+      const value = normalize(first ? measured[0]! : Math.max(...measured));
+      return Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
+    });
+  };
+  return {
+    rhythm: sample("attack-activity-grid/v1", 1, (count) => Number(count > 0)),
+    // Never average different notes across channels.
+    pitch: sample(
+      "pitch-grid/v1",
+      2,
+      (midi) => (((Math.round(midi) % 12) + 12) % 12) / 11,
+      true,
+    ),
+    energy: sample(
+      "level-grid/v1",
+      2,
+      (rms) => 1 + (20 * Math.log10(rms)) / 60,
+    ),
+  };
+}
+
 /**
  * Distance at or below which two bars count as the same pattern bar. In real
  * Live, steady repeats measured 0.003–0.07, the bar before a change 0.15 (it

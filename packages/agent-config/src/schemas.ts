@@ -767,6 +767,7 @@ export const decisionViewSchema = z.strictObject({
         version: z.number(),
         input: z.string(),
         choice: z.string().optional(),
+        choiceName: z.string().optional(),
         outcome: z.string(),
         elapsedMs: z.number(),
         observedBeat: z.number().optional(),

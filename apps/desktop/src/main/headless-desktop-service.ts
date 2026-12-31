@@ -6222,11 +6222,14 @@ export class HeadlessDesktopService implements DesktopService {
           state: track?.state ?? null,
           periodBars: track?.periodBars ?? null,
           lastBar: track?.lastBar ?? null,
-          latest:
-            listener.connected &&
-            track?.trackReference === listener.trackReference
-              ? track.latest
-              : undefined,
+          ...(listener.connected &&
+          track?.trackReference === listener.trackReference
+            ? {
+                latest: track.latest,
+                patternVersion: track.patternVersion,
+                ...registry?.patternState(listener.listenerId),
+              }
+            : {}),
         };
       }),
       ...(this.#monitorError === undefined

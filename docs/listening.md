@@ -398,6 +398,14 @@ silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
 
+In the main tab's **Wiring** inspector, each active Monitor shows a letter
+for the current pattern version, its length, and the latest detection bar.
+Letters count establishments, not unique sounds: returning to an earlier
+groove after a change earns a new letter. A fill keeps the current letter.
+Expand the tile to cycle through views of the stored loop (numbers under
+the graph are positions within the loop). **History** shows earlier
+detections without repeating the event in the compact row.
+
 ## Review a performance
 
 In Wiring, choose **Record decisions** before playing, then **Stop recording**.
@@ -418,6 +426,13 @@ hear the performance once and still check how a change affects later decisions.
 Neither plays Live. Ask explicitly to apply a proposed edit.
 
 ## Decision agents
+
+The main tab's **Wiring** inspector shows the latest decision and its input
+bar above a read-only clip bank. The highlighted pad is the agent's choice;
+Playing and Queued describe playback separately. Expand **Trigger & history**
+for timing and earlier choices. Changing the bank through Wiring or a tool
+updates the pads immediately. Decisions retain the names chosen at the time,
+and an earlier revision's choice does not highlight a replacement pad.
 
 In Wiring, name the agent, choose a local model and give it standing instructions.
 You can change these later. Saving does not require a connected device.

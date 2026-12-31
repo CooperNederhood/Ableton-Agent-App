@@ -20,6 +20,7 @@ import { projectionRow } from "@ableton-agent/agent-config/schemas";
 import {
   createMonitoringStreamSink,
   monitoringBarDistance,
+  monitoringPatternBar,
   monitoringPassBars,
   summarizeMonitoringPattern,
   type MonitoringBarFeatures,
@@ -476,6 +477,14 @@ describe("monitoring stream sink", () => {
     const heard: { kind: string; bars: MonitoringBarFeatures[] }[] = [];
     await run({
       onBar: (report, observer) => {
+        if (report.bar === 2) {
+          const lanes = monitoringPatternBar(observer.pattern[0]!);
+          expect(lanes.pitch).toContain(0.818);
+          expect(lanes.rhythm[0]).toBe(1);
+          expect(lanes.energy.some((v) => v !== null && v >= 0 && v <= 1)).toBe(
+            true,
+          );
+        }
         for (const episode of report.episodes) {
           if (episode.kind === "pattern-established")
             heard.push({

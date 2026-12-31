@@ -6374,6 +6374,10 @@ describe("desktop adapter over the shared application", () => {
     });
     const monitors = {
       registry: {
+        patternState: () => ({
+          history: [{ kind: "fill", bar: 10, patternVersion: 1 }],
+          pattern: [{ rhythm: [1], pitch: [null], energy: [0.5] }],
+        }),
         recent: () =>
           ["keys-device", "other-device"].map((deviceReference) => ({
             bar: 12,
@@ -6402,7 +6406,7 @@ describe("desktop adapter over the shared application", () => {
             pending: false,
             state: "armed" as const,
             periodBars: null,
-            patternVersion: 0,
+            patternVersion: 1,
             lastBar: null,
             lastDistance: null,
           }));
@@ -6454,7 +6458,13 @@ describe("desktop adapter over the shared application", () => {
       events.some(
         (event) =>
           event.type === "events.changed" &&
-          event.events.monitors.listeners.some(({ armed }) => armed),
+          event.events.monitors.listeners.some(
+            ({ armed, patternVersion, history, pattern }) =>
+              armed &&
+              patternVersion === 1 &&
+              history?.at(-1)?.kind === "fill" &&
+              pattern?.[0]?.energy[0] === 0.5,
+          ),
       ),
     ).toBe(true);
 
@@ -6678,6 +6688,7 @@ describe("desktop adapter over the shared application", () => {
     const armCalls: string[][] = [];
     const monitors = {
       registry: {
+        patternState: () => ({ history: [] }),
         arm: async (request: { listenerIds: readonly string[] }) => {
           armCalls.push([...request.listenerIds]);
           armed = [...new Set([...armed, ...request.listenerIds])];

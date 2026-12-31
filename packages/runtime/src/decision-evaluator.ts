@@ -501,13 +501,14 @@ export function createDecisionEvaluator(
         return;
       }
       const stop = result.choice === "empty";
+      // Later edits can reuse this role for a different clip.
+      const chosen = scope.clips.find((c) => c.role === result.choice);
+      row.choiceName = stop ? "Empty clip" : chosen?.expectedClipName;
       if (result.choice === view.playing || (stop && !selected)) {
         row.outcome = "hold";
         return;
       }
-      const clip = stop
-        ? selected
-        : scope.clips.find((c) => c.role === result.choice);
+      const clip = stop ? selected : chosen;
       if (!clip) {
         row.outcome = "not offered";
         return;

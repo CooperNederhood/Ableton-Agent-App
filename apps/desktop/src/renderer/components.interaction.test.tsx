@@ -4123,11 +4123,186 @@ describe("desktop component interactions", () => {
     const wiring = container.querySelector('[aria-label="Wiring inspector"]');
     expect(wiring?.textContent).toContain("Analog synth");
     expect(wiring?.textContent).toContain("Established");
+    const monitor = state.events.monitors.listeners[0]!;
+    monitor.periodBars = 1;
+    monitor.patternVersion = 2;
+    monitor.history = [
+      { kind: "pattern-established", patternVersion: 1, bar: 4, periodBars: 2 },
+      { kind: "pattern-changed", patternVersion: 1, bar: 9 },
+      {
+        kind: "pattern-established",
+        patternVersion: 2,
+        bar: 10,
+        periodBars: 1,
+      },
+      { kind: "fill", patternVersion: 2, bar: 14 },
+    ];
+    monitor.pattern = [
+      { rhythm: [1, null], pitch: [0.5, 0.7], energy: [0.2, 0.8] },
+    ];
+    await act(async () =>
+      root.render(<Inspector state={{ ...state }} dispatch={vi.fn()} />),
+    );
+    const fold = container.querySelector<HTMLButtonElement>(".monitor-fold")!;
+    expect(fold.textContent).toContain("BPattern · 1 bar");
+    expect(fold.textContent).toContain("Fill detected · Bar 14");
+    expect(wiring?.querySelector(".monitor-chart")).toBeNull();
+    await act(async () => fold.click());
+    expect(wiring?.querySelectorAll(".monitor-chart rect")).toHaveLength(1);
+    await clickAria(container, "Next visualization");
+    expect(wiring?.querySelectorAll(".monitor-chart rect")).toHaveLength(2);
+    await clickAria(container, "Next visualization");
+    expect(wiring?.textContent).toContain("Energy");
+    await clickAria(container, "Next visualization");
+    expect(wiring?.textContent).toContain("Rhythm");
+    const history = wiring!.querySelector("details")!;
+    expect(history.open).toBe(false);
+    await act(async () => history.querySelector("summary")!.click());
+    expect(history.open).toBe(true);
+    expect(history.textContent).toContain("A ended");
+    expect(history.textContent).not.toContain("Bar 14");
+    monitor.state = "acquiring";
+    monitor.history.push({
+      kind: "pattern-changed",
+      patternVersion: 2,
+      bar: 18,
+    });
+    await act(async () =>
+      root.render(<Inspector state={{ ...state }} dispatch={vi.fn()} />),
+    );
+    expect(fold.textContent).toContain("B ended · Bar 18");
+    expect(wiring?.querySelector(".monitor-chart")).toBeNull();
+    expect(history.textContent).toContain("Fill on B");
     expect(refresh).toHaveBeenCalledOnce();
     await clickAria(container, "Context");
     expect(
       container.querySelector('[aria-label="Context inspector"]'),
     ).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("updates the open Wiring clip bank on session events without relabeling prior decisions", async () => {
+    let state = rendererState();
+    vi.stubGlobal("desktop", {
+      monitors: { refresh: vi.fn().mockResolvedValue(undefined) },
+    });
+    const clip = {
+      role: "a",
+      expectedClipName: "Sparse",
+      sceneIndex: 0,
+      expectedClipReference: crypto.randomUUID(),
+      description: "Leave space",
+    };
+    const row = {
+      bar: 8,
+      snapshotId: "take:8",
+      version: 1,
+      targetBeat: 40,
+      input: "Quiet",
+      choice: "a",
+      choiceName: "Sparse",
+      outcome: "queued",
+      elapsedMs: 123,
+    };
+    const agent: DecisionView = {
+      agentId: crypto.randomUUID(),
+      version: 1,
+      status: "listening",
+      granted: true,
+      playbackEnabled: true,
+      playing: null,
+      queued: "a",
+      skippedBars: 0,
+      decisions: [row],
+      configuration: {
+        name: "Kit",
+        model: "tev1:4b",
+        wires: [],
+        clips: [clip],
+        policy: {
+          instructions: "Follow",
+          minDwellBars: 1,
+          emptyClip: "Drop out",
+        },
+      },
+    };
+    const publish = async (agents: DecisionView[]) => {
+      state = desktopReducer(state, {
+        type: "event",
+        event: {
+          type: "events.changed",
+          events: {
+            ...state.events,
+            activeSessionId: state.activeSessionId,
+            decisions: agents.map((agent) => ({
+              agentInstanceId: "owner",
+              agent,
+            })),
+          },
+        },
+      });
+      await act(async () =>
+        root.render(<Inspector state={state} dispatch={vi.fn()} />),
+      );
+    };
+    await publish([agent]);
+    await clickAria(container, "Context");
+    await clickAria(container, "Add inspector view");
+    await click(container, "Wiring");
+    const tile = container.querySelector(".decision-tile")!;
+    expect(tile.querySelector(".chosen")?.textContent).toContain("Sparse");
+    expect(tile.textContent).toContain("Empty clip");
+    await act(async () => tile.querySelector("summary")!.click());
+    const edited = {
+      ...agent,
+      version: 2,
+      queued: null,
+      configuration: {
+        ...agent.configuration,
+        clips: [
+          {
+            ...clip,
+            expectedClipReference: crypto.randomUUID(),
+            expectedClipName: "Driving",
+          },
+        ],
+        policy: { instructions: "Follow", minDwellBars: 1 },
+      },
+    };
+    await publish([edited]);
+    expect(tile.querySelector("details")?.open).toBe(true);
+    expect(tile.querySelector("ul")?.textContent).toContain("Driving");
+    expect(tile.textContent).not.toContain("Empty clip");
+    expect(tile.querySelector(".chosen")).toBeNull();
+    expect(tile.querySelector(".decision-latest")?.textContent).toContain(
+      "Queued Sparse",
+    );
+    await publish([
+      {
+        ...edited,
+        playing: "a",
+        decisions: [
+          row,
+          {
+            ...row,
+            bar: 10,
+            snapshotId: "take:10",
+            version: 2,
+            choiceName: "Driving",
+            outcome: "hold",
+          },
+        ],
+      },
+    ]);
+    expect(tile.querySelector(".chosen")?.textContent).toContain("Playing");
+    expect(tile.querySelector(".decision-latest")?.textContent).toContain(
+      "Kept Driving",
+    );
+    expect(tile.querySelector("details")?.textContent).toContain(
+      "Queued Sparse",
+    );
+    await publish([]);
+    expect(container.querySelector(".decision-tile")).toBeNull();
     vi.unstubAllGlobals();
   });
 

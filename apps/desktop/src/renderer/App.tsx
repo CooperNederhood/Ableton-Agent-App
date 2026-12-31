@@ -7229,7 +7229,15 @@ export function Inspector({
       return <ArtifactReviewPanel state={state} dispatch={dispatch} />;
     }
     if (moduleId === "context") return <ContextBudget usage={contextUsage} />;
-    if (moduleId === "wiring") return <WiringMonitors state={state} />;
+    if (moduleId === "wiring")
+      return (
+        <WiringMonitors
+          state={state}
+          agentColor={(name) =>
+            agentColor(state.agentCatalog.definitions, name)
+          }
+        />
+      );
     return null;
   };
   const handleTabDragStart = (

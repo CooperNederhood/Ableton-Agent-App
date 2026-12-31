@@ -30,6 +30,8 @@ import type {
   LiveEventSelection,
 } from "../contracts";
 import { Icon } from "./Icon";
+import { MonitorTile } from "./MonitorTile";
+import { DecisionTile } from "./DecisionTile";
 import {
   DecisionPanel,
   DecisionReadiness,
@@ -182,19 +184,32 @@ function MonitorList({
   action?: (monitor: DesktopMonitor, name: string) => ReactNode;
 }): React.JSX.Element {
   return (
-    <ul className="wiring-monitor-list" aria-label="Monitors">
+    <ul
+      className={action ? "wiring-monitor-list" : "monitor-tiles"}
+      aria-label="Monitors"
+    >
       {state.events.monitors.listeners.map((monitor) => {
         const track = state.snapshot?.tracks.find(
           ({ id }) => id === monitor.trackReference,
         );
         const name = track?.name ?? monitor.displayName;
+        if (!action)
+          return (
+            <li key={monitor.listenerId} style={trackColorStyle(track?.color)}>
+              <MonitorTile
+                monitor={monitor}
+                name={name}
+                status={monitorStateLabel(monitor)}
+              />
+            </li>
+          );
         return (
           <li key={monitor.listenerId} style={trackColorStyle(track?.color)}>
             <span className="wiring-grow">
               <strong title={name}>{name}</strong>
               <span className="wiring-muted">{monitorStateLabel(monitor)}</span>
             </span>
-            {action?.(monitor, name)}
+            {action(monitor, name)}
           </li>
         );
       })}
@@ -204,10 +219,14 @@ function MonitorList({
 
 export function WiringMonitors({
   state,
+  agentColor,
 }: {
   state: DesktopState;
+  agentColor: (name: string) => string;
 }): React.JSX.Element {
   const { available, listeners } = state.events.monitors;
+  const decisions = state.events.decisions ?? [];
+  const owners = activeSession(state)?.activeAgents;
   const [error, setError] = useState<string>();
   useEffect(() => {
     if (!available) return;
@@ -232,6 +251,26 @@ export function WiringMonitors({
         <p>
           No monitors yet. Add a Machine Listening device to a track in Live.
         </p>
+      )}
+      {decisions.length > 0 && (
+        <section className="decision-tiles">
+          <h3>Decision agents</h3>
+          {decisions.map(({ agentInstanceId, agent }) => {
+            const owner = owners?.find(({ id }) => id === agentInstanceId);
+            return (
+              <DecisionTile
+                key={agent.agentId}
+                agent={agent}
+                events={state.events}
+                color={
+                  owner
+                    ? agentColor(owner.definitionName)
+                    : "var(--agent-default)"
+                }
+              />
+            );
+          })}
+        </section>
       )}
     </section>
   );

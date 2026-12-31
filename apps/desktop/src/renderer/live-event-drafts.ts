@@ -1,4 +1,3 @@
-import type { MONITOR_CONTEXT_KEYS } from "@ableton-agent/agent-config/schemas";
 import type {
   DesktopLiveEventState,
   DesktopLiveSetSnapshot,
@@ -6,19 +5,6 @@ import type {
   LiveEventDefinitionDraft,
   LiveEventSelection,
 } from "../contracts";
-
-export const monitorContextLabels: Record<
-  (typeof MONITOR_CONTEXT_KEYS)[number],
-  string
-> = {
-  current: "This bar",
-  history: "Recent bars",
-  pattern: "Pattern",
-  statistics: "Statistics",
-  trends: "Trends",
-  deviations: "Deviations",
-  quality: "Measurement quality",
-};
 
 export const defaultParameterPolicy = {
   minimumNormalizedDelta: 0.01,

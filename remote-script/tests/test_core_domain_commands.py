@@ -3,6 +3,7 @@ import sys
 import time
 import types
 import unittest
+from unittest import mock
 import uuid
 from pathlib import Path
 
@@ -720,6 +721,51 @@ class CoreDomainCommandTests(unittest.TestCase):
             },
         )["result"]
         self.assertEqual(deleted["afterSceneCount"], 3)
+
+    def test_decision_stop_rechecks_playback_and_waits_for_the_bar(self):
+        from AbletonAgent.system_commands import build_live_identity
+        song = self.context.song
+        track = song.tracks[0]
+        clip = track.clip_slots[0].clip
+        clip.legato = clip.is_recording = False
+        clip.launch_mode = 0
+        track.playing_slot_index = 0
+        track.fired_slot_index = -1
+        song.is_playing = True
+        song.current_song_time = 5.0
+        song.record_mode = song.session_record = song.overdub = False
+        song.session_automation_record = True
+        song.clip_trigger_quantization = 4
+        params = {
+            "action": "stop-clips", "target": target(self.tracks()[0]),
+            "quantized": True,
+            "jam": {"tempo": song.tempo, "targetBeat": 8, "requireSilence": False, "notBeforeBeat": 4,
+                    "playing": self._clip_reference(clip), "clipName": clip.name,
+                    "playingSlotIndex": 0, "liveSetId": build_live_identity(song)["liveSetId"]},
+        }
+        def stop(quantized):
+            self.context.schedule_message(1, lambda: self.context.schedule_message(
+                1, lambda: setattr(track, "playing_slot_index", -1)))
+        track.stop_all_clips = mock.Mock(side_effect=stop)
+        with mock.patch("AbletonAgent.session_listening_source._clip_launch_quantization", return_value=0):
+            for obj, attr, value in (
+                (song, "session_record", True), (song, "clip_trigger_quantization", 0),
+                (track, "fired_slot_index", 1), (track, "playing_slot_index", 1),
+                (clip, "name", "Changed"),
+            ):
+                with mock.patch.object(obj, attr, value):
+                    self.assertFalse(self.execute("tracks.mutate", params)["ok"])
+                    track.stop_all_clips.assert_not_called()
+            result = self.execute("tracks.mutate", params)
+            self.assertTrue(result["ok"], result)
+            track.stop_all_clips.assert_called_once_with(True)
+            self.assertEqual(track.playing_slot_index, -1)
+            track.playing_slot_index = 0
+            track.arrangement_clips = [object()]
+            track.stop_all_clips.side_effect = lambda quantized: setattr(track, "playing_slot_index", -2)
+            result = self.execute("tracks.mutate", params)
+            self.assertFalse(result["ok"])
+            self.assertIn("Arrangement playback after track stop", str(result))
 
     def test_track_stop_waits_for_next_tick_without_repeating_mutation(self):
         regular = self.tracks()[0]

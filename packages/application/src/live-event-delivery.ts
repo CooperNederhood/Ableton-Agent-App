@@ -23,7 +23,7 @@ export interface PendingLiveEventContext {
   readonly listener: AgentEventListener;
   readonly occurrence: LiveEventOccurrence | MonitorBar;
   readonly monitorEvidence?: BarState & {
-    readonly projection: Readonly<Record<string, unknown>>;
+    readonly projection: string;
   };
   readonly preparedContext?: string;
 }
@@ -38,7 +38,9 @@ export interface LiveEventContextProvider {
   ): Promise<void>;
 }
 
-export type LiveEventTurnRequest = PendingLiveEventContext;
+export interface LiveEventTurnRequest extends PendingLiveEventContext {
+  readonly contextSnapshot?: readonly PendingLiveEventContext[];
+}
 
 export interface LiveEventDeliveryService {
   pendingAgentTurns?(agentInstanceId: string): Promise<void> | undefined;
@@ -71,9 +73,11 @@ function formatOccurrence(entry: PendingLiveEventContext): string {
           entry.occurrence.kind === "monitor.bar"
             ? "Latest monitored bar:"
             : "Evidence at change confirmation:",
-          JSON.stringify(entry.monitorEvidence),
+          entry.monitorEvidence.projection,
         ]),
-    JSON.stringify(entry.occurrence),
+    JSON.stringify(entry.occurrence, (key, value: unknown) =>
+      key === "listen" && entry.monitorEvidence ? undefined : value,
+    ),
   ].join("\n");
 }
 
@@ -92,6 +96,7 @@ export function constructNextPromptLiveEventContext(
   readonly deliveryIds: readonly string[];
 } {
   const maximumContexts = options.maximumContexts ?? DEFAULT_MAXIMUM_CONTEXTS;
+  if (maximumContexts <= 0) return { deliveryIds: [] };
   const maximumCharacters =
     options.maximumContextCharacters ?? DEFAULT_MAXIMUM_CONTEXT_CHARACTERS;
   const ordered = [...entries]
@@ -145,7 +150,7 @@ export function formatAutomaticLiveEventPrompt(
   const suffix = "</live-event-trigger>";
   const maximum =
     options.maximumContextCharacters ?? DEFAULT_MAXIMUM_CONTEXT_CHARACTERS;
-  return [
+  const trigger = [
     prefix,
     bounded(
       formatOccurrence(request),
@@ -153,4 +158,10 @@ export function formatAutomaticLiveEventPrompt(
     ),
     suffix,
   ].join("\n");
+  if (!request.contextSnapshot?.length) return trigger;
+  const { additionalContext } = constructNextPromptLiveEventContext(
+    request.contextSnapshot,
+    { ...options, maximumContextCharacters: maximum - trigger.length - 2 },
+  );
+  return additionalContext ? `${trigger}\n\n${additionalContext}` : trigger;
 }

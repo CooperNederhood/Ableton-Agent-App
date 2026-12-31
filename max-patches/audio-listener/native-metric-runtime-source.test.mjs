@@ -88,6 +88,47 @@ function authoredParent(preview = false) {
   return { document, node, guard };
 }
 
+test("v5 routes analysis commands away from the clock and watchdog", () => {
+  const { document, guard } = authoredParent();
+  const graph = appendNativeRuntimeGraph(document, {
+    nativeVersion: 5,
+    runtimeEntry: "audio_listener_native_v5_max.js",
+  });
+  const destinations = (id, outlet) =>
+    graph.patcher.lines
+      .filter(
+        ({ patchline: p }) => p.source[0] === id && p.source[1] === outlet,
+      )
+      .map(({ patchline: p }) => p.destination[0])
+      .sort();
+  const control = destinations("scoped-native-control", 0);
+  assert(
+    !control.includes(guard.id) && !control.includes("scoped-native-clock"),
+  );
+  assert(control.includes("scoped-native-analysis"));
+  const lifecycle = graph.patcher.boxes.find(
+    ({ box }) =>
+      control.includes(box.id) && box.text === "routepass begin release stop",
+  ).box;
+  for (const outlet of [0, 1])
+    assert.deepEqual(
+      destinations(lifecycle.id, outlet),
+      [guard.id, "scoped-native-clock"].sort(),
+    );
+  assert.deepEqual(destinations(lifecycle.id, 2), [guard.id]);
+  assert.deepEqual(destinations(lifecycle.id, 3), []);
+  assert(!destinations(guard.id, 2).includes("scoped-native-clock"));
+  assert(connected(graph, "flatness-smoke-guard-route", 0, "clockRelease"));
+  assert(connected(graph, "clockRelease", 0, "scoped-native-clock"));
+  assert.deepEqual(destinations("scoped-native-control", 1), [
+    "flatness-smoke-control",
+  ]);
+  assert.deepEqual(destinations("flatness-smoke-control", 1), [
+    "pitch-smoke-control",
+  ]);
+  assert.deepEqual(destinations("pitch-smoke-control", 1), ["nodeMessages"]);
+});
+
 test("v5 sends only implemented messages to its Node runtime, including preview-decorated startup", () => {
   for (const preview of [false, true]) {
     const { document, node } = authoredParent(preview);

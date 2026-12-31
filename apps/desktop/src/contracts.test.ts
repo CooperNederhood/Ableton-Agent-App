@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { phraseChanges } from "@ableton-agent/agent-config/schemas";
 
 import {
   appEventSchema,
@@ -235,7 +236,7 @@ describe("desktop IPC contracts", () => {
     const update = ipcSchemas["events:update-listener"].request;
     for (const patch of [
       { monitorCadence: "every-bar" },
-      { monitorContext: ["statistics", "quality"] },
+      { stateProjection: phraseChanges },
     ]) {
       expect(update.parse({ ...target, ...patch })).toEqual({
         ...target,
@@ -243,7 +244,7 @@ describe("desktop IPC contracts", () => {
       });
     }
     expect(update.safeParse(target).success).toBe(false);
-    expect(update.safeParse({ ...target, monitorContext: [] }).success).toBe(
+    expect(update.safeParse({ ...target, stateProjection: [] }).success).toBe(
       false,
     );
   });
@@ -759,35 +760,16 @@ describe("desktop IPC contracts", () => {
     ).toBe(false);
   });
 
-  it("converts a saved drummer to a definition without permission and defaults auto approval off", () => {
+  it("stores a disconnected decision agent without launch authority and defaults auto approval off", () => {
     const id = "00000000-0000-4000-8000-000000000002";
     const configuration = {
-      listenerId: "lead",
-      sourceDeviceReference: "device",
-      sourceTrackReference: "00000000-0000-4000-8000-000000000003",
-      track: {
-        index: 1,
-        expectedName: "Drums",
-        expectedReference: "00000000-0000-4000-8000-000000000004",
-      },
-      clips: [
-        {
-          role: "soft",
-          description: "Sparse",
-          sceneIndex: 0,
-          expectedClipName: "Pocket",
-          expectedClipReference: "00000000-0000-4000-8000-000000000005",
-        },
-      ],
+      name: "Selector",
+      wires: [],
+      clips: [],
       model: "tev1:0.8b",
       policy: {
         instructions: "Follow the lead.",
-        trigger: "bar",
-        events: [],
-        inputs: [],
-        historyBars: 4,
         minDwellBars: 1,
-        choices: ["soft"],
       },
     };
     const session = sessionSchema.parse({
@@ -805,17 +787,16 @@ describe("desktop IPC contracts", () => {
           definitionFingerprint: "a".repeat(64),
           label: "Default",
           lifecycle: "ready",
-          drummer: {
-            id,
-            version: 3,
-            configuration: {
-              ...configuration,
-              action: "configure-jam",
-              liveSetId: "live-set-1",
-              maxBars: 32,
-              granted: true,
+          decisionAgents: [
+            {
+              id,
+              version: 3,
+              configuration: {
+                ...configuration,
+                policy: { ...configuration.policy, hold: true },
+              },
             },
-          },
+          ],
           config: {
             description: "General agent.",
             systemPrompt: "Help.",
@@ -833,9 +814,8 @@ describe("desktop IPC contracts", () => {
     });
 
     expect(session.activeAgents[0]?.autoApprove).toBe(false);
-    expect(session.activeAgents[0]).not.toHaveProperty("drummer");
     expect(session.activeAgents[0]?.decisionAgents).toEqual([
-      { id, version: 3, configuration: { ...configuration, name: "Drummer" } },
+      { id, version: 3, configuration, playbackEnabled: true },
     ]);
     expect(sessionSchema.parse(session)).toEqual(session);
   });

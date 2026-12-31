@@ -320,6 +320,52 @@ describe("real version5 ListenerService orchestration", () => {
     expect(s.calls).toHaveLength(0);
     expect(s.subscribers.size).toBe(0);
   });
+  it.each(["completed", "failed"])(
+    "handles a preflight timeout with native cleanup %s",
+    async (cleanup) => {
+      const s = new Service();
+      s.prepareHook = () => {
+        s.emit(
+          s.event({
+            nativeLifecycle: s.lifecycle({
+              reason: "native_failure_evidence",
+              facts: [
+                {
+                  field: "capture.cleanup",
+                  actual: { state: "observed", value: cleanup },
+                },
+              ],
+            }),
+          }),
+        );
+      };
+      const request = s.requestListenerControl.bind(s);
+      vi.spyOn(s, "requestListenerControl").mockImplementationOnce(
+        async (id, input) => {
+          const reply = await request(id, input);
+          s.releaseOwner();
+          return listenerReplyMetricSchema.parse({
+            ...s.wire(),
+            requestId: reply.requestId,
+            sequence: reply.sequence,
+            type: "listener.reply",
+            status: "failed",
+            reason: "metric_preflight_timeout",
+          });
+        },
+      );
+      if (cleanup === "completed") {
+        await expect(prepareMetricListenerStream(s, s.input)).rejects.toThrow(
+          /metric_preflight_timeout/,
+        );
+        expect(s.calls.map((call) => call.action)).toEqual(["prepare"]);
+      } else {
+        await expect(
+          prepareMetricListenerStream(s, s.input),
+        ).rejects.toMatchObject({ code: "metric-capture-cleanup-uncertain" });
+      }
+    },
+  );
   it("denies capability-advertised analyzers without a fresh ABI3 receipt and cleans up before arm", async () => {
     const s = analyzerService();
     s.prepareHook = () => {

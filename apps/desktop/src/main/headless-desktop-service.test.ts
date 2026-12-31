@@ -7,6 +7,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { projectionRow } from "@ableton-agent/agent-config/schemas";
 
 import {
   createFakeApplication,
@@ -690,6 +691,7 @@ describe("desktop persistence stores", () => {
     });
     await mkdir(source.skillsDirectory, { recursive: true });
     await writeFile(join(source.skillsDirectory, "interview-me.md"), "Updated");
+    await writeFile(source.decisionRecordingsPath, "recording fixture");
 
     await store.save([
       {
@@ -707,6 +709,9 @@ describe("desktop persistence stores", () => {
     await expect(
       readFile(join(destination.skillsDirectory, "interview-me.md"), "utf8"),
     ).resolves.toBe("Updated");
+    await expect(
+      readFile(destination.decisionRecordingsPath, "utf8"),
+    ).resolves.toBe("recording fixture");
     await expect(
       readFile(join(source.skillsDirectory, "interview-me.md"), "utf8"),
     ).rejects.toMatchObject({ code: "ENOENT" });
@@ -6369,6 +6374,23 @@ describe("desktop adapter over the shared application", () => {
     });
     const monitors = {
       registry: {
+        patternState: () => ({
+          history: [{ kind: "fill", bar: 10, patternVersion: 1 }],
+          pattern: [{ rhythm: [1], pitch: [null], energy: [0.5] }],
+        }),
+        recent: () =>
+          ["keys-device", "other-device"].map((deviceReference) => ({
+            bar: 12,
+            snapshot: {
+              id: "pass:12",
+              deviceReference,
+              trackReference: "keys-track",
+              projection: {
+                current: { "level-grid/v1": [0.1, 0.3] },
+                pattern: { state: "tracking" },
+              },
+            },
+          })),
         arm: async (
           request: { listenerIds: readonly string[] },
           context: { agentId: string },
@@ -6384,7 +6406,7 @@ describe("desktop adapter over the shared application", () => {
             pending: false,
             state: "armed" as const,
             periodBars: null,
-            patternVersion: 0,
+            patternVersion: 1,
             lastBar: null,
             lastDistance: null,
           }));
@@ -6436,7 +6458,13 @@ describe("desktop adapter over the shared application", () => {
       events.some(
         (event) =>
           event.type === "events.changed" &&
-          event.events.monitors.listeners.some(({ armed }) => armed),
+          event.events.monitors.listeners.some(
+            ({ armed, patternVersion, history, pattern }) =>
+              armed &&
+              patternVersion === 1 &&
+              history?.at(-1)?.kind === "fill" &&
+              pattern?.[0]?.energy[0] === 0.5,
+          ),
       ),
     ).toBe(true);
 
@@ -6447,8 +6475,49 @@ describe("desktop adapter over the shared application", () => {
       trackReference: "keys-track",
     };
     const pushed = events.length;
+    const example = await service.inspectMonitor({
+      ...target,
+      deviceReference: "unarmed",
+      stateProjection: [
+        projectionRow([
+          "attack-activity-grid/v1",
+          "events",
+          "correlation-grid/v1",
+          "pitch-grid/v1",
+        ]),
+      ],
+    });
+    expect(example.previewSource).toBe("example");
+    expect(example.previews).toHaveLength(8);
+    const phrase = example.previews!.map((b) => b.text).join("\n");
+    expect(phrase).toContain("Pattern events: fill");
+    expect(phrase).toContain("pattern-changed");
+    expect(phrase).not.toContain("?");
     tracks[0] = { ...tracks[0]!, lastBar: latest.bar, latest };
     expect(await service.inspectMonitor(target)).toMatchObject({ latest });
+    expect(
+      (
+        await service.inspectMonitor({
+          ...target,
+          stateProjection: [
+            {
+              fields: ["state"],
+              bars: 1,
+              resolution: "bar",
+              channel: "all",
+              compare: [],
+            },
+          ],
+        })
+      ).previews,
+    ).toEqual([
+      {
+        id: "pass:12",
+        bar: 12,
+        level: 0.2,
+        text: "[Pattern]\nPattern recognition state: tracking",
+      },
+    ]);
     expect(
       await service.inspectMonitor({ ...target, deviceReference: "other" }),
     ).toEqual({});
@@ -6619,6 +6688,7 @@ describe("desktop adapter over the shared application", () => {
     const armCalls: string[][] = [];
     const monitors = {
       registry: {
+        patternState: () => ({ history: [] }),
         arm: async (request: { listenerIds: readonly string[] }) => {
           armCalls.push([...request.listenerIds]);
           armed = [...new Set([...armed, ...request.listenerIds])];

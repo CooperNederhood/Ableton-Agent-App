@@ -492,8 +492,11 @@ test("actual shared watcher fences deleted callbacks and re-registers moved metr
   const context = {
     jsarguments: ["producer_identity_common.js", "watch"],
     LiveAPI: function (...args) {
-      const object = args.at(-1) === "live_set this_device" ? device : track;
+      let object = args.at(-1) === "live_set this_device" ? device : track;
       return {
+        goto(path) {
+          object = path === "live_set this_device" ? device : track;
+        },
         get id() {
           return object.id;
         },

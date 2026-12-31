@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { DecisionModels } from "./decision-models.js";
 
 import {
   APPLICATION_TOOL_NAMES,
@@ -11,6 +12,7 @@ import {
 } from "@ableton-agent/application";
 import {
   SqliteMcQuizStore,
+  decisionRecordingStore,
   type McQuizStore,
 } from "@ableton-agent/project-state";
 import {
@@ -56,7 +58,6 @@ import {
   abletonCompatibilityAliases,
   abletonToolMetadata,
   abletonToolOperationPatterns,
-  resolveAbletonToolMetadata,
   type SetHistoryQueryService,
   type ToolApprovalRequest,
 } from "@ableton-agent/tools";
@@ -93,6 +94,7 @@ export interface DesktopCompositionOptions {
   agentsDirectory: string;
   skillsDirectory: string;
   storage?: LiveAgentStorageLayout;
+  decisionExecutable?: string;
   signalDescriptorPath?: string;
   signalSecretPath?: string;
   independentMetricListeners?: boolean;
@@ -847,6 +849,14 @@ export async function createDesktopComposition(
   // Preferences already constrain the port to a valid TCP range.
   const port = preferences.abletonPort;
   const storage = options.storage;
+  const decisionModels =
+    options.decisionExecutable && storage
+      ? new DecisionModels(
+          options.decisionExecutable,
+          join(storage.systemDirectory, "decision-models"),
+          options.logger,
+        )
+      : undefined;
   const inMemorySessionSource: {
     read?: () => ReturnType<HeadlessDesktopService["getSessions"]>;
   } = {};
@@ -872,9 +882,10 @@ export async function createDesktopComposition(
           },
         });
   if (contextManager !== undefined) {
-    sessionStore.setSessionContextTransitionHandler(
-      contextManager.prepareSessionTransition,
-    );
+    sessionStore.setSessionContextTransitionHandler(async (...args) => {
+      await listeningHost?.monitors?.decisions?.recording?.stop();
+      return contextManager.prepareSessionTransition(...args);
+    });
   }
   const contextHost =
     contextManager === undefined
@@ -961,7 +972,7 @@ export async function createDesktopComposition(
     return decisions.authorize(
       { sessionId, liveSetId: session.liveSetId, agentId },
       scope,
-      async ({ name, track, clips }) =>
+      async ({ name, track, clips, policy }) =>
         (await approvalPolicy.request({
           ...request,
           arguments: {
@@ -969,6 +980,7 @@ export async function createDesktopComposition(
             name,
             track,
             clips,
+            ...(policy.emptyClip && { emptyClip: policy.emptyClip }),
           },
         })) &&
         serviceRef.current?.activeSessionId === sessionId &&
@@ -994,18 +1006,19 @@ export async function createDesktopComposition(
     };
     const resolved = await host.resolveListeningOperation(operation, context);
     if (resolved.action === "grant-decision-agent-actions") {
-      const metadata = resolveAbletonToolMetadata(
-        "ableton_decision_agents",
-        resolved,
-      );
+      // Only Wiring sends this IPC after the user saves the playback checkbox.
+      // Tool calls still require a separate, explicit approval above.
+      const session = await serviceRef.current?.getSessionForContext(sessionId);
       if (
-        !metadata ||
-        !(await requestToolApproval({
-          metadata,
-          agentInstanceId,
-          arguments: resolved,
-          trace: context.trace,
-        }))
+        !session?.liveSetId ||
+        !session.activeAgents.some((agent) => agent.id === agentInstanceId) ||
+        !(await host.monitors?.decisions?.authorize(
+          { sessionId, liveSetId: session.liveSetId, agentId: agentInstanceId },
+          resolved,
+          async () =>
+            serviceRef.current?.activeSessionId === sessionId &&
+            approvalPolicy.permitsDecisions,
+        ))
       )
         throw new Error("Session launch permission was not granted");
     }
@@ -1112,6 +1125,27 @@ export async function createDesktopComposition(
             dependencies: Parameters<typeof createListeningRuntimeHost>[0],
           ) => {
             const host = createListeningRuntimeHost(dependencies, {
+              ...(decisionModels && {
+                decisionProvider: decisionModels.provider,
+              }),
+              ...(storage && {
+                recordingStorage: {
+                  store: decisionRecordingStore,
+                  path: async (sessionId: string) => {
+                    const session =
+                      await serviceRef.current?.getSessionForContext(sessionId);
+                    if (!session)
+                      throw new Error("Recording session unavailable");
+                    return resolveNestedSessionStorage(storage, {
+                      sessionId,
+                      liveSetId: session.liveSetId,
+                      ...(session.liveProjectId !== undefined && {
+                        liveProjectId: session.liveProjectId,
+                      }),
+                    }).decisionRecordingsPath;
+                  },
+                },
+              }),
               createMetricStreamPublication:
                 createStorageMetricStreamPublication,
               independentMetricListeners:
@@ -1195,6 +1229,7 @@ export async function createDesktopComposition(
     signals: runtime.signals,
     liveEvents: runtime.liveEvents,
     controlDecision,
+    ...(decisionModels && { decisionModels }),
     ...(listeningHost?.monitors === undefined
       ? {}
       : { monitors: listeningHost.monitors }),

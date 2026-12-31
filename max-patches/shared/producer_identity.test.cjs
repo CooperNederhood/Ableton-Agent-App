@@ -13,6 +13,9 @@ function fixture(watch = true) {
   const tasks = [];
   const posts = [];
   let deviceAvailable = true;
+  let handles = 0;
+  let timers = 0;
+  let track = 0;
   let invalidNameQueries = 0;
   const context = {
     Array,
@@ -22,27 +25,35 @@ function fixture(watch = true) {
     isFinite,
     jsarguments: watch ? ["producer_identity.js", "watch"] : [],
     LiveAPI: function LiveAPI(apiPath) {
-      const device = apiPath === "live_set this_device";
-      const available = !device || deviceAvailable;
+      handles++;
       return {
-        id: available ? (device ? 29 : 17) : 0,
-        type: device ? "MaxDevice" : "Track",
-        unquotedpath: available
-          ? device
-            ? "live_set tracks 0 devices 1"
-            : "live_set tracks 0"
-          : "",
+        goto(path) {
+          apiPath = path;
+        },
+        get device() {
+          return apiPath === "live_set this_device";
+        },
+        get id() {
+          return this.device ? (deviceAvailable ? 29 : 0) : 17 + track;
+        },
+        get type() {
+          return this.device ? "MaxDevice" : "Track";
+        },
+        get unquotedpath() {
+          return `live_set tracks ${track}` + (this.device ? " devices 1" : "");
+        },
         get(property) {
           assert.equal(property, "name");
-          if (!available) {
+          if (!this.id) {
             invalidNameQueries++;
             throw new Error("get: no valid object set");
           }
-          return device ? "Owned listener" : "Owned track";
+          return this.device ? "Owned listener" : "Owned track";
         }
       };
     },
     Task: function Task(callback, target, ...args) {
+      timers++;
       const task = {
         cancelled: false,
         cancel() {
@@ -66,6 +77,10 @@ function fixture(watch = true) {
     output,
     tasks,
     posts,
+    allocations: () => ({ handles, timers }),
+    move: (index) => {
+      track = index;
+    },
     start: () => context.bang(),
     delete: () => context.notifydeleted(),
     setAvailable: (value) => {
@@ -79,6 +94,18 @@ function fixture(watch = true) {
     }
   };
 }
+
+test("a long-running watch reuses its handles and timer and resolves the new parent after a move", () => {
+  const f = fixture();
+  f.start();
+  const initial = f.allocations();
+  for (let i = 0; i < 7200; i++) f.refresh();
+  assert.equal(f.output.length, 1);
+  f.move(2);
+  f.refresh();
+  assert.equal(JSON.parse(f.output.at(-1)[2]).track.id, "19");
+  assert.deepEqual(f.allocations(), initial);
+});
 
 test("watch reports unavailable placement without querying an invalid Live object and recovers the actual identity", () => {
   const f = fixture();

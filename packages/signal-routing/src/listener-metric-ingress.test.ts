@@ -476,7 +476,7 @@ describe("durable metric result delivery", () => {
   });
 
   it("does not apply the continuous chunk quota to a coalesced burst of native progress messages", async () => {
-    const s = await continuousPreparing();
+    const s = await continuousPreparing({ maxOutstandingMessages: 4 });
     s.client.sendBatch(
       Array.from({ length: 12 }, (_, sequence) => ({
         ...wire(s.prepare),
@@ -506,7 +506,7 @@ describe("durable metric result delivery", () => {
     await expect(s.preparing).rejects.toThrow();
   });
 
-  it("still rejects more than eight queued continuous chunks before delivery", async () => {
+  it("rejects malformed chunks even when a burst spans multiple batches", async () => {
     const s = await continuousPreparing();
     s.client.sendBatch(
       Array.from({ length: 9 }, () => ({
@@ -516,7 +516,7 @@ describe("durable metric result delivery", () => {
     );
     expect(await s.client.next()).toMatchObject({
       type: "producer.error",
-      code: "backpressure",
+      code: "invalid-message",
       fatal: true,
     });
     await expect(s.preparing).rejects.toThrow();

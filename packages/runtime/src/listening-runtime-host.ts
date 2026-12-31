@@ -90,6 +90,7 @@ type ContextPorts = Pick<
 
 export interface ListeningRuntimeHostOptions {
   readonly decisionProvider?: Parameters<typeof createDecisionAgents>[4];
+  readonly recordingStorage?: Parameters<typeof createDecisionAgents>[5];
   /** Internal opt-in; production delivery remains gated on full native qualification. */
   readonly independentMetricListeners?: boolean;
   readonly requestedMetrics?: Readonly<
@@ -125,6 +126,10 @@ export interface ListeningRuntimeHostOptions {
   ) => MetricStreamPublication;
   readonly onChange?: (job: ListeningJob) => void;
   readonly onMonitoringBar?: (report: MonitoringBarReport) => void;
+  readonly wrapMonitoringSink?: (
+    sink: MetricRecordStagedSink,
+    alignment: MonitoringPassPlan["alignment"],
+  ) => MetricRecordStagedSink;
 }
 
 export interface MetricStreamPublication {
@@ -2256,7 +2261,8 @@ export function createListeningRuntimeHost(
             ? { telemetry: dependencies.telemetry }
             : {}),
           bindings,
-          streamSink: sink,
+          streamSink:
+            options.wrapMonitoringSink?.(sink, plan.alignment) ?? sink,
           isTransportStopped: async () =>
             (await dependencies.ableton.inspectSession()).isPlaying === false,
           deadlines: {
@@ -2403,6 +2409,18 @@ export function createListeningRuntimeHost(
       }),
     () => dependencies.liveEvents?.(),
     options.decisionProvider,
+    options.recordingStorage,
+    async (context, config) => {
+      const { tracks, clips } = await dependencies.ableton.inspectSession();
+      const needsListeners =
+        !tracks.some((t) => t.reference === config.track?.expectedReference) &&
+        config.wires.some((w) => w.kind === "monitor");
+      const listeners = needsListeners
+        ? (await listListeners(context, undefined, Number.POSITIVE_INFINITY))
+            .listeners
+        : [];
+      return { tracks, clips: clips ?? [], listeners };
+    },
   );
   monitoring.subscribe((update) => {
     if (
@@ -2651,6 +2669,7 @@ export function createListeningRuntimeHost(
     shutdown: async () => {
       closed = true;
       decisions.bind(undefined, undefined, []);
+      await decisions.recording?.stop();
       try {
         await monitoring.shutdown();
         await host.shutdown();

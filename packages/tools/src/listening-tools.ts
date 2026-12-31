@@ -1,4 +1,5 @@
 import {
+  decisionReviewOperations,
   decisionOperationSchema,
   decisionResultSchema,
   type DecisionOperation,
@@ -518,6 +519,11 @@ export const listeningOperationResultSchema = z.discriminatedUnion("action", [
   ),
 ]);
 
+export function isDecisionReview(action: unknown) {
+  return decisionReviewOperations.some(
+    (op) => op.shape.action.value === action,
+  );
+}
 export const decisionOperationResultSchema = decisionResultSchema.extend({
   action: z.enum(
     decisionOperationSchema.options.map(({ shape }) => shape.action.value),
@@ -1151,7 +1157,8 @@ export function createListeningTools(
     }),
     defineTool("ableton_decision_agents", {
       description:
-        "Manage named decision agents shared with Wiring. Inspect existing monitors with ableton_listening and verify the exact MIDI Session clips before creating an agent. Each agent evaluates incoming evidence immediately in shadow, without launching clips. Select policy.inputs independently of trigger. Use format mean for statistics (count, mean, min, max, variance), trends (signed delta, run length) or deviations (current minus prior mean). Statistics and deviations use historyBars 1, 2, 4 or 8. Limit inputs to 128 numbers; ? means unavailable, not silence. Use the returned agentId and latest version as expectedVersion for edits, deletion and permission changes. Only grant-decision-agent-actions with explicit user approval allows launches on the named target across transport stops. Revoking returns to shadow without stopping playback. Leave Play and recording to the user.",
+        "Create with name, model and policy.instructions. Inspect readiness and availableEvents. Use ableton_listening to discover monitors. Each wire independently triggers (automatic) or provides context only (next-prompt); Live Events can trigger without a monitor. Select inputs and historyBars per monitor. Unknown is not silence. Verify named looping MIDI Session clips on one target before binding choices. Offer 2–26 distinct choices with musical descriptions. Selecting the playing clip leaves it playing. Optional policy.emptyClip describes when to stop only this track at the next bar (requires One Bar global quantization); it counts as one choice. Ready agents decide in shadow. Use agentId and latest expectedVersion for edits, deletion and permission changes; send complete replacement arrays when editing wires or clips. Only grant-decision-agent-actions with explicit approval permits launches and selected stops across transport stops. Revoking returns to shadow without stopping playback. Leave Play and recording to the user. " +
+        "For musical feedback use inspect-decision-recording without a take to list this session's takes, then with take for choices and probabilities. Inspect detail decisions and observations around the cue (relative bars, fields for raw grids). Distinguish missing evidence, omitted projection and poor interpretation; a choice does not prove playback. Clarify ambiguous intent. Test a small candidate with replay-decisions in independent mode, then sequential mode across neighboring bars for regressions. Use compare-decisions with replayId against history or againstReplayId. Replays are transient simulations at original inference opportunities. Propose the exact edits with supporting and contrary evidence; more switching is not the goal. Say if nothing helped. Only apply on explicit request: re-inspect the agent, verify version and clip identities are unchanged, then use update-decision-agent without changing permissions.",
       parameters: decisionOperationSchema,
       handler: async (input, invocation) => {
         const params = decisionOperationSchema.parse(input);

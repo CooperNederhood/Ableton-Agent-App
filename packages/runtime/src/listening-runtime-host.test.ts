@@ -291,7 +291,7 @@ async function fixture(
   const host = createListeningRuntimeHost(dependencies, {
     independentMetricListeners: enabled,
     decisionProvider: {
-      decide: async () => ({ choice: "hold", probabilities: { hold: 1 } }),
+      decide: async () => ({ choice: "beat", probabilities: { beat: 1 } }),
     },
     resolveOwner: async () => owner,
     resolveRepository: async () => repository,
@@ -555,9 +555,6 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
         action: "create-decision-agent",
         configuration: {
           name: "Accompaniment",
-          listenerId: "listener-0",
-          sourceDeviceReference: uuid(20),
-          sourceTrackReference: uuid(10),
           track: {
             index: 1,
             expectedName: "Drums",
@@ -573,19 +570,29 @@ describe("production v5 Arrangement listening host with synthetic native peer", 
             },
           ],
           model: "tev1:4b",
+          wires: [
+            {
+              kind: "monitor",
+              enabled: true,
+              responseMode: "automatic",
+              listenerId: "listener-0",
+              sourceDeviceReference: uuid(20),
+              sourceTrackReference: uuid(10),
+              trigger: "bar",
+              events: [],
+              inputs: [
+                {
+                  feature: "attack-activity-grid/v1",
+                  channel: "all",
+                  format: "mean",
+                },
+              ],
+              historyBars: 1,
+            },
+          ],
           policy: {
-            trigger: "bar",
-            events: [],
-            inputs: [
-              {
-                feature: "attack-activity-grid/v1",
-                channel: "all",
-                format: "mean",
-              },
-            ],
-            historyBars: 1,
             minDwellBars: 1,
-            choices: ["beat"],
+            emptyClip: "Leave space",
             instructions: "Follow the keys",
           },
         },

@@ -1234,11 +1234,39 @@ class MetricCapture {
       this.#checkDeadline();
       const reply = listenerReplyMetricSchema.parse(raw);
       this.#identity(item, reply);
-      if (reply.status === "failed")
-        this.#deny("listener-control-denied", item, [
-          failureFact("control.status", reply.status),
-          failureFact("control.reason", reply.reason),
-        ]);
+      if (reply.status === "failed") {
+        const diagnostic = [...item.buffered]
+          .reverse()
+          .find(
+            (message) =>
+              message.generation === reply.generation &&
+              message.sequence < reply.sequence &&
+              message.nativeLifecycle?.reason === "native_failure_evidence",
+          )?.nativeLifecycle;
+        // A failed reply releases ingress ownership. Skip cancel only with
+        // positive native cleanup evidence and an idle owner (checked below).
+        if (
+          reply.reason !== "metric_cleanup_unconfirmed" &&
+          diagnostic?.facts?.some(
+            (fact) =>
+              fact.field === "capture.cleanup" &&
+              fact.actual.state === "observed" &&
+              fact.actual.value === "completed",
+          )
+        ) {
+          pending.acknowledged = true;
+          item.terminal = true;
+        }
+        const code = "listener-control-denied";
+        throw new ListeningCaptureError(
+          code,
+          `Listener ${action} failed: ${reply.reason}`,
+          this.#evidence(code, item, [
+            failureFact("control.status", reply.status),
+            failureFact("control.reason", reply.reason),
+          ]),
+        );
+      }
       if (reply.status !== (action === "prepare" ? "ready" : "armed"))
         this.#deny("unexpected-control-reply", item, [
           failureFact("control.status", reply.status),

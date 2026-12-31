@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { stateProjectionSchema } from "./state-projection.js";
+export * from "./state-projection.js";
 
 import {
   listeningFeatureTypeSchema,
@@ -223,16 +225,6 @@ export const liveEventDefinitionSchema = z.discriminatedUnion("kind", [
 ]);
 export type LiveEventDefinition = z.infer<typeof liveEventDefinitionSchema>;
 
-export const MONITOR_CONTEXT_KEYS = [
-  "current",
-  "history",
-  "pattern",
-  "statistics",
-  "trends",
-  "deviations",
-  "quality",
-] as const;
-export const DEFAULT_MONITOR_CONTEXT = ["current"] as const;
 export const monitorBarTriggerStateSchema = z.object({
   kind: z.literal("monitor.bar"),
   state: z.object({
@@ -257,11 +249,7 @@ export const agentEventListenerSchema = z.object({
   /** Monitor episodes that wake this listener; omitted means every change. */
   when: z.array(monitoringEpisodeKindSchema).min(1).max(5).optional(),
   monitorCadence: z.enum(["changes", "every-bar"]).optional(),
-  monitorContext: z
-    .array(z.enum(MONITOR_CONTEXT_KEYS))
-    .min(1)
-    .max(MONITOR_CONTEXT_KEYS.length)
-    .optional(),
+  stateProjection: stateProjectionSchema.optional(),
 });
 export type AgentEventListener = z.infer<typeof agentEventListenerSchema>;
 
@@ -499,47 +487,67 @@ const decisionId = z.string().min(1).max(256);
 const role = z
   .string()
   .regex(/^[a-z][a-z0-9_-]{0,23}$/)
-  .refine((value) => value !== "hold");
-const decisionPolicy = z.strictObject({
-  instructions: z
-    .string()
-    .trim()
-    .min(1)
-    .max(1200)
+  .refine((value) => value !== "hold" && value !== "empty");
+export const synthDrums = {
+  descriptions: [
+    "Sparse drums for soft synth playing, slow or fast.",
+    "Steady drums for loud synth with few attacks, about one every other beat.",
+    "Dense drums for loud synth with many attacks, about one per beat or more.",
+    "No drums.",
+  ],
+  match:
+    "Match the drums to the synth. Prioritize intensity over rhythmic activity. Keep quiet playing sparse even when busy. For strong playing, use a steady groove when activity is low and a dense groove when activity is high. Choose silence only when the synth has stopped, allowing for a fading tail.",
+  meter:
+    " Each bar has four beats. More attacks mean a busier rhythm. No attacks and near zero volume means silence.",
+  reference:
+    " In 4/4, two attacks suggest a slow half-note pulse. Four attacks suggest a driving quarter-note pulse. For scale, 3% RMS sounds soft and 25% RMS sounds strong. Judge volume first.",
+} as const;
+export const synthInstructions =
+  synthDrums.match + synthDrums.meter + synthDrums.reference;
+
+const wireSettings = {
+  enabled: agentEventListenerSchema.shape.enabled,
+  responseMode: agentEventListenerSchema.shape.responseMode,
+};
+const decisionMonitor = z.strictObject({
+  ...wireSettings,
+  stateProjection: stateProjectionSchema.optional(),
+  kind: z.literal("monitor"),
+  listenerId: decisionId,
+  sourceDeviceReference: decisionId,
+  sourceTrackReference: z.string().uuid(),
+  synthBar: z
+    .boolean()
+    .optional()
     .describe(
-      "Explain the selected measurements and how to choose hold or a clip role. Include short contrasting examples.",
+      "Show the completed bar's full-scale RMS percent and attack count.",
     ),
   trigger: z.enum(["bar", "event", "both"]),
   includePattern: z.boolean().optional(),
-  liveEventIds: z.array(liveEventIdSchema).max(8).optional(),
   events: z
     .array(z.enum(["pattern-established", "pattern-changed", "fill"]))
     .max(3),
-  inputs: z
-    .array(
-      z.strictObject({
-        feature: listeningFeatureTypeSchema,
-        source: z
-          .enum([
-            "current",
-            "history",
-            "pattern",
-            "statistics",
-            "trends",
-            "deviations",
-          ])
-          .optional()
-          .describe(
-            "Defaults to history. Use format mean for statistics, trends and deviations; statistics and deviations require historyBars 1, 2, 4 or 8.",
-          ),
-        channel: z.enum(["all", "left", "right"]),
-        format: z.enum(["values", "mean", "change"]),
-      }),
-    )
-    .max(8),
-  historyBars: z.number().int().min(1).max(8).default(4),
-  minDwellBars: z.number().int().min(1).max(32).default(1),
-  choices: z.array(role).min(1).max(8),
+  inputs: z.array(
+    z.strictObject({
+      feature: listeningFeatureTypeSchema,
+      source: z
+        .enum([
+          "current",
+          "history",
+          "pattern",
+          "statistics",
+          "trends",
+          "deviations",
+        ])
+        .optional()
+        .describe(
+          "Defaults to history. Use format mean for statistics, trends and deviations; statistics and deviations require historyBars 1, 2, 4 or 8.",
+        ),
+      channel: z.enum(["all", "left", "right"]),
+      format: z.enum(["values", "mean", "change"]),
+    }),
+  ),
+  historyBars: z.number().int().min(1).default(4),
   intensity: z
     .strictObject({
       waitForPattern: z
@@ -556,9 +564,8 @@ const decisionPolicy = z.strictObject({
           }),
         )
         .min(1)
-        .max(8)
         .describe(
-          "Highest intensity first. The first matching attack count OR mean linear RMS suggests a role. The model can still choose any delegated role or hold.",
+          "Highest intensity first. The first matching attack count OR mean linear RMS suggests a role. The model can still choose any delegated choice.",
         ),
     })
     .optional()
@@ -566,33 +573,155 @@ const decisionPolicy = z.strictObject({
       "Use for following or complementing intensity. Includes attack positions and level without extra inputs. Assign roles in reverse for complementary playing.",
     ),
 });
+export type DecisionMonitor = z.infer<typeof decisionMonitor>;
+export const decisionWireSchema = z.discriminatedUnion("kind", [
+  decisionMonitor,
+  z.strictObject({
+    ...wireSettings,
+    kind: z.literal("event"),
+    eventId: liveEventIdSchema,
+  }),
+]);
+export type DecisionWire = z.infer<typeof decisionWireSchema>;
+const decisionPolicy = z.strictObject({
+  instructions: z.string().trim().min(1),
+  minDwellBars: z.number().int().min(1).max(32).default(1),
+  emptyClip: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Musical description for an optional quantized stop on the selected track only.",
+    ),
+});
 const identity = { agentId: z.string().uuid() };
 const revision = { ...identity, expectedVersion: z.number().int().positive() };
 export const decisionConfigurationSchema = z.strictObject({
   name: z.string().trim().min(1).max(64),
-  listenerId: decisionId,
-  sourceDeviceReference: decisionId.describe(
-    "Copy deviceReference from the selected Monitor. A replacement at the same path is not the same source.",
-  ),
-  sourceTrackReference: z.string().uuid(),
-  track: trackTargetSchema.strict(),
+  wires: z.array(decisionWireSchema).default([]),
+  track: trackTargetSchema.strict().optional(),
   clips: z
     .array(
       z.strictObject({
         role,
-        description: z.string().trim().min(1).max(128),
+        description: z.string().trim().min(1),
         sceneIndex: z.number().int().nonnegative(),
         expectedClipName: z.string().trim().min(1).max(128),
         expectedClipReference: z.string().uuid(),
       }),
     )
-    .min(1)
-    .max(8),
-  model: z.enum(["tev1:0.8b", "tev1:4b", "d1:2b"]).default("tev1:0.8b"),
+    .default([]),
+  model: z.enum(["tev1:0.8b", "tev1:4b", "d1:2b"]),
   policy: decisionPolicy,
 });
 export type DecisionConfiguration = z.infer<typeof decisionConfigurationSchema>;
+export function decisionChoiceIssue({
+  clips,
+  policy,
+}: Pick<DecisionConfiguration, "clips" | "policy">) {
+  if (!clips.length) return "Add a clip choice";
+  const count = clips.length + Number(policy.emptyClip !== undefined);
+  if (count < 2) return "Select at least two choices";
+  if (count > 26) return "Select at most 26 choices, including Empty clip";
+  if (
+    clips.some((clip) => !clip.description.trim()) ||
+    policy.emptyClip?.trim() === ""
+  )
+    return "Describe each selected clip’s musical role";
+  return undefined;
+}
+export function synthDrumPreset(clips: DecisionConfiguration["clips"]) {
+  const choices = ["sparse", "steady", "dense", "silence"];
+  if (clips.length !== choices.length)
+    throw new Error("Select sparse, steady, dense and empty loops in order");
+  return {
+    model: "tev1:4b",
+    clips: clips.map((clip, i) => ({
+      ...clip,
+      role: choices[i]!,
+      description: synthDrums.descriptions[i]!,
+    })),
+    monitor: {
+      synthBar: true,
+      trigger: "bar",
+      events: [],
+      inputs: [],
+      historyBars: 1,
+    },
+    policy: {
+      minDwellBars: 1,
+      instructions: synthInstructions,
+    },
+  } satisfies Pick<DecisionConfiguration, "model" | "clips" | "policy"> & {
+    monitor: Pick<
+      DecisionMonitor,
+      "synthBar" | "trigger" | "events" | "inputs" | "historyBars"
+    >;
+  };
+}
+const takeId = z.number().int().positive();
+const recordingRange = {
+  fromBar: takeId.optional(),
+  throughBar: takeId.optional(),
+  afterId: z.number().int().nonnegative().optional(),
+  limit: takeId.max(128).optional(),
+};
+const candidateSchema = z.strictObject({
+  model: decisionConfigurationSchema.shape.model.optional(),
+  instructions: decisionPolicy.shape.instructions.optional(),
+  descriptions: z
+    .array(
+      z.strictObject({
+        role: decisionId,
+        description: z.string().trim().min(1),
+      }),
+    )
+    .optional(),
+  projections: z
+    .array(
+      z.strictObject({
+        listenerId: decisionId,
+        stateProjection: stateProjectionSchema,
+      }),
+    )
+    .optional(),
+});
+const replayFields = {
+  ...identity,
+  take: takeId,
+  ...recordingRange,
+  mode: z.enum(["independent", "sequential"]),
+  replayId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "For sequential continuation, pass the previous page's replayId with its nextAfterId as afterId and the same candidate.",
+    ),
+  candidate: candidateSchema,
+};
+export const decisionReviewOperations = [
+  z.strictObject({
+    action: z.literal("inspect-decision-recording"),
+    take: takeId.optional(),
+    agentId: identity.agentId.optional(),
+    detail: z.enum(["summary", "decisions", "observations"]).optional(),
+    listenerId: decisionId.optional(),
+    fields: z.array(listeningFeatureTypeSchema).optional(),
+    ...recordingRange,
+  }),
+  z.strictObject({ action: z.literal("replay-decisions"), ...replayFields }),
+  z.strictObject({
+    action: z.literal("compare-decisions"),
+    replayId: z.string().uuid(),
+    againstReplayId: z.string().uuid().optional(),
+    ...recordingRange,
+  }),
+] as const;
+export type DecisionReview = z.infer<(typeof decisionReviewOperations)[number]>;
 export const decisionOperations = [
+  ...decisionReviewOperations,
   z.strictObject({
     action: z.literal("create-decision-agent"),
     configuration: decisionConfigurationSchema,
@@ -601,7 +730,9 @@ export const decisionOperations = [
     action: z.literal("update-decision-agent"),
     ...revision,
     changes: decisionConfigurationSchema.partial().extend({
-      model: decisionConfigurationSchema.shape.model.removeDefault().optional(),
+      wires: decisionConfigurationSchema.shape.wires.removeDefault().optional(),
+      clips: decisionConfigurationSchema.shape.clips.removeDefault().optional(),
+      track: trackTargetSchema.strict().nullish(),
     }),
   }),
   z.strictObject({ action: z.literal("inspect-decision-agent"), ...identity }),
@@ -624,7 +755,9 @@ export type DecisionOperation = z.infer<typeof decisionOperationSchema>;
 export const decisionViewSchema = z.strictObject({
   configuration: decisionConfigurationSchema,
   ...identity,
+  playbackEnabled: z.boolean(),
   granted: z.boolean(),
+  readiness: z.array(z.string()).optional(),
   status: z.enum(["waiting", "listening", "reconnecting", "blocked"]),
   version: z.number().int(),
   playing: decisionId.nullable(),
@@ -636,10 +769,12 @@ export const decisionViewSchema = z.strictObject({
       z.strictObject({
         bar: z.number(),
         snapshotId: z.string(),
+        trigger: z.string().optional(),
         targetBeat: z.number(),
         version: z.number(),
         input: z.string(),
         choice: z.string().optional(),
+        choiceName: z.string().optional(),
         outcome: z.string(),
         elapsedMs: z.number(),
         observedBeat: z.number().optional(),
@@ -659,7 +794,88 @@ export const decisionViewSchema = z.strictObject({
     .max(8),
 });
 export type DecisionView = z.infer<typeof decisionViewSchema>;
+const recordedAnswer = z.union([
+  z.strictObject({
+    choice: z.string(),
+    probabilities: z.record(z.string(), z.number()),
+  }),
+  z.strictObject({ error: z.string() }),
+]);
+const recordedPosition = { id: takeId, bar: takeId };
+const reviewRow = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("decision"),
+    ...identity,
+    revision: takeId,
+    continuity: takeId,
+    trigger: z.string(),
+    playing: z.string().nullable(),
+    observations: z.record(z.string(), takeId),
+    answer: recordedAnswer,
+    request: z
+      .strictObject({
+        model: decisionConfigurationSchema.shape.model,
+        state: z.string(),
+        instructions: z.string(),
+        criteria: z.record(z.string(), z.string()),
+      })
+      .optional(),
+    configuration: decisionConfigurationSchema.optional(),
+    context: z.unknown().optional(),
+    sources: z
+      .array(z.strictObject({ listenerId: z.string(), measured: z.unknown() }))
+      .optional(),
+  }),
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("observation"),
+    segment: takeId,
+    monitor: z.string(),
+    missing: z.boolean(),
+    gaps: z.array(z.string()).readonly(),
+    pattern: z.unknown(),
+    episodes: z.array(z.unknown()).readonly(),
+    current: z.unknown().optional(),
+    quality: z.unknown(),
+    measurements: z.array(z.unknown()).optional(),
+    comparisons: z.unknown().optional(),
+  }),
+  z.strictObject({
+    ...recordedPosition,
+    kind: z.literal("comparison"),
+    playing: z.string().nullable(),
+    held: z.number(),
+    before: recordedAnswer,
+    after: recordedAnswer,
+    gap: z.boolean().optional(),
+    changed: z.boolean().optional(),
+    transition: z.boolean().optional(),
+    probabilityDelta: z.record(z.string(), z.number().nullable()).optional(),
+  }),
+]);
 export const decisionResultSchema = z.strictObject({
+  review: z
+    .strictObject({
+      takes: z
+        .array(
+          z.strictObject({
+            take: takeId,
+            status: z.enum(["open", "complete", "incomplete"]),
+            reason: z.string().nullable(),
+            observations: z.number(),
+            decisions: z.number(),
+          }),
+        )
+        .optional(),
+      take: takeId.optional(),
+      replayId: z.string().optional(),
+      mode: z.enum(["independent", "sequential"]).optional(),
+      nextAfterId: z.number().optional(),
+      changed: z.number().optional(),
+      rows: z.array(reviewRow),
+    })
+    .optional(),
   agents: z.array(decisionViewSchema),
   availableEvents: z.array(
     z.object({ id: liveEventIdSchema, name: z.string(), kind: z.string() }),

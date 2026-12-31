@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "protocolVersion": 16,
+  "protocolVersion": 17,
   "envelopes": {
     "message": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -8,7 +8,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 16 },
+            "protocolVersion": { "type": "number", "const": 17 },
             "kind": { "type": "string", "const": "request" },
             "requestId": {
               "type": "string",
@@ -39,7 +39,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 16 },
+            "protocolVersion": { "type": "number", "const": 17 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -72,7 +72,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 16 },
+            "protocolVersion": { "type": "number", "const": 17 },
             "kind": { "type": "string", "const": "response" },
             "requestId": {
               "type": "string",
@@ -122,7 +122,7 @@
         {
           "type": "object",
           "properties": {
-            "protocolVersion": { "type": "number", "const": 16 },
+            "protocolVersion": { "type": "number", "const": 17 },
             "kind": { "type": "string", "const": "event" },
             "event": { "type": "string", "minLength": 1 },
             "sequence": {
@@ -152,7 +152,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 16 },
+        "protocolVersion": { "type": "number", "const": 17 },
         "kind": { "type": "string", "const": "request" },
         "requestId": {
           "type": "string",
@@ -178,7 +178,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 16 },
+        "protocolVersion": { "type": "number", "const": 17 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -212,7 +212,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 16 },
+        "protocolVersion": { "type": "number", "const": 17 },
         "kind": { "type": "string", "const": "response" },
         "requestId": {
           "type": "string",
@@ -263,7 +263,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 16 },
+        "protocolVersion": { "type": "number", "const": 17 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "minLength": 1 },
         "sequence": {
@@ -285,7 +285,7 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
-        "protocolVersion": { "type": "number", "const": 16 },
+        "protocolVersion": { "type": "number", "const": 17 },
         "kind": { "type": "string", "const": "event" },
         "event": { "type": "string", "const": "live_set.save_observed" },
         "sequence": {
@@ -402,7 +402,7 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
-          "selectedProtocolVersion": { "type": "number", "const": 16 },
+          "selectedProtocolVersion": { "type": "number", "const": 17 },
           "liveVersion": { "type": "string", "minLength": 1 },
           "remoteScriptVersion": { "type": "string", "minLength": 1 },
           "liveSetId": { "type": "string", "minLength": 1 },
@@ -4715,7 +4715,48 @@
                 ],
                 "additionalProperties": false
               },
-              "quantized": { "default": true, "type": "boolean" }
+              "quantized": { "default": true, "type": "boolean" },
+              "jam": {
+                "type": "object",
+                "properties": {
+                  "targetBeat": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "multipleOf": 4
+                  },
+                  "notBeforeBeat": { "type": "number", "minimum": 0 },
+                  "requireSilence": { "type": "boolean" },
+                  "liveSetId": { "type": "string", "minLength": 1 },
+                  "playingSlotIndex": {
+                    "type": "integer",
+                    "minimum": -2,
+                    "maximum": 255
+                  },
+                  "tempo": { "type": "number", "exclusiveMinimum": 0 },
+                  "playing": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "clipName": { "type": "string", "minLength": 1 }
+                },
+                "required": [
+                  "targetBeat",
+                  "notBeforeBeat",
+                  "requireSilence",
+                  "liveSetId",
+                  "playingSlotIndex",
+                  "tempo",
+                  "playing",
+                  "clipName"
+                ],
+                "additionalProperties": false
+              }
             },
             "required": ["action", "target", "quantized"],
             "additionalProperties": false
@@ -36194,6 +36235,8 @@
                 "exclusiveMinimum": 0,
                 "multipleOf": 4
               },
+              "notBeforeBeat": { "type": "number", "minimum": 0 },
+              "requireSilence": { "type": "boolean" },
               "liveSetId": { "type": "string", "minLength": 1 },
               "playingSlotIndex": {
                 "type": "integer",
@@ -36215,6 +36258,8 @@
             },
             "required": [
               "targetBeat",
+              "notBeforeBeat",
+              "requireSilence",
               "liveSetId",
               "playingSlotIndex",
               "tempo",

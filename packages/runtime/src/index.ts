@@ -1,3 +1,4 @@
+export { createOllamaDecisionProvider } from "./decision-model.js";
 export {
   CONFIGURATION_MISSING_CODE,
   CONFIGURATION_MISSING_MESSAGE,
@@ -63,6 +64,7 @@ export {
   type MetricRecordStagedSink,
 } from "./metric-record-ingestion.js";
 export { createStorageMetricStreamPublication } from "./metric-stream-publication.js";
+export { projectionPreviews } from "./projection-example.js";
 export {
   metricListeningDeadlines,
   type MetricListeningDeadlineOptions,

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { DecisionModels } from "./decision-models.js";
 import { performance } from "node:perf_hooks";
 import { withCorrelation } from "@ableton-agent/correlation";
 import {
@@ -41,6 +42,7 @@ import {
 } from "@ableton-agent/protocol";
 import {
   DefaultSignalRuntime,
+  projectionPreviews,
   type LiveSetSaveActionContext,
   type LiveEventRuntime,
   type LiveEventRuntimeEvent,
@@ -275,6 +277,7 @@ export interface HeadlessDesktopServiceOptions {
   liveEvents?: LiveEventRuntime;
   /** Shared Machine Listening monitors the GUI and agents arm and disarm. */
   monitors?: ListeningMonitors;
+  decisionModels?: DecisionModels;
   controlDecision?: (
     sessionId: string,
     agentInstanceId: string,
@@ -514,10 +517,12 @@ export class HeadlessDesktopService implements DesktopService {
         const decisionAgents = this.options.monitors?.decisions
           ?.list(sessionId)
           .filter((d) => d.agentInstanceId === agentId)
-          .map(({ agent: { agentId: id, version, configuration } }) => ({
-            id,
-            version,
-            configuration,
+          .map(({ agent }) => ({
+            id: agent.agentId,
+            version: agent.version,
+            configuration: agent.configuration,
+            playbackEnabled: agent.playbackEnabled,
+            ...(agent.granted && { approvedLiveSetId: owner.liveSetId }),
           }));
         if (!decisionAgents) return;
         void this.#queueSessionAction(async () => {
@@ -617,6 +622,7 @@ export class HeadlessDesktopService implements DesktopService {
     const startedAt = Date.now();
     this.#logger.info("Desktop service stopping");
     this.#acceptingActions = false;
+    await this.options.monitors?.decisions?.recording?.stop();
     if (this.#liveSetIdentityTimer !== undefined) {
       clearTimeout(this.#liveSetIdentityTimer);
       this.#liveSetIdentityTimer = undefined;
@@ -668,6 +674,8 @@ export class HeadlessDesktopService implements DesktopService {
         error,
       );
       throw error;
+    } finally {
+      await this.options.decisionModels?.stop();
     }
     try {
       await this.#signals.stop();
@@ -1102,25 +1110,28 @@ export class HeadlessDesktopService implements DesktopService {
 
   public async persistActiveSession(): Promise<DesktopSession> {
     this.#assertAccepting();
-    return this.#queueSessionAction(async () => {
-      const session = this.#requireActiveSession();
-      if (!this.#ephemeralSessionIds.has(session.id)) return session;
-      this.#ephemeralSessionIds.delete(session.id);
-      try {
-        await this.options.sessionStore.save(
-          this.#sessions.filter(({ id }) => !this.#ephemeralSessionIds.has(id)),
-        );
-      } catch (error) {
-        this.#ephemeralSessionIds.add(session.id);
-        throw error;
-      }
-      this.emit({
-        type: "sessions.changed",
-        sessions: [...this.#sessions],
-        activeSessionId: session.id,
-      });
-      return session;
+    return this.#queueSessionAction(() =>
+      this.#persistIfEphemeral(this.#requireActiveSession()),
+    );
+  }
+
+  async #persistIfEphemeral(session: DesktopSession): Promise<DesktopSession> {
+    if (!this.#ephemeralSessionIds.has(session.id)) return session;
+    this.#ephemeralSessionIds.delete(session.id);
+    try {
+      await this.options.sessionStore.save(
+        this.#sessions.filter(({ id }) => !this.#ephemeralSessionIds.has(id)),
+      );
+    } catch (error) {
+      this.#ephemeralSessionIds.add(session.id);
+      throw error;
+    }
+    this.emit({
+      type: "sessions.changed",
+      sessions: [...this.#sessions],
+      activeSessionId: session.id,
     });
+    return session;
   }
 
   public async getAgentCatalog(): Promise<DesktopAgentCatalog> {
@@ -2337,6 +2348,7 @@ export class HeadlessDesktopService implements DesktopService {
         );
       }
       await this.#withSuspendedSignals(async () => {
+        await this.options.monitors?.decisions?.recording?.stop();
         const errors = await this.#deactivateAgents(session.activeAgents);
         if (errors.length > 0) {
           throw new AggregateError(
@@ -5781,6 +5793,36 @@ export class HeadlessDesktopService implements DesktopService {
     });
   }
 
+  public async decisionModels(
+    request: Parameters<DecisionModels["request"]>[0],
+  ) {
+    this.#assertAccepting();
+    if (!this.options.decisionModels)
+      throw new Error("Decision engine unavailable");
+    return this.options.decisionModels.request(request);
+  }
+
+  public async recordDecisions(
+    sessionId: string,
+    active: boolean,
+  ): Promise<DesktopEventsState> {
+    this.#assertAccepting();
+    return this.#queueSessionAction(async () => {
+      const session = this.#requireActiveSession();
+      const recorder = this.options.monitors?.decisions?.recording;
+      if (session.id !== sessionId || !recorder)
+        throw new Error("Recording session unavailable");
+      if (active) {
+        await this.#persistIfEphemeral(session);
+        await recorder.start(
+          sessionId,
+          session.activeAgents.map((a) => a.id),
+        );
+      } else await recorder.stop();
+      return this.#eventsState();
+    });
+  }
+
   public async decision(
     agentInstanceId: string,
     operation: DecisionOperation,
@@ -5811,11 +5853,28 @@ export class HeadlessDesktopService implements DesktopService {
           item.deviceReference === target.deviceReference &&
           item.trackReference === target.trackReference,
       );
-    if (!track) return {};
+    if (!track && !target.stateProjection) return {};
     const { wire } = target;
     const event = wire && this.#liveEvents?.getState(wire.eventId);
+    const rows = target.stateProjection;
+    const reports =
+      rows && track
+        ? (this.options.monitors?.registry
+            .recent(target.listenerId)
+            .filter(
+              ({ snapshot }) =>
+                snapshot.deviceReference === target.deviceReference &&
+                snapshot.trackReference === target.trackReference &&
+                (!snapshot.sessionId ||
+                  snapshot.sessionId === target.sessionId),
+            ) ?? [])
+        : [];
     return {
-      latest: track.latest,
+      ...(rows && {
+        previewSource: reports.length ? "monitor" : "example",
+        previews: projectionPreviews(reports, rows),
+      }),
+      latest: track?.latest,
       skippedBars:
         wire && event ? (event.monitorSkippedBars?.[wire.id] ?? 0) : undefined,
     };
@@ -6176,11 +6235,14 @@ export class HeadlessDesktopService implements DesktopService {
           state: track?.state ?? null,
           periodBars: track?.periodBars ?? null,
           lastBar: track?.lastBar ?? null,
-          latest:
-            listener.connected &&
-            track?.trackReference === listener.trackReference
-              ? track.latest
-              : undefined,
+          ...(listener.connected &&
+          track?.trackReference === listener.trackReference
+            ? {
+                latest: track.latest,
+                patternVersion: track.patternVersion,
+                ...registry?.patternState(listener.listenerId),
+              }
+            : {}),
         };
       }),
       ...(this.#monitorError === undefined
@@ -6401,9 +6463,9 @@ export class HeadlessDesktopService implements DesktopService {
         ...(settings.monitorCadence === undefined
           ? {}
           : { monitorCadence: settings.monitorCadence }),
-        ...(settings.monitorContext === undefined
-          ? {}
-          : { monitorContext: settings.monitorContext }),
+        ...(settings.stateProjection && {
+          stateProjection: settings.stateProjection,
+        }),
       };
       const listener = { ...updatedListener };
       if (settings.messagePrefix === null) delete listener.messagePrefix;
@@ -6540,6 +6602,7 @@ export class HeadlessDesktopService implements DesktopService {
       activeSessionId: session.id,
       monitors: this.#monitorsState(),
       decisions: this.options.monitors?.decisions?.list(session.id) ?? [],
+      recording: this.options.monitors?.decisions?.recording?.status,
       events: session.liveEvents.map((definition) => {
         const runtime = runtimeStates.get(definition.id);
         return {
@@ -6980,7 +7043,9 @@ export class HeadlessDesktopService implements DesktopService {
             liveSetId: session.liveSetId,
             agentId: agent.id,
           },
-          saved,
+          this.#preferences.approvalPolicy === "never"
+            ? { ...saved, approvedLiveSetId: undefined }
+            : saved,
         );
     }
     this.#signals.setActiveAgentInstances(activeAgentIds);

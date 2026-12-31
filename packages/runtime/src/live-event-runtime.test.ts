@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MonitoringUpdate } from "./monitoring-controller.js";
+import { projectionRow } from "@ableton-agent/agent-config/schemas";
 import {
   createMonitoringSnapshot,
   type MonitoringBarReport,
@@ -471,6 +472,125 @@ describe("DefaultLiveEventRuntime", () => {
     vi.useRealTimers();
   });
 
+  it("publishes accepted parameter and clip changes without System 2 listeners", async () => {
+    const bridge = new FakeBridge();
+    const runtime = new DefaultLiveEventRuntime({ bridge });
+    const observe = vi.fn();
+    const unsubscribe = runtime.subscribeOccurrence(observe);
+    runtime.setConfiguration(
+      [
+        definition(eventOne, "track.triggered_clip_changed"),
+        definition(eventTwo, "parameter.value_changed"),
+      ],
+      [],
+    );
+    await runtime.start();
+    expect(bridge.subscribed).toHaveLength(2);
+    expect(observe).not.toHaveBeenCalled();
+    bridge.emit(
+      occurrence(
+        "00000000-0000-4000-8000-000000000101",
+        eventTwo,
+        1,
+        "parameter.value_changed",
+      ),
+    );
+    bridge.emit(
+      triggeredOccurrence("00000000-0000-4000-8000-000000000102", 2, {
+        state: "none",
+      }),
+    );
+    const change = triggeredOccurrence(
+      "00000000-0000-4000-8000-000000000103",
+      3,
+      { state: "stop" },
+    );
+    bridge.emit(change);
+    bridge.emit(change);
+    unsubscribe();
+    bridge.emit(
+      triggeredOccurrence("00000000-0000-4000-8000-000000000104", 4, {
+        state: "stop",
+      }),
+    );
+    expect(observe.mock.calls).toEqual([
+      [expect.objectContaining({ eventId: eventTwo })],
+      [change],
+    ]);
+    await runtime.stop();
+  });
+
+  it("snapshots the latest context per wire independently of ordered user delivery", async () => {
+    const bridge = new FakeBridge();
+    const runtime = new DefaultLiveEventRuntime({ bridge });
+    const automatic = vi
+      .fn<(request: LiveEventTurnRequest) => Promise<string>>()
+      .mockResolvedValue("ok");
+    runtime.setDeliveryService({ enqueueLiveEventTurn: automatic });
+    const bar = binding("agent", {
+      ...listener(listenerOne, eventOne, "next-prompt"),
+      monitorCadence: "every-bar",
+      stateProjection: [projectionRow(["version"])],
+    });
+    const trigger = binding(
+      "agent",
+      listener(listenerTwo, eventTwo, "automatic"),
+    );
+    const eventThree = "live-event.00000000-0000-4000-8000-000000000003";
+    const change = binding(
+      "agent",
+      listener(
+        "event-listener.00000000-0000-4000-8000-000000000003",
+        eventThree,
+        "next-prompt",
+      ),
+    );
+    const definitions = [
+      monitorDefinition(),
+      definition(eventTwo),
+      definition(eventThree),
+    ];
+    runtime.setConfiguration(definitions, [bar, trigger, change]);
+    runtime.setActiveAgentInstances(["agent"]);
+    await runtime.start();
+    runtime.recordMonitorBar(report(1));
+    runtime.recordMonitorBar(report(2));
+    bridge.emit(
+      occurrence("00000000-0000-4000-8000-000000000101", eventThree, 1),
+    );
+    bridge.emit(
+      occurrence("00000000-0000-4000-8000-000000000102", eventThree, 2),
+    );
+    expect(automatic).not.toHaveBeenCalled();
+    bridge.emit(
+      occurrence("00000000-0000-4000-8000-000000000103", eventTwo, 3),
+    );
+    await vi.waitFor(() => expect(automatic).toHaveBeenCalledTimes(1));
+    const request = automatic.mock.calls[0]![0];
+    const prompt = formatAutomaticLiveEventPrompt(request);
+    expect(prompt).toContain("Latest monitored bar:");
+    expect(prompt).toContain("summary 2");
+    expect(prompt).not.toContain("summary 1");
+    expect(prompt).toContain("summary 3");
+    const pending = await runtime.getPendingLiveEventContexts("agent");
+    expect(pending.map(({ occurrence }) => occurrence.sequence)).toEqual([
+      1, 2, 2,
+    ]);
+    expect(request.contextSnapshot).toEqual([pending[2], pending[1]]);
+    await runtime.markLiveEventContextsDelivered(
+      "agent",
+      constructNextPromptLiveEventContext(pending).deliveryIds,
+    );
+    expect(await runtime.getPendingLiveEventContexts("agent")).toEqual([]);
+    runtime.setConfiguration(definitions, [bar, trigger]);
+    bridge.emit(
+      occurrence("00000000-0000-4000-8000-000000000104", eventTwo, 4),
+    );
+    await vi.waitFor(() => expect(automatic).toHaveBeenCalledTimes(2));
+    expect(automatic.mock.calls[1]![0].contextSnapshot).toEqual([pending[2]]);
+    await runtime.stop();
+  });
+
   it("keeps only the latest bar per wire alongside ordered confirmation evidence until acknowledged", async () => {
     const runtime = new DefaultLiveEventRuntime({
       bridge: new FakeBridge(),
@@ -486,11 +606,12 @@ describe("DefaultLiveEventRuntime", () => {
         binding("agent", {
           ...listener(listenerOne, eventOne, "next-prompt"),
           monitorCadence: "every-bar",
-          monitorContext: ["pattern"],
+          stateProjection: [projectionRow(["version"])],
         }),
         binding("agent", {
           ...listener(listenerTwo, eventOne, "next-prompt"),
           when: ["pattern-established"],
+          stateProjection: [projectionRow(["state"])],
         }),
         binding(
           "eager",
@@ -536,10 +657,13 @@ describe("DefaultLiveEventRuntime", () => {
     expect(pending.map((entry) => entry.monitorEvidence?.bar)).toEqual([
       1, 2, 2,
     ]);
-    expect(Object.keys(pending[2]!.monitorEvidence!.projection)).toEqual([
-      "pattern",
-    ]);
+    expect(pending[2]!.monitorEvidence!.projection).toBe(
+      "[Pattern]\nPattern version: 1",
+    );
     const prompt = constructNextPromptLiveEventContext(pending);
+    expect(prompt.additionalContext).toContain(
+      "Pattern recognition state: tracking",
+    );
     expect(prompt.additionalContext).toContain(
       "Evidence at change confirmation:",
     );

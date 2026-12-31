@@ -32,7 +32,7 @@ const choice = (instructions, criteria) => ({
 });
 const short = Object.fromEntries(Object.keys(actions).map((k) => [k, k]));
 
-async function provider(model) {
+export async function provider(model) {
   if (["rules", "hold", "idle"].includes(model)) return { model, close() {} };
   if (snapshots[model]) {
     const [name, rev] = snapshots[model];
@@ -79,6 +79,7 @@ async function provider(model) {
     async ask(request) {
       const response = await fetch(base + "/v1/systemone", {
         method: "POST",
+        redirect: "error",
         body: JSON.stringify({ model, ...request }),
         headers: { "Content-Type": "application/json" },
         signal: globalThis.AbortSignal.timeout(10000),

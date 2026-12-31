@@ -257,6 +257,7 @@ import {
   SET_SQL_SEARCH_TOOL_NAME,
   LISTENING_AGENT_GUIDANCE,
   decisionOperationSchema,
+  isDecisionReview,
   listeningJobSchema,
   listeningOperationParamsSchema,
   listeningOperationResultSchema,
@@ -1240,7 +1241,10 @@ function toolGuidance(
   const listeningGuidance = toolNames.includes("ableton_listening")
     ? `\n\n${LISTENING_AGENT_GUIDANCE}`
     : "";
-  return `${historyGuidance}${shellGuidance}${fileGuidance}${listeningGuidance}`;
+  const decisionGuidance = toolNames.includes("ableton_decision_agents")
+    ? "\n\nFor every-bar decisions with tev1:4b at 120 BPM in 4/4, start around 250–300 total input tokens, not a hard limit. Count all monitor projections, event context, instructions, choice descriptions and model formatting. Prefer 1–2 bars of bar-level measurements and short, distinct choices; keep the musical cues the user needs. Faster tempos leave less time. Check recent live inferenceMs separately from queue delay (inferenceStartMs); offline replay can be faster. Do not assume the same budget for other models."
+    : "";
+  return `${historyGuidance}${shellGuidance}${fileGuidance}${listeningGuidance}${decisionGuidance}`;
 }
 
 function isVerifiedOperationResult(result: unknown): boolean {
@@ -2913,7 +2917,8 @@ export class CopilotAgentService implements AgentService {
           // The SDK tool boundary serializes read errors before this observer.
           // Musical context failures must not become successful read lifecycle events.
           if (
-            tool.name === "ableton_context" &&
+            (tool.name === "ableton_context" ||
+              isDecisionReview(operation.descriptor.action)) &&
             result !== null &&
             typeof result === "object" &&
             Reflect.get(result, "resultType") === "failure"
@@ -6889,6 +6894,19 @@ export class CopilotAgentService implements AgentService {
           toolMetadata = undefined;
         }
       }
+      const reviewAction =
+        toolMetadata?.action ??
+        ("toolCallId" in event.data && typeof event.data.toolCallId === "string"
+          ? state.operations.get(event.data.toolCallId)?.action
+          : undefined);
+      const toolData =
+        isDecisionReview(reviewAction) && "toolCallId" in event.data
+          ? {
+              toolCallId: event.data.toolCallId,
+              sdkEventId: event.id,
+              parentSdkEventId: event.parentId,
+            }
+          : sdkData;
       if (
         event.type === "assistant.message_start" ||
         event.type === "assistant.turn_start"
@@ -6978,7 +6996,7 @@ export class CopilotAgentService implements AgentService {
           state,
           "agent.tool.started",
           {
-            ...sdkData,
+            ...toolData,
             operationDescriptorId: toolMetadata?.operationId,
             action: toolMetadata?.action,
             mutationTarget: toolMetadata?.mutationTarget,
@@ -6995,7 +7013,7 @@ export class CopilotAgentService implements AgentService {
           state,
           "agent.tool.progress",
           {
-            ...sdkData,
+            ...toolData,
             operationDescriptorId: operation?.operationDescriptorId,
             action: operation?.action,
             mutationTarget: operation?.mutationTarget,
@@ -7012,7 +7030,7 @@ export class CopilotAgentService implements AgentService {
           state,
           "agent.tool.partial",
           {
-            ...sdkData,
+            ...toolData,
             operationDescriptorId: operation?.operationDescriptorId,
             action: operation?.action,
             mutationTarget: operation?.mutationTarget,
@@ -7034,7 +7052,7 @@ export class CopilotAgentService implements AgentService {
           state,
           event.data.success ? "agent.tool.completed" : "agent.tool.failed",
           {
-            ...sdkData,
+            ...toolData,
             arguments: operation?.arguments,
             operationDescriptorId: operation?.operationDescriptorId,
             action: operation?.action,
@@ -7452,7 +7470,9 @@ export class CopilotAgentService implements AgentService {
         const label =
           subagent === undefined ? title : `${subagent.label}: ${title}`;
         const operationArguments = sanitizeOperationRecord(
-          event.data.arguments,
+          isDecisionReview(metadata?.action)
+            ? { action: metadata?.action }
+            : event.data.arguments,
         );
         state.operations.set(event.data.toolCallId, {
           label,
@@ -7507,7 +7527,9 @@ export class CopilotAgentService implements AgentService {
       } else if (event.type === "tool.execution_complete") {
         const operation = state.operations.get(event.data.toolCallId);
         const label = operation?.label ?? "Tool operation";
-        const exposeResult = operation?.toolName !== SKILL_TOOL_NAME;
+        const exposeResult =
+          operation?.toolName !== SKILL_TOOL_NAME &&
+          !isDecisionReview(operation?.action);
         const durationMs =
           operation === undefined
             ? undefined

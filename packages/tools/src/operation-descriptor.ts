@@ -65,7 +65,6 @@ import {
   sessionSnapshotSchema,
   searchBrowserResultSchema,
   trackMutationResultSchema,
-  tracksOperationParamsSchema,
   tracksOperationResultSchema,
   transportOperationParamsSchema,
   transportOperationResultSchema,
@@ -135,6 +134,7 @@ import {
   sessionInspectParamsSchema,
   tracksCreateParamsSchema,
   tracksRenameParamsSchema,
+  trackToolOperations,
   transportCreateCuePointParamsSchema,
   transportDeleteCuePointParamsSchema,
   transportInspectArrangementParamsSchema,
@@ -415,6 +415,9 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
     ...decisionOperationSchema.options.map((inputSchema) => {
       const action = inputSchema.shape.action.value;
       const read =
+        action === "inspect-decision-recording" ||
+        action === "replay-decisions" ||
+        action === "compare-decisions" ||
         action === "list-decision-agents" ||
         action === "inspect-decision-agent";
       return {
@@ -422,13 +425,16 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
         action,
         toolName: "ableton_decision_agents",
         title: {
+          "inspect-decision-recording": "Review recorded musical decisions",
+          "replay-decisions": "Replay recorded decisions offline",
+          "compare-decisions": "Compare decision changes",
           "list-decision-agents": "List decision agents",
           "inspect-decision-agent": "Inspect decision agent",
           "create-decision-agent": "Create decision agent in shadow",
           "update-decision-agent": "Update decision agent",
           "delete-decision-agent": "Delete decision agent",
           "grant-decision-agent-actions":
-            "Allow decision agent to launch MIDI Session clips",
+            "Allow decision agent to control selected Session playback",
           "revoke-decision-agent-actions":
             "Revoke decision agent launch permission",
         }[action],
@@ -439,7 +445,7 @@ function applicationContextDescriptors(): readonly AbletonOperationDescriptor[] 
           : action === "delete-decision-agent"
             ? "destructive"
             : "reversible",
-        duration: "short",
+        duration: action === "replay-decisions" ? "long" : "short",
         mutationTarget: read ? "read" : "session",
         editScope: read ? "none" : "session",
         requiredCapability: "application.listening",
@@ -1434,7 +1440,7 @@ export const abletonOperationDescriptors = [
     readActions: new Set(["list", "get"]),
     destructiveActions: new Set(["delete"]),
   }),
-  ...domainOperationDescriptors(tracksOperationParamsSchema.options, {
+  ...domainOperationDescriptors(trackToolOperations, {
     domain: "tracks",
     toolName: "ableton_tracks",
     title: "Track operation",

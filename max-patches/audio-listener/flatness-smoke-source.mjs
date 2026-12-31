@@ -7,6 +7,7 @@ export function appendFlatnessSmokeGraph(
   inputId,
   runtimeId,
   guardId,
+  [controlId, outlet] = [runtimeId, 0],
 ) {
   const patcher = document.patcher;
   const boxes = [];
@@ -98,7 +99,7 @@ export function appendFlatnessSmokeGraph(
   patcher.lines.push(
     wire(inputId, 0, "flatness-smoke", 0),
     wire(inputId, 1, "flatness-smoke", 1),
-    wire(runtimeId, 0, "flatness-smoke-control"),
+    wire(controlId, outlet, "flatness-smoke-control"),
     wire("flatness-smoke-control", 0, "flatness-smoke", 2),
     wire("flatness-smoke", 0, "flatness-smoke-output"),
     wire("flatness-smoke-output", 0, runtimeId),

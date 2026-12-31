@@ -301,12 +301,18 @@ runs the loop:
    playback and still stops analysis after two seconds without a heartbeat.
    Shortly before the wait expires the controller cancels and re-arms,
    so the device never times out and disconnects while the user is idle.
+   Each arm still requires 32 coherent clock readings within one second.
+   The Max patch sends measurement commands only to analysis, not the clock
+   or watchdog. Its placement watcher reuses one LiveAPI handle and timer
+   while resolving the current device and parent track on each refresh.
 2. Arm the listeners with a streaming sink
    (`packages/runtime/src/monitoring-stream.ts`). Once every measurement has
    arrived for a bar, it seals the bar and derives that bar's listening
    features once, exactly as a capture listen would. Mel bands decide whether
-   bars match; the other features are kept for the summary. If the FFT
-   reader fails, it reports the missing range on the next stream flush
+   bars match; the other features are kept for the summary. The stereo FFT
+   keeps the next queued frame visible throughout each processing block so
+   the reader can catch up after a missed poll without skipping frames.
+   If the reader fails, it reports the missing range on the next stream flush
    so healthy measurements can keep sealing bars.
 3. Each sealed bar goes to that track's `MonitoringObserver`
    (`packages/protocol/src/monitoring-observer.ts`). This state machine tries
@@ -394,22 +400,103 @@ silently disappearing. The match threshold
 (`MONITORING_MATCH_THRESHOLD`, 0.25) is calibrated against real Live audio.
 Steady repeats score below about 0.2 and a real change scores about 1.0.
 
+In the main tab's **Wiring** inspector, each active Monitor shows a letter
+for the current pattern version, its length, and the latest detection bar.
+Letters count establishments, not unique sounds: returning to an earlier
+groove after a change earns a new letter. A fill keeps the current letter.
+Expand the tile to cycle through views of the stored loop (numbers under
+the graph are positions within the loop). **History** shows earlier
+detections without repeating the event in the compact row.
+
+## Review a performance
+
+In Wiring, choose **Record decisions** before playing, then **Stop recording**.
+Starting a take saves the Signature session, even for an untitled Set. It
+does not save or change the Live Set. Reopening the session leaves recording
+off. Each controlling agent can review only its own decisions and the monitor
+observations connected to them.
+Ask the controlling agent, for example:
+
+> I opened the DFAM filter and added attacks, but the beat stayed sparse.
+> Did the model see that change? Try a better projection on this take.
+
+The agent can compare what the monitor measured, the exact text shown to the
+model and the choices and probabilities it returned. That does not prove a clip
+actually played. **Independent** replay keeps the original playing clip at each
+decision. **Sequential** replay carries simulated choices forward, so you can
+hear the performance once and still check how a change affects later decisions.
+Neither plays Live. Ask explicitly to apply a proposed edit.
+
 ## Decision agents
 
-Start the local [Ollama server](testing.md#local-drummer-decision-benchmark-opt-in-macos)
-on `127.0.0.1:11439` with an installed System One model. Use steady 4/4,
+The main tab's **Wiring** inspector shows the latest decision and its input
+bar above a read-only clip bank. The highlighted pad is the agent's choice;
+Playing and Queued describe playback separately. Expand **Trigger & history**
+for timing and scroll through the previous 39 decisions, newest first.
+The 40-decision limit does not apply to recorded takes.
+Changing the bank through Wiring or a tool
+updates the pads immediately. Decisions retain the names chosen at the time,
+and an earlier revision's choice does not highlight a replacement pad.
+
+In Wiring, name the agent, choose a local model and give it standing instructions.
+You can change these later. Saving does not require a connected device.
+Connect a Monitor or a Live Event as a trigger. Under **Decisions → Clip launching**,
+select a MIDI track, check the named Session clips the agent may launch and
+describe each one's musical role. Ollama needs 2–26 choices. The playing clip
+is marked **Playing**; choosing it again leaves playback unchanged.
+**Empty clip** is an optional choice to stop just this track on the bar,
+not a slot to record into. It requires global One Bar quantization. Describe
+when the track should drop out. One clip plus **Empty clip** is enough.
+Other sources can supply context without triggering a decision.
+Triggers at the same bar boundary share one prediction. Context never delays
+it: older measurements show their age and missing ones are unknown.
+
+With clip choices configured, **Edit projection** estimates how many beats
+the model needs for the displayed bar at the Set's tempo. It counts this
+monitor, instructions and choices, not other sources. The agent panel uses
+the last input instead, so you can try different instructions or choices.
+Timing covers only the model call, not listening, queueing or clip launch.
+The estimate starts from warm M1 Max benchmarks and adapts after three
+timed decisions on the current revision. Hardware, load and prompt caching
+can change the result. This is guidance, not a launch deadline or input cap.
+
+Controllers with `ableton_decision_agents` get a starting budget in their
+system prompt: about 250–300 total input tokens for Tev 4B deciding every
+bar at 120 BPM in 4/4. This includes all sources, instructions, choices and
+model formatting. Start with one or two bars of the most relevant measurements
+and adjust using live inference times, not offline replay speed alone.
+
+Signature includes its own Ollama runtime. In **Agent settings → Local model**,
+select an approved model to download its weights once. You can keep editing
+while it downloads, cancel, or retry. Once it says **Ready offline**, save
+the agent. Live decisions and replay use the same local engine and model store,
+independent of any standalone Ollama installation. The separate server in
+[testing](testing.md#local-drummer-decision-benchmark-opt-in-macos) is for CLI benchmarks.
+
+Use steady 4/4,
 One Bar launch quantization and a separate target track. While stopped,
-connect an existing Monitor to one or more named agents. Each agent chooses
-between holding and launching a looping MIDI Session clip. For example:
+configure the looping MIDI Session clips.
+For example:
 
 > Write a sparse and a driving beat on Drums. Follow the synth Monitor.
-> Stay out at first, then enter when there's space. Use Tev1 4B. I'll press Play.
+> Include Empty clip to stay out at first, then enter when there's space. Use Tev1 4B. I'll press Play.
 
 Wiring and the controlling agent edit the same definition. Changes apply
-to fresh evidence without a restart. Each agent begins in shadow and needs
-explicit permission to launch. The musician controls transport.
+to fresh evidence without a restart. **Allow clip launches and stops in Live**
+starts checked. Clear it and save to audition decisions without changing
+playback. The session remembers your choice. For a clip bank that has not
+been approved yet, choose **Approve playback for these clips** in Wiring.
+Recording decisions never changes playback permission. The musician controls transport.
+
+Live assigns new object IDs when it reopens a Set. On resume, Signature
+matches the saved MIDI track by unique name and position, its clips by
+scene and name, and its monitors by device path. If a match is missing or
+ambiguous, the saved configuration stays intact for review in Wiring.
+When IDs change, the descriptions and playback preference carry over,
+but choose **Approve playback for these clips** before the agent can act.
+
 Each listening device owns one State Machine. Wires choose current measurements,
-up to eight bars of shared history, or the matching phase of the established
+recent history, or the matching phase of the established
 pattern **before** the current bar updates it. A change compares bar means
 against the previous bar or that pattern phase. Missing values appear as `?`.
 `bar` uses completed bars even if the player never repeats.
@@ -417,8 +504,43 @@ against the previous bar or that pattern phase. Missing values appear as `?`.
 and events alongside each bar. These are two views of one capture, not two
 listeners. A feature can supply its own values, per-dimension means or the
 change between two bar means. Missing evidence is not silence.
+For raw histories longer than the monitor's eight bars, the requesting agent
+keeps references to additional bars as they arrive. A gap or new pass clears
+that extra history. Summary windows remain 1, 2, 4 or 8 bars.
 
-For intensity following, use `policy.intensity` instead of asking the model
+### Hardware synth rehearsal
+
+1. In Live 11, select your interface's correct **Ext. In** channel on an
+   audio track (mono for a single cable), set Monitor to **In**, and put the
+   Signature listener on that track. Leave recording off. Check the meter
+   while playing and keep the input gain steady without clipping.
+2. On a separate drum track, prepare four named looping MIDI Session clips:
+   sparse, steady, dense and an **empty MIDI loop** (not an empty slot).
+   Use Trigger, Legato off, no follow actions and One Bar quantization.
+3. In Wiring, create a named decision agent and connect the synth Monitor.
+   Open the agent, select the drum track and add those four clips **in that order**. Click **Use Tev
+   4B synth preset** under **Synth preset**. Review the descriptions.
+   Leave **Empty clip** unchecked: this preset uses a real empty MIDI loop.
+   Clear **Allow clip launches and stops in Live** and save in shadow.
+   Press Play and try quiet fast notes, a strong held
+   note, strong repeated notes and a pause. Inspect the inputs and decisions.
+4. If the choices fit, enable playback and save. Listen through bar one,
+   allow bar two for processing and expect a switch on bar three when on
+   time. Choosing the current loop does not restart it. Silence launches
+   the approved empty loop, not a track mute or transport stop; tails can ring out.
+
+`Synth: volume 3% RMS, 2 attacks per bar.` means the average of both
+channels' sixteenth-note RMS amplitudes rounded to a percentage of digital
+full scale, and two detected attacks over the completed 4/4 bar. This is
+not perceived loudness or a percentage of your synth's maximum. A rounded
+0% is not proof of silence. Missing level or attack data skips the decision.
+Compare soft and strong playing in shadow and edit the 3% and 25% examples
+in the instructions to match your gain. The model interprets these examples;
+the preset does not apply thresholds.
+
+### Other policies
+
+For explicit intensity bands, set `intensity` on the monitor wire instead of asking the model
 to do arithmetic. It preserves the sixteenth-note attack pattern and compares
 attacks per bar and mean linear RMS against the agent's ordered `bands`.
 The first band meeting either minimum suggests a role. It does not restrict
@@ -429,15 +551,22 @@ to complement the player. `waitForPattern`
 can delay entry until the observer is tracking. Other policies still use the
 agent's chosen features and roles directly.
 
-After approval, press Play. `hold` means stay silent before entry or keep the
-current groove without restarting it. Live queues launches; the runtime
-starts the model while Live checks playback, using the last confirmed clip
-and bars held through the observed bar. A queued launch needs confirmation
-first. A takeover discards the prediction. The scheduler uses Live's playhead
+After approval, press Play. Choosing **Empty clip** on a stopped track
+or reselecting the playing clip sends no command. On a Monitor pass, the
+runtime watches the target track's playing and triggered slots. Once subscribed,
+it reuses a confirmed playback snapshot and advances its beat from elapsed time
+and the measured bar boundary. A slot change or command clears that snapshot.
+Until the watches are active, or if they fail, it reads Live directly. Event-only
+triggers reuse their initial clock read. A queued launch needs confirmation
+before it counts as playing. A takeover discards the prediction.
+
+The scheduler uses the playhead
 to select a future bar independently of when the model finishes. If the next
 boundary is too close, it selects the following one. A new bar replaces an
-unfinished prediction. Once a choice is ready, the bar that opens its launch
-window waits for readback instead of cancelling the launch. It never retargets a late
+unfinished prediction. The runtime sends one conditional command without a
+second preflight. Live checks the actual beat before acting. The next bar can
+start inference during confirmation, but cannot issue a competing command.
+The runtime never retargets a late
 answer. `capture-failed` means the input pass failed, not that you pressed Stop.
 This is not beat-by-beat accompaniment. Ask for
 shadow mode to see decisions without sending launches, or ask what the

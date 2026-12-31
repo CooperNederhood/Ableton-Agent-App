@@ -102,7 +102,13 @@ if (arrangement !== -1) {
       const source = armed.tracks.find(
         (t) => t.trackReference === lead.reference,
       );
-      const policy = {
+      const monitor = {
+        kind: "monitor",
+        enabled: true,
+        responseMode: "automatic",
+        listenerId: source.listenerId,
+        sourceDeviceReference: source.deviceReference,
+        sourceTrackReference: lead.reference,
         trigger: "both",
         events: ["pattern-established", "pattern-changed", "fill"],
         inputs: long
@@ -115,8 +121,6 @@ if (arrangement !== -1) {
               },
             ],
         historyBars: 1,
-        minDwellBars: 1,
-        choices: long ? ["sparse", "drive"] : ["sparse"],
         ...(long
           ? {
               intensity: {
@@ -128,14 +132,15 @@ if (arrangement !== -1) {
               },
             }
           : {}),
+      };
+      const policy = {
+        minDwellBars: 1,
         instructions: long
-          ? "Choose the intensity match when different, otherwise hold."
-          : "Positive attack count means sparse. 0 -> hold; 0.25 -> sparse.",
+          ? "Choose the intensity match, including the current clip."
+          : "Positive attack count means sparse. 0 -> current clip; 0.25 -> sparse.",
       };
       const scope = {
-        listenerId: source.listenerId,
-        sourceDeviceReference: source.deviceReference,
-        sourceTrackReference: lead.reference,
+        wires: [monitor],
         name: "Operator follower",
         track,
         clips,
@@ -211,9 +216,8 @@ if (arrangement !== -1) {
           await agent.update({
             policy: {
               ...policy,
-              choices: ["drive"],
               instructions:
-                "Positive attack count means drive. 0 -> hold; 0.25 -> drive.",
+                "Positive attack count means drive. 0 -> current clip; 0.25 -> drive.",
             },
           });
           revised = true;

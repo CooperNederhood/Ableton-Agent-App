@@ -2024,6 +2024,38 @@ describe("Ableton tools", () => {
     ).toEqual(abletonToolMetadata.map(({ name }) => name));
   });
 
+  it("reviews only recorded decisions without connecting to Live", async () => {
+    const ports = services();
+    ports.getConnectionStatus.mockResolvedValue({ state: "disconnected" });
+    const request = { action: "inspect-decision-recording" as const };
+    const result = {
+      ...request,
+      agents: [],
+      availableEvents: [],
+      review: { takes: [], rows: [] },
+    };
+    const executeListeningOperation = vi.fn(async () => result);
+    const tool = toolByName(
+      createAbletonTools({ ...ports, executeListeningOperation }),
+      "ableton_decision_agents",
+    );
+    const call = {
+      sessionId: "sdk",
+      toolName: tool.name,
+      toolCallId: "review",
+      arguments: request,
+    };
+    expect(await tool.handler?.(request, call)).toEqual(result);
+    expect(ports.getConnectionStatus).not.toHaveBeenCalled();
+    expect(
+      await tool.handler?.({ ...request, path: "other.sqlite" }, call),
+    ).toMatchObject({ resultType: "failure" });
+    expect(
+      await tool.handler?.({ action: "list-decision-agents" }, call),
+    ).toMatchObject({ resultType: "failure" });
+    expect(executeListeningOperation).toHaveBeenCalledOnce();
+  });
+
   it("keeps decision and listening actions disjoint when sharing an executor", async () => {
     const executeListeningOperation =
       vi.fn<NonNullable<AbletonToolServices["executeListeningOperation"]>>();

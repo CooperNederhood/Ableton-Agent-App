@@ -61,6 +61,7 @@ import type {
   DesktopLifecycleState,
   DesktopAgentEventListener,
   DesktopEventsState,
+  DesktopApi,
   DecisionOperation,
   DecisionResult,
   DesktopMonitorsState,
@@ -261,6 +262,11 @@ export interface DesktopService {
     processingPolicyIds: string[],
   ): Promise<DesktopOutputAssignment>;
   listLiveEvents(): Promise<DesktopEventsState>;
+  decisionModels: DesktopApi["events"]["decisionModels"];
+  recordDecisions(
+    sessionId: string,
+    active: boolean,
+  ): Promise<DesktopEventsState>;
   decision(
     agentInstanceId: string,
     operation: DecisionOperation,

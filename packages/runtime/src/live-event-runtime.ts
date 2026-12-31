@@ -7,8 +7,7 @@ import type {
   PreparedContextProvider,
 } from "@ableton-agent/application";
 import {
-  DEFAULT_MONITOR_CONTEXT,
-  MONITOR_CONTEXT_KEYS,
+  levelAndPulse,
   MAX_LIVE_EVENT_HISTORY_LENGTH,
   liveEventOccurrenceSchema,
   type AgentEventListener,
@@ -43,6 +42,7 @@ import {
 import { noopLogger, type Logger } from "@ableton-agent/shared";
 import type { MonitoringUpdate } from "./monitoring-controller.js";
 import type { MonitoringBarReport } from "./monitoring-stream.js";
+import { formatStateProjection } from "./state-projection.js";
 import type { PreparedContextCacheStatus } from "./prepared-context.js";
 
 export interface LiveEventBridge {
@@ -117,6 +117,9 @@ export interface LiveEventRuntime extends LiveEventContextProvider {
     listener?: AgentEventListener,
   ): PreparedContextCacheStatus;
   subscribe(listener: (event: LiveEventRuntimeEvent) => void): () => void;
+  subscribeOccurrence?(
+    listener: (event: LiveEventOccurrence) => void,
+  ): () => void;
   /** Delivers episodes only to events bound to the reporting device. */
   recordMonitorUpdate(update: MonitoringUpdate): void;
   recordMonitorBar(report: MonitoringBarReport): void;
@@ -211,54 +214,24 @@ function listenerSignature(
     listener.preparedContext ?? null,
     listener.when ?? null,
     listener.monitorCadence ?? null,
-    listener.monitorContext ?? null,
+    listener.stateProjection ?? null,
   ]);
-}
-
-const descriptors = [
-  "level-grid/v1",
-  "attack-activity-grid/v1",
-  "centroid-grid/v1",
-  "pitch-grid/v1",
-];
-
-function compactDescriptors(value: Readonly<Record<string, unknown>>) {
-  return Object.fromEntries(
-    descriptors.map((key) => [key, value[key] ?? null]),
-  );
 }
 
 function monitorEvidence(
   report: MonitoringBarReport,
   listener: AgentEventListener,
 ) {
-  const { id: snapshotId, passId, projection } = report.snapshot;
-  const selected = new Set(listener.monitorContext ?? DEFAULT_MONITOR_CONTEXT);
-  const fields: Record<string, unknown> = {};
-  for (const key of MONITOR_CONTEXT_KEYS) {
-    if (!selected.has(key)) continue;
-    if (key === "pattern") fields[key] = projection.pattern;
-    else if (key === "history") {
-      fields[key] = projection.history.slice(-4).map(({ bar, current }) => ({
-        bar,
-        current: compactDescriptors(current),
-      }));
-    } else if (key === "statistics" || key === "deviations") {
-      fields[key] = Object.fromEntries(
-        descriptors.map((type) => [
-          type,
-          key === "statistics"
-            ? { 4: projection.statistics[type]?.[4] ?? null }
-            : {
-                previous: projection.deviations[type]?.[1] ?? null,
-                prior4: projection.deviations[type]?.[4] ?? null,
-                expected: projection.expectedDelta[type] ?? null,
-              },
-        ]),
-      );
-    } else fields[key] = compactDescriptors(projection[key]);
-  }
-  return { snapshotId, passId, bar: report.bar, projection: fields };
+  const { id: snapshotId, passId } = report.snapshot;
+  return {
+    snapshotId,
+    passId,
+    bar: report.bar,
+    projection: formatStateProjection(
+      report,
+      listener.stateProjection ?? levelAndPulse,
+    ),
+  };
 }
 
 type PatternState = Extract<
@@ -335,9 +308,14 @@ export class DefaultLiveEventRuntime
   readonly #listenersByEvent = new Map<string, AgentLiveEventListener[]>();
   readonly #activeAgentInstanceIds = new Set<string>();
   readonly #nextPrompt = new Map<string, PendingLiveEventContext[]>();
+  // A user acknowledgement drains the queue, not the latest observation per wire.
+  readonly #latestContext = new Map<string, PendingLiveEventContext>();
   readonly #automatic = new Map<string, AutomaticAgentQueue>();
   readonly #settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   readonly #subscribers = new Set<(event: LiveEventRuntimeEvent) => void>();
+  readonly #occurrenceSubscribers = new Set<
+    (event: LiveEventOccurrence) => void
+  >();
   readonly #subscriptionFingerprints = new Map<string, string>();
   readonly #subscriptionRetryAttempts = new Map<string, number>();
   readonly #subscriptionRetryTimers = new Map<
@@ -527,6 +505,13 @@ export class DefaultLiveEventRuntime
   ): () => void {
     this.#subscribers.add(listener);
     return () => this.#subscribers.delete(listener);
+  }
+
+  public subscribeOccurrence(
+    listener: (event: LiveEventOccurrence) => void,
+  ): () => void {
+    this.#occurrenceSubscribers.add(listener);
+    return () => this.#occurrenceSubscribers.delete(listener);
   }
 
   public async getPendingLiveEventContexts(
@@ -1091,6 +1076,16 @@ export class DefaultLiveEventRuntime
     receivedAt: string,
     report?: MonitoringBarReport,
   ): void {
+    if (
+      !state.definition.enabled ||
+      state.definition.kind !== occurrence.kind ||
+      state.resolution.status !== "resolved" ||
+      state.resolution.trackReference !== occurrence.target.trackReference ||
+      state.history.some(
+        (item) => item.occurrenceId === occurrence.occurrenceId,
+      )
+    )
+      return;
     state.latestState = occurrenceState(occurrence);
     state.history.push(occurrence);
     if (state.history.length > this.#historyLimit) {
@@ -1128,6 +1123,19 @@ export class DefaultLiveEventRuntime
         traceId,
       );
       return;
+    }
+    if (occurrence.kind !== "track.pattern_changed") {
+      for (const subscriber of this.#occurrenceSubscribers) {
+        try {
+          subscriber(occurrence);
+        } catch (error) {
+          this.#diagnostic(
+            "error",
+            "Live event occurrence subscriber failed",
+            error,
+          );
+        }
+      }
     }
     this.#dispatch(state, occurrence, traceId, receivedAt, report);
   }
@@ -1255,6 +1263,10 @@ export class DefaultLiveEventRuntime
     pending: PendingLiveEventContext,
     classification: LiveEventDefinition["classification"],
   ): void {
+    this.#latestContext.set(
+      `${pending.agentInstanceId}:${pending.listener.id}`,
+      pending,
+    );
     const entries = this.#nextPrompt.get(pending.agentInstanceId) ?? [];
     if (classification === "continuous") {
       const displaced = entries.find(
@@ -1434,7 +1446,13 @@ export class DefaultLiveEventRuntime
           const startedAt = this.#now().getTime();
           this.#recordDelivery("live-event.dispatch.requested", next);
           try {
-            await service.enqueueLiveEventTurn(next);
+            const trigger = next.occurrence;
+            const contextSnapshot = [...this.#latestContext.values()].filter(
+              (entry) =>
+                entry.agentInstanceId === agentInstanceId &&
+                entry.occurrence.occurrenceId !== trigger.occurrenceId,
+            );
+            await service.enqueueLiveEventTurn({ ...next, contextSnapshot });
             const durationMs = this.#now().getTime() - startedAt;
             this.#recordDelivery("live-event.delivery.completed", next, {
               outcome: "success",
@@ -1668,6 +1686,9 @@ export class DefaultLiveEventRuntime
     for (const [agentId, entries] of this.#nextPrompt) {
       this.#nextPrompt.set(agentId, entries.filter(keep));
     }
+    for (const [id, entry] of this.#latestContext) {
+      if (!retain(entry)) this.#latestContext.delete(id);
+    }
     for (const queue of this.#automatic.values()) {
       queue.discrete.splice(
         0,
@@ -1681,6 +1702,12 @@ export class DefaultLiveEventRuntime
   }
 
   #emitState(state: MutableState): void {
+    if (state.resolution.status !== "resolved") {
+      for (const [key, entry] of this.#latestContext) {
+        if (entry.occurrence.eventId === state.definition.id)
+          this.#latestContext.delete(key);
+      }
+    }
     const event: LiveEventRuntimeEvent = {
       type: "state.changed",
       state: { ...state, history: [...state.history] },

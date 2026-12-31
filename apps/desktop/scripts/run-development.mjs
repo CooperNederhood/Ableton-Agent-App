@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import "./prepare-ollama.mjs";
 
 const debug = process.argv.includes("--debug");
 const forwardedArguments = process.argv

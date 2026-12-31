@@ -145,6 +145,13 @@ before release. Never fit to validation quizzes.
 
 ### Local drummer decision benchmark (opt-in, macOS)
 
+For session recording and replay, run `pnpm exec vitest run packages/runtime/src/decision-agents.test.ts`.
+The deterministic provider checks the stored request, alternate projections,
+and how simulated clip changes affect later bars. Use the Wiring control in an
+isolated Desktop session to try [musical feedback](listening.md#review-a-performance)
+with a local model. Unlike the benchmark below, recorded takes have no fixed
+correct answer.
+
 This script feeds synthetic observations to local decision providers, **not**
 audio. A test situation appears under three playing instructions. Use `dev`
 to select a format, then `held` to evaluate untouched situations. Compare
@@ -242,6 +249,90 @@ MIDI track. The track has no instrument: this checks MIDI and
 timing, not the sound of a kit. See `.test-artifacts/jam/` for decisions and
 playing/queued samples. These runtime checks do not exercise SDK approval.
 
+#### Offline System One decisions
+
+Capture the reviewed `system-one-failures.als` once. Quit Live and Signature
+first and use a matching packaged build and installed integrations. The runner
+plays a copy, not the original. It records six families of synth measurements
+and the enabled MIDI notes in the three drum loops, not drum audio. It publishes
+`capture.jsonl` only after all 33 bars replay like the live observations. Use
+a new `--out` directory for another capture; existing data is not overwritten.
+
+```sh
+pnpm decision:capture --set /absolute/path/to/system-one-failures.als --out .test-artifacts/system-one
+```
+
+From here only the local Ollama server above is needed. Run a baseline, then
+pass its printed report path to compare a single change:
+
+```sh
+pnpm decision:eval --data .test-artifacts/system-one --model tev1:4b
+pnpm decision:eval --choices midi --against .test-artifacts/decision-evals/run-EXAMPLE/report.json
+```
+
+Add a pure function to the corresponding lookup in
+`scripts/lib/decision-prompts.mjs` and select it by name. Defaults come first:
+
+| Option | Variants | Input |
+| --- | --- | --- |
+| `--state` | `means`, `relative`, `musical`, `percent` | Synth grids and means through the current bar only |
+| `--choices` | `short`, `midi`, `musical`, `roles`, `cadence` | Embers, Pocket and Overdrive loops; silence always means no drums |
+| `--instructions` | `brief`, `detailed`, `match`, `guided`, `concise`, `meter`, `reference` | Musical objective, independent of the performance |
+
+Use one shared control to separate the effect of labels from the effect of
+teaching Tev the units. Pass the control report to both comparisons:
+
+```sh
+pnpm decision:eval --choices musical --instructions match
+pnpm decision:eval --state musical --choices musical --instructions match --against "$CONTROL"
+pnpm decision:eval --state means --choices musical --instructions guided --against "$CONTROL"
+pnpm decision:eval --state means --choices musical --instructions concise --against "$CONTROL"
+```
+
+The musical reference labels RMS below 0.001 as negligible and 0.1 or above
+as high. More than two attacks per bar counts as high activity. These are
+experimental assumptions, not production rules. The guided track passes
+unchanged numeric means and explains their units without those thresholds.
+`concise` explains only the direction of each measurement, without arithmetic.
+
+To leave the musical judgment to Tev while changing the numeric units:
+
+```sh
+pnpm decision:eval --model tev1:4b --state percent --choices roles --instructions meter
+pnpm decision:eval --model tev1:4b --state percent --choices cadence --instructions reference --all-orders
+```
+
+`percent` rounds mean linear RMS to a whole percentage of full scale and
+converts mean attacks per sixteenth to a count over the 16 steps in a 4/4 bar.
+A displayed 0% can include a quiet tail. `roles` describes when each groove
+fits, and `meter` explains how to interpret the numbers. Neither the state nor
+the scorer chooses a groove for the model.
+
+To check for a preference for the first or last option, run each prompt in
+all 24 orders. Only the order of the criteria changes; each description stays
+with its clip. `cadence` describes the pulse in beats and `reference` gives
+examples of soft and strong RMS levels, not cutoffs applied by the app.
+
+```sh
+pnpm decision:eval --state percent --choices roles --instructions meter --all-orders
+pnpm decision:eval --state percent --choices cadence --instructions reference --all-orders
+```
+
+Compare the worst score, number of perfect orders, and bars whose answers
+changed across orders. The 792 decisions reuse the same 33 bars, not new
+performances. Failures count as misses, not alternative choices. `--against`
+is for single-order reports only.
+
+Each request asks which part should play, without playback history or a hold
+option. The scorer expects Embers, Pocket, Embers and Overdrive for eight bars
+each, then silence on bar 33 even if the synth tail is audible. These are four
+repeated situations and an ending, not 33 independent compositions.
+`report.json` records exact requests, responses, probabilities, token usage
+and elapsed request time (including cache hits). Failed answers count as misses,
+not silence. Check the entry, three switches and stop separately from the 28
+stable bars. `comparison.json` shows changed answers and the shift in probability
+of the expected choice for each bar on the same dataset and model.
+
 #### Local Arrangement timing
 
 Quit Live and Signature first. Use the same installed integrations and local
@@ -259,7 +350,7 @@ on the 909 track. The controlled provider selects Embers, Pocket, Embers,
 Pocket from completed bars in each eight-bar section. The second pass uses
 `tev1:4b` with only current mean linear RMS and attack activity: follow the
 synth's intensity, from quiet sustained through moderate to loud rapid;
-hold for silence or when the groove fits. No schedule or intensity cue is
+select the current clip for silence or when the groove fits. No schedule or intensity cue is
 supplied to the model. Both use the normal scheduler and launch checks.
 
 Read `controlled/receipt.json` and `model/receipt.json`. Entry is separate;

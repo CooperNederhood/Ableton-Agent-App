@@ -73,6 +73,7 @@ directories with owner-only (`0700`) permissions.
         ├── live-set.json
         └── session-state/{app-session-id}/
             ├── session.json                    session manifest
+            ├── decision-recordings.sqlite      optional musical feedback takes
             ├── artifacts/plan.md               shared plan document
             ├── context/entity-context.sqlite   listening observations
             └── agents/  skills/  artifact-state/  memory/
@@ -91,6 +92,7 @@ directories with owner-only (`0700`) permissions.
 | `copilot/` | Copilot SDK conversations and session state | Copilot SDK, via `CopilotAgentService` in `packages/application` |
 | `copilot/artifact-workspaces/` | Scratch copies of memory and skills the agent edits before review; reseeded from the real folders and removed when the session ends | `packages/application/src/artifact-workspace.ts` |
 | `system/memory/`, `*/memory/` | Memory topics and generated `INDEX.md`, written only after the user approves a draft | `packages/agent-config/src/memory.ts` |
+| `system/decision-models/` | Bundled Ollama's home and downloaded weights, shared across profiles in the same storage root | `apps/desktop/src/main/decision-models.ts` |
 | `observability/` | Profile-wide history journal and quiz database (`quiz-history.sqlite`, storing MC and recreation challenges) | `packages/observability` (see [Observability](observability.md)), `packages/project-state` (`mc-quiz-store.ts`) |
 | `logs/` | Redacted Desktop log | `apps/desktop/src/main/logger.ts` |
 | `*/session-state/{id}/context/` | Listening passes and derived audio features | `packages/project-state` (`context-repository.ts`) |
@@ -129,6 +131,12 @@ To get a session's folder, you must pass all three IDs as a
 `sessionId`) to `resolveNestedSessionStorage()`. A session ID alone is not
 enough. `relocateLiveSetStorage()` moves a Set's folder when it gets assigned
 to a project.
+
+**Record decisions** creates the SQLite file only on the first take. A worker
+batches observations and inferences outside the live callback. Closing a session
+keeps its takes; removing the session directory removes them. An interrupted
+take is incomplete, never resumed. The file contains no audio, transport log,
+chat or replay results. It is separate from Desktop History.
 
 ## Scoped agents and skills
 

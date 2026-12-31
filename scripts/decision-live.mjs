@@ -187,6 +187,7 @@ export async function runPass(
     listening: (deps) =>
       (host = createListeningRuntimeHost(deps, {
         onMonitoringBar: observer.onBar,
+        wrapMonitoringSink: observer.wrapMonitoringSink,
         decisionProvider: observer.decisionProvider,
         independentMetricListeners: true,
         resolveOwner: async () => owner,
@@ -270,7 +271,14 @@ export async function runPass(
     await live.executeTransportOperation({ action: "seek", time: 0 });
     const ids = await readyListeners();
     if (exercise) {
-      receipt = await exercise({ live, host, ids, context, owner });
+      receipt = await exercise({
+        live,
+        host,
+        ids,
+        context,
+        owner,
+        liveEvents: runtime.liveEvents,
+      });
     } else {
       const armed = await registry.arm({ listenerIds: ids }, context);
       assert.equal(armed.status, "armed", JSON.stringify(armed.error));

@@ -14,17 +14,39 @@ For [decision agents](listening.md#decision-agents), discover existing Monitors
 with `ableton_listening` and verify the target MIDI Session clips. Then use
 `ableton_decision_agents`, which shares its definitions with Wiring:
 
-- `create-decision-agent` connects a named agent in shadow. It can decide but cannot launch.
+- `create-decision-agent` requires a name, model and standing instructions, e.g. `configuration: {"name":"Selector","model":"tev1:4b","policy":{"instructions":"Launch on a build; otherwise wait."}}`. Inspect `readiness` for missing setup and `granted` for launch permission.
 - `list-decision-agents` and `inspect-decision-agent` return IDs, versions, available Live Events and recent results.
+- `inspect-decision-recording` lists the controller's session takes. Select `take` for the decision summary, `detail: "decisions"` for inputs or `detail: "observations"` for measurements. Use `fields` for specific grids. Filter by `agentId`, `listenerId`, `fromBar` and `throughBar` (take-relative); page with `afterId` and `limit`.
+- `replay-decisions` takes `take`, `agentId`, `mode` (`independent` or `sequential`) and `candidate` (model, instructions, role descriptions or monitor projections). Use `{}` for a baseline. Only recorded inference opportunities are tested. Each window starts from recorded context. Missing evidence or a request mismatch is a gap, not a prediction.
+- `compare-decisions` compares a transient `replayId` with history or `againstReplayId` for the same agent and take. Review does not change Live, routing, permissions, triggers or clip membership. Re-inspect before applying an explicitly requested change.
 - `update-decision-agent` changes the next decision without a restart. Send `agentId` and the latest `expectedVersion` for all changes.
-- `grant-decision-agent-actions` asks the musician to approve the exact clips. `revoke-decision-agent-actions` returns to shadow.
+- `grant-decision-agent-actions` asks the musician to approve the exact clips and any selected track stop. `revoke-decision-agent-actions` returns to shadow.
 - `delete-decision-agent` removes its subscription without stopping playback.
 
 ### Decision inputs
 
-`policy.inputs` selects measurements in prompt order, up to 128 numbers.
+Set `wires` to the full list of connections, one per source. Use `kind: "event"`
+with `eventId`, or `kind: "monitor"` with listener, device and track references.
+An enabled `automatic` wire triggers inference; `next-prompt` contributes
+context only. Set `track`, `clips` and `policy` on the agent. Each clip role
+maps to one exact slot. Ollama needs 2–26 distinct choices, each with a
+musical description. Choosing the playing clip does not retrigger it.
+Optionally set `policy.emptyClip` to a description such as "Drop the drums
+when the synth pauses." This adds one choice (`empty`) that stops only the
+target track with global One Bar quantization. Omit it to allow launches only.
+
+For a [hardware synth rehearsal](listening.md#hardware-synth-rehearsal), use
+`tev1:4b` with `synthBar: true`, `trigger: "bar"`, `inputs: []` and no
+intensity bands. The bar supplies RMS percent and attack count automatically.
+Only selected clip roles are offered. Describe each groove
+and bind `silence` to a verified, named empty MIDI loop on the target.
+The runtime checks that loop at grant and before launch.
+
+Each monitor wire's `inputs` selects measurements in prompt order. Measurements, Live events,
+instructions and clip descriptions share the loaded model's context window.
+An oversized request fails rather than silently dropping measurements or choices.
 For example, `{"source":"deviations","feature":"level-grid/v1","channel":"left","format":"mean"}`
-with `policy.historyBars: 4` compares this bar's left-channel level to the
+with `historyBars: 4` compares this bar's left-channel level to the
 preceding four bars. `?` means unavailable, not zero.
 
 | `source` | Evidence per selected column |
@@ -36,7 +58,7 @@ preceding four bars. `?` means unavailable, not zero.
 
 Use `format: "mean"` for statistics, trends and deviations. Statistics and
 deviations require `historyBars` of 1, 2, 4 or 8; other policies accept any
-integer from 1 through 8. The default is 4.
+positive integer. The default is 4. Longer histories fill as bars arrive.
 
 ## Grouped tools and operations
 

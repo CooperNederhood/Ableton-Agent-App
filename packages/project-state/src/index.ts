@@ -1,6 +1,7 @@
 export * from "./migrations.js";
 export * from "./listening-reset.js";
 export * from "./mc-quiz-store.js";
+export * from "./decision-recording-store.js";
 export * from "./context-schemas.js";
 export * from "./context-feature-schemas.js";
 export * from "./context-repository.js";

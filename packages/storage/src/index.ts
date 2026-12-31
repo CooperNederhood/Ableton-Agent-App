@@ -115,6 +115,7 @@ export function resolveLiveHostAutomationStorage({
 
 export interface AppSessionStoragePaths {
   readonly sessionDirectory: string;
+  readonly decisionRecordingsPath: string;
   readonly contextDirectory: string;
   readonly entityContextPath: string;
   readonly manifestPath: string;
@@ -235,6 +236,10 @@ function resolveNestedSessionStorageAtRoot(
   const artifactStateDirectory = join(sessionDirectory, "artifact-state");
   return {
     sessionDirectory,
+    decisionRecordingsPath: join(
+      sessionDirectory,
+      "decision-recordings.sqlite",
+    ),
     contextDirectory: join(sessionDirectory, "context"),
     entityContextPath: join(
       sessionDirectory,

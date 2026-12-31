@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   deviceLocationTargetSchema,
+  launchSessionClipParamsSchema,
   LIVE_11_MAX_COLOR_INDEX,
   trackKindSchema,
 } from "./schemas.js";
@@ -266,6 +267,7 @@ export const tracksOperationParamsSchema = z.discriminatedUnion("action", [
       action: z.literal("stop-clips"),
       target: trackLocationSchema.options[0],
       quantized: z.boolean().default(true),
+      jam: launchSessionClipParamsSchema.shape.jam,
     })
     .strict(),
   z

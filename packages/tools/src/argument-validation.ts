@@ -487,11 +487,13 @@ function hoistSharedActionProperties(schema: JsonSchema): JsonSchema {
   }
   const actionVariants = variants as JsonSchema[];
   const variantsByField = new Map<string, Set<string>>();
+  const repeated = new Set<string>();
   for (const variant of actionVariants) {
     for (const [field, property] of Object.entries(
       schemaProperties(variant) ?? {},
     )) {
       if (field === "action") continue;
+      if (variantsByField.has(field)) repeated.add(field);
       const shapes = variantsByField.get(field) ?? new Set<string>();
       shapes.add(canonicalJson(property));
       variantsByField.set(field, shapes);
@@ -499,7 +501,11 @@ function hoistSharedActionProperties(schema: JsonSchema): JsonSchema {
   }
   const sharedFields = new Set(
     [...variantsByField]
-      .filter(([, shapes]) => shapes.size === 1)
+      .filter(
+        ([field, shapes]) =>
+          shapes.size === 1 &&
+          (repeated.has(field) || [...shapes][0]!.length > 240),
+      )
       .map(([field]) => field),
   );
   const sharedProperties: JsonSchema = {};

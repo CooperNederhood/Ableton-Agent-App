@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type {
   DecisionReview,
   DecisionResult,
@@ -38,6 +39,10 @@ type Experiment = {
   agent: string;
   mode: Replay["mode"];
   rows: Trial[];
+  candidate: Replay["candidate"];
+  continuation:
+    | { key: string; playing: string | null; held: number; choice: string }
+    | undefined;
 };
 
 function propose(original: DecisionConfiguration, patch: Replay["candidate"]) {
@@ -245,8 +250,10 @@ export class DecisionReplays {
               sources: input.context.sources.map(({ listenerId }) => ({
                 listenerId,
                 measured:
-                  observations.get(input.observations[listenerId] ?? -1)
-                    ?.evidence.snapshot.projection.current ?? null,
+                  (
+                    observations.get(input.observations[listenerId] ?? -1)
+                      ?.evidence ?? input.initialEvidence?.[listenerId]
+                  )?.snapshot.projection.current ?? null,
               })),
             }),
           })),
@@ -260,13 +267,29 @@ export class DecisionReplays {
       );
     const rows: Trial[] = [];
     const checked = new Set<string>();
-    let previous:
-      | { key: string; playing: string | null; held: number; choice: string }
-      | undefined;
+    let previous: Experiment["continuation"];
+    if (query.mode === "sequential" && query.afterId) {
+      const prior = query.replayId && this.experiments.get(query.replayId);
+      if (
+        !prior ||
+        prior.controller !== controller ||
+        prior.take !== take ||
+        prior.agent !== query.agentId ||
+        prior.mode !== query.mode ||
+        prior.rows.at(-1)?.id !== query.afterId ||
+        !isDeepStrictEqual(prior.candidate, query.candidate)
+      )
+        throw new Error(
+          "Continue sequential replay with the previous page's replayId, nextAfterId and unchanged candidate",
+        );
+      previous = prior.continuation;
+    }
     for (const { id, bar, input, original } of decisions.slice(0, limit)) {
       signal.throwIfAborted();
       const { configuration, context, request, continuity, elapsed } = input;
-      const evidence = new Map<string, ProjectionEvidence>();
+      const evidence = new Map<string, ProjectionEvidence>(
+        Object.entries(input.initialEvidence ?? {}),
+      );
       for (const [listener, ref] of Object.entries(input.observations)) {
         const source = observations.get(ref)?.evidence;
         if (!source) continue;
@@ -345,6 +368,8 @@ export class DecisionReplays {
       agent: query.agentId,
       mode: query.mode,
       rows,
+      candidate: query.candidate,
+      continuation: previous,
     });
     const comparison = this.compare(controller, {
       action: "compare-decisions",

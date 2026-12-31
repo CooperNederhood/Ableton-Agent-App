@@ -350,6 +350,7 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
     },
     events: {
       list: () => invoke("events:list", {}),
+      decisionModels: (request) => invoke("events:decision-models", request),
       recordDecisions: (sessionId, active) =>
         invoke("events:record-decisions", { sessionId, active }),
       decision: (agentInstanceId, operation) =>

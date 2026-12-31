@@ -19,6 +19,8 @@ files:
   - "!node_modules/@ableton-agent/*/tsconfig.json"
   - "!node_modules/@ableton-agent/*/dist/**/*.test.*"
 extraResources:
+  - from: build/ollama
+    to: ollama
   - from: build/ableton-integrations
     to: ableton-integrations
   - from: build/icon.png

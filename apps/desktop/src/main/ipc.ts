@@ -381,6 +381,7 @@ export function createIpcHandlers(
     "monitors:inspect": (target) => service.inspectMonitor(target),
     "monitors:refresh": () => service.refreshMonitors(),
     "monitors:arm": ({ listenerIds }) => service.armMonitors(listenerIds),
+    "events:decision-models": (request) => service.decisionModels(request),
     "events:record-decisions": ({ sessionId, active }) =>
       service.recordDecisions(sessionId, active),
     "events:decision": ({ agentInstanceId, operation }) =>

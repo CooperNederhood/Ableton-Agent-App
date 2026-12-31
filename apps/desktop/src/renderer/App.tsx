@@ -78,6 +78,7 @@ import {
   createInspectorLayout,
   inspectorLayoutReducer,
   openInspectorModules,
+  type InspectorLayoutState,
   type InspectorModuleId,
 } from "./inspector-layout";
 import {
@@ -913,6 +914,9 @@ export function App(): React.JSX.Element {
   const [topChromeVisible, setTopChromeVisible] = useState(true);
   const [profileRefreshToken, setProfileRefreshToken] = useState(0);
   const [composerValue, setComposerValue] = useState("");
+  const pendingModelState = usePendingModels();
+  const [inspectorLayout, setInspectorLayout] =
+    useState<InspectorLayoutState>();
   const [composerError, setComposerError] = useState("");
   const [planEditorOpen, setPlanEditorOpen] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -1229,8 +1233,11 @@ export function App(): React.JSX.Element {
               state={state}
               dispatch={dispatch}
               timelineScrollPositions={timelineScrollPositions.current}
+              initialInspectorLayout={inspectorLayout}
+              onInspectorLayoutChange={setInspectorLayout}
               composer={
                 <DesktopComposer
+                  pendingModelState={pendingModelState}
                   state={state}
                   composerRef={composerRef}
                   dispatch={dispatch}
@@ -3398,6 +3405,8 @@ export function Workspace({
   state,
   dispatch,
   timelineScrollPositions,
+  initialInspectorLayout,
+  onInspectorLayoutChange,
   composer,
   leftSidebarVisible = true,
   rightSidebarVisible = true,
@@ -3410,6 +3419,9 @@ export function Workspace({
   state: DesktopState;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
   timelineScrollPositions?: Map<string, number> | undefined;
+  initialInspectorLayout?: InspectorLayoutState | undefined;
+  onInspectorLayoutChange?:
+    ((layout: InspectorLayoutState) => void) | undefined;
   composer?: React.ReactNode;
   leftSidebarVisible?: boolean;
   rightSidebarVisible?: boolean;
@@ -3591,6 +3603,8 @@ export function Workspace({
       <Inspector
         state={state}
         dispatch={dispatch}
+        initialLayout={initialInspectorLayout}
+        onLayoutChange={onInspectorLayoutChange}
         onEditPlan={onEditPlan}
         hidden={!rightSidebarVisible}
       />
@@ -7141,9 +7155,13 @@ export function operationPresentation(
 export function Inspector({
   state,
   dispatch,
+  initialLayout,
+  onLayoutChange,
   onEditPlan,
   hidden = false,
 }: {
+  initialLayout?: InspectorLayoutState | undefined;
+  onLayoutChange?: ((layout: InspectorLayoutState) => void) | undefined;
   state: DesktopState;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
   onEditPlan?: (() => void) | undefined;
@@ -7183,8 +7201,11 @@ export function Inspector({
   const [layout, updateLayout] = useReducer(
     inspectorLayoutReducer,
     available,
-    createInspectorLayout,
+    (modules) => initialLayout ?? createInspectorLayout(modules),
   );
+  useLayoutEffect(() => {
+    onLayoutChange?.(layout);
+  }, [layout, onLayoutChange]);
   const [addMenuPaneId, setAddMenuPaneId] = useState<string>();
   const [draggingModule, setDraggingModule] = useState<InspectorModuleId>();
   const dividerDrag = useRef<
@@ -8964,8 +8985,13 @@ export function SettingsView({
   );
 }
 
+function usePendingModels() {
+  return useState<Record<string, string>>({});
+}
+
 export function DesktopComposer({
   state,
+  pendingModelState,
   composerRef,
   dispatch,
   value,
@@ -8975,6 +9001,7 @@ export function DesktopComposer({
   planEditorOpen,
   onPlanEditorClose,
 }: {
+  pendingModelState?: ReturnType<typeof usePendingModels>;
   state: DesktopState;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
@@ -8992,9 +9019,9 @@ export function DesktopComposer({
     selectedInstanceId,
     instance?.sdkSessionId,
   ]);
-  const [pendingModels, setPendingModels] = useState<Record<string, string>>(
-    {},
-  );
+  const localModelState = usePendingModels();
+  const [pendingModels, setPendingModels] =
+    pendingModelState ?? localModelState;
   const [snapshot, setSnapshot] = useState<{
     key: string;
     applied: string | undefined;
@@ -9050,7 +9077,7 @@ export function DesktopComposer({
         return next;
       });
     }
-  }, [chatKey, currentModel, pending]);
+  }, [chatKey, currentModel, pending, setPendingModels]);
   const selectModel = (model: string | undefined) =>
     setPendingModels((previous) => {
       const next = { ...previous };

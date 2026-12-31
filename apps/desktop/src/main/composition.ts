@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { DecisionModels } from "./decision-models.js";
 
 import {
   APPLICATION_TOOL_NAMES,
@@ -93,6 +94,7 @@ export interface DesktopCompositionOptions {
   agentsDirectory: string;
   skillsDirectory: string;
   storage?: LiveAgentStorageLayout;
+  decisionExecutable?: string;
   signalDescriptorPath?: string;
   signalSecretPath?: string;
   independentMetricListeners?: boolean;
@@ -847,6 +849,14 @@ export async function createDesktopComposition(
   // Preferences already constrain the port to a valid TCP range.
   const port = preferences.abletonPort;
   const storage = options.storage;
+  const decisionModels =
+    options.decisionExecutable && storage
+      ? new DecisionModels(
+          options.decisionExecutable,
+          join(storage.systemDirectory, "decision-models"),
+          options.logger,
+        )
+      : undefined;
   const inMemorySessionSource: {
     read?: () => ReturnType<HeadlessDesktopService["getSessions"]>;
   } = {};
@@ -1115,6 +1125,9 @@ export async function createDesktopComposition(
             dependencies: Parameters<typeof createListeningRuntimeHost>[0],
           ) => {
             const host = createListeningRuntimeHost(dependencies, {
+              ...(decisionModels && {
+                decisionProvider: decisionModels.provider,
+              }),
               ...(storage && {
                 recordingStorage: {
                   store: decisionRecordingStore,
@@ -1216,6 +1229,7 @@ export async function createDesktopComposition(
     signals: runtime.signals,
     liveEvents: runtime.liveEvents,
     controlDecision,
+    ...(decisionModels && { decisionModels }),
     ...(listeningHost?.monitors === undefined
       ? {}
       : { monitors: listeningHost.monitors }),

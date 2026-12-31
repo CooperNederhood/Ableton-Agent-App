@@ -815,7 +815,7 @@ describe("desktop IPC contracts", () => {
 
     expect(session.activeAgents[0]?.autoApprove).toBe(false);
     expect(session.activeAgents[0]?.decisionAgents).toEqual([
-      { id, version: 3, configuration },
+      { id, version: 3, configuration, playbackEnabled: true },
     ]);
     expect(sessionSchema.parse(session)).toEqual(session);
   });

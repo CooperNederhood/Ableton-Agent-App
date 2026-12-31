@@ -312,4 +312,11 @@ it("scores all 33 decisions, including failed switches and a dropped tail input"
   expect(() => compare(before, { ...after, digest: "other" })).toThrow(
     "Different datasets",
   );
+  const reordered = globalThis.structuredClone(before);
+  reordered.variants.instructions = "changed";
+  const response = reordered.rows[0].request.questions.response;
+  response.criteria = Object.fromEntries(
+    Object.entries(response.criteria).reverse(),
+  );
+  expect(() => compare(before, reordered)).toThrow("Changed choices at bar 1");
 });

@@ -202,6 +202,11 @@ test("launches the generated production application", async () => {
       { active: false, pending: false },
     ]);
     expect(recording.states[1]?.error).toBeUndefined();
+    const models = await window.evaluate(() =>
+      globalThis.window.desktop.events.decisionModels({ action: "list" }),
+    );
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every(({ status }) => status === "available")).toBe(true);
     expect(
       JSON.parse(await readFile(storage.sessionsPath, "utf8")),
     ).toContainEqual(

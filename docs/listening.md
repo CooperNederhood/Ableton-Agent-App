@@ -309,8 +309,10 @@ runs the loop:
    (`packages/runtime/src/monitoring-stream.ts`). Once every measurement has
    arrived for a bar, it seals the bar and derives that bar's listening
    features once, exactly as a capture listen would. Mel bands decide whether
-   bars match; the other features are kept for the summary. If the FFT
-   reader fails, it reports the missing range on the next stream flush
+   bars match; the other features are kept for the summary. The stereo FFT
+   keeps the next queued frame visible throughout each processing block so
+   the reader can catch up after a missed poll without skipping frames.
+   If the reader fails, it reports the missing range on the next stream flush
    so healthy measurements can keep sealing bars.
 3. Each sealed bar goes to that track's `MonitoringObserver`
    (`packages/protocol/src/monitoring-observer.ts`). This state machine tries
@@ -430,7 +432,9 @@ Neither plays Live. Ask explicitly to apply a proposed edit.
 The main tab's **Wiring** inspector shows the latest decision and its input
 bar above a read-only clip bank. The highlighted pad is the agent's choice;
 Playing and Queued describe playback separately. Expand **Trigger & history**
-for timing and earlier choices. Changing the bank through Wiring or a tool
+for timing and scroll through the previous 39 decisions, newest first.
+The 40-decision limit does not apply to recorded takes.
+Changing the bank through Wiring or a tool
 updates the pads immediately. Decisions retain the names chosen at the time,
 and an earlier revision's choice does not highlight a replacement pad.
 
@@ -447,8 +451,29 @@ Other sources can supply context without triggering a decision.
 Triggers at the same bar boundary share one prediction. Context never delays
 it: older measurements show their age and missing ones are unknown.
 
-To run predictions, start the local [Ollama server](testing.md#local-drummer-decision-benchmark-opt-in-macos)
-on `127.0.0.1:11439` with an installed System One model. Use steady 4/4,
+With clip choices configured, **Edit projection** estimates how many beats
+the model needs for the displayed bar at the Set's tempo. It counts this
+monitor, instructions and choices, not other sources. The agent panel uses
+the last input instead, so you can try different instructions or choices.
+Timing covers only the model call, not listening, queueing or clip launch.
+The estimate starts from warm M1 Max benchmarks and adapts after three
+timed decisions on the current revision. Hardware, load and prompt caching
+can change the result. This is guidance, not a launch deadline or input cap.
+
+Controllers with `ableton_decision_agents` get a starting budget in their
+system prompt: about 250–300 total input tokens for Tev 4B deciding every
+bar at 120 BPM in 4/4. This includes all sources, instructions, choices and
+model formatting. Start with one or two bars of the most relevant measurements
+and adjust using live inference times, not offline replay speed alone.
+
+Signature includes its own Ollama runtime. In **Agent settings → Local model**,
+select an approved model to download its weights once. You can keep editing
+while it downloads, cancel, or retry. Once it says **Ready offline**, save
+the agent. Live decisions and replay use the same local engine and model store,
+independent of any standalone Ollama installation. The separate server in
+[testing](testing.md#local-drummer-decision-benchmark-opt-in-macos) is for CLI benchmarks.
+
+Use steady 4/4,
 One Bar launch quantization and a separate target track. While stopped,
 configure the looping MIDI Session clips.
 For example:

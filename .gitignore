@@ -14,5 +14,7 @@ __pycache__/
 *.pyc
 /midiout.jsonl
 /apps/desktop/build/ableton-integrations/
+/apps/desktop/build/ollama/
+/apps/desktop/build/ollama-*
 /apps/desktop/build/ableton-integrations.staged-*/
 /apps/desktop/build/ableton-integrations.previous-*/

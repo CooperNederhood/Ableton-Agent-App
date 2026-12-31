@@ -1,3 +1,4 @@
+export { createOllamaDecisionProvider } from "./decision-model.js";
 export {
   CONFIGURATION_MISSING_CODE,
   CONFIGURATION_MISSING_MESSAGE,

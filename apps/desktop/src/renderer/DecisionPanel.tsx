@@ -16,6 +16,8 @@ import type {
 } from "../contracts";
 import { activeSession, type DesktopState } from "./state";
 import { Icon } from "./Icon";
+import { DecisionEstimate } from "./DecisionEstimate";
+import { DecisionModelPicker, useDecisionModels } from "./DecisionModelPicker";
 import "./clip-launching.css";
 
 type Policy = Configuration["policy"];
@@ -173,7 +175,10 @@ export function DecisionTrigger({
 
 export function decisionChoiceName(
   agent: DecisionView,
-  row: DecisionView["decisions"][number],
+  row: Pick<
+    DecisionView["decisions"][number],
+    "choice" | "choiceName" | "version"
+  >,
 ) {
   if (row.choiceName) return row.choiceName;
   if (!row.choice) return "No choice";
@@ -313,6 +318,7 @@ export function DecisionPanel({
     descriptions?: Record<string, string>;
   }>();
   const [busy, setBusy] = useState(false);
+  const models = useDecisionModels();
   const [presetIndex, setPresetIndex] = useState<number>();
   const [defaults] = useState(() => ({
     name: "",
@@ -509,28 +515,11 @@ export function DecisionPanel({
               Enter a name. You can connect sources and choose actions later.
             </p>
           )}
-          <label className="wiring-field">
-            Local model
-            <select
-              required
-              aria-label="Local model"
-              value={config.model ?? ""}
-              onChange={(e) =>
-                edit({
-                  model: decisionConfigurationSchema.shape.model.parse(
-                    e.target.value,
-                  ),
-                })
-              }
-            >
-              <option disabled value="">
-                Choose a model…
-              </option>
-              {decisionConfigurationSchema.shape.model.options.map((model) => (
-                <option key={model}>{model}</option>
-              ))}
-            </select>
-          </label>
+          <DecisionModelPicker
+            models={models}
+            value={config.model}
+            onChange={(model) => edit({ model })}
+          />
           <label className="wiring-field">
             Standing instructions
             <textarea
@@ -781,6 +770,13 @@ export function DecisionPanel({
                 <p role="alert">Choose a whole number from 1 to 32 bars.</p>
               )}
             </section>
+            {parsed.success && (
+              <DecisionEstimate
+                agent={agent}
+                config={parsed.data}
+                tempo={state.snapshot?.tempo}
+              />
+            )}
             <div className="wiring-sub">Playback</div>
             <label className="wiring-check">
               <input
@@ -817,6 +813,11 @@ export function DecisionPanel({
               stale ||
               !draft ||
               invalid ||
+              ((!agent || draft.changes.model !== undefined) &&
+                !models.entries.some(
+                  (entry) =>
+                    entry.model === config.model && entry.status === "ready",
+                )) ||
               (!!config.track &&
                 (!!choiceIssue || !!missing.length || !track) &&
                 playbackEdited)

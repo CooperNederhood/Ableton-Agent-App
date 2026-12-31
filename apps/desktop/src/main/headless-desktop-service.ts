@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { DecisionModels } from "./decision-models.js";
 import { performance } from "node:perf_hooks";
 import { withCorrelation } from "@ableton-agent/correlation";
 import {
@@ -276,6 +277,7 @@ export interface HeadlessDesktopServiceOptions {
   liveEvents?: LiveEventRuntime;
   /** Shared Machine Listening monitors the GUI and agents arm and disarm. */
   monitors?: ListeningMonitors;
+  decisionModels?: DecisionModels;
   controlDecision?: (
     sessionId: string,
     agentInstanceId: string,
@@ -672,6 +674,8 @@ export class HeadlessDesktopService implements DesktopService {
         error,
       );
       throw error;
+    } finally {
+      await this.options.decisionModels?.stop();
     }
     try {
       await this.#signals.stop();
@@ -5787,6 +5791,15 @@ export class HeadlessDesktopService implements DesktopService {
     return this.#editOutput(agentInstanceId, producerId, {
       processingPolicyIds,
     });
+  }
+
+  public async decisionModels(
+    request: Parameters<DecisionModels["request"]>[0],
+  ) {
+    this.#assertAccepting();
+    if (!this.options.decisionModels)
+      throw new Error("Decision engine unavailable");
+    return this.options.decisionModels.request(request);
   }
 
   public async recordDecisions(

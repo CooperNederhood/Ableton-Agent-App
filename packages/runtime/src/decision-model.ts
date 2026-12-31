@@ -37,11 +37,15 @@ export interface DecisionProvider {
   }>;
 }
 
-const ollama = "http://127.0.0.1:11439";
-export const ollamaDecisionProvider: DecisionProvider = {
-  async checkInstalled(model, signal) {
+export function createOllamaDecisionProvider(
+  endpoint: () => Promise<string>,
+): Required<DecisionProvider> & {
+  listInstalled(signal?: AbortSignal): Promise<string[]>;
+} {
+  async function listInstalled(signal?: AbortSignal) {
+    const ollama = await endpoint();
     const response = await fetch(`${ollama}/api/tags`, {
-      signal,
+      ...(signal && { signal }),
       redirect: "error",
     });
     if (!response.ok)
@@ -51,69 +55,88 @@ export const ollamaDecisionProvider: DecisionProvider = {
       !tags ||
       typeof tags !== "object" ||
       !("models" in tags) ||
-      !Array.isArray(tags.models) ||
-      !tags.models.some(
-        (item: unknown) =>
-          item !== null &&
-          typeof item === "object" &&
-          "name" in item &&
-          item.name === model,
-      )
+      !Array.isArray(tags.models)
     )
-      throw new Error(`${model} is not installed on ${ollama}`);
-  },
-  async decide({ model, state, instructions, criteria }, signal) {
-    const response = await fetch(`${ollama}/v1/systemone`, {
-      method: "POST",
-      signal,
-      redirect: "error",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model,
-        state,
-        questions: { response: { type: "choice", instructions, criteria } },
-      }),
-    });
-    if (!response.ok)
-      throw new Error(
-        `Ollama ${model}: ${response.status} ${response.statusText}`,
-      );
-    const result: unknown = await response.json();
-    const field = (value: unknown, key: string): unknown =>
-      value && typeof value === "object" ? Reflect.get(value, key) : undefined;
-    const usage = field(result, "usage");
-    if (
-      ["truncated", "state_tokens_dropped", "collapsed_options"].some((key) =>
-        field(usage, key),
-      )
-    )
-      throw new Error(
-        "Ollama input too large: shorten the policy or select fewer measurements",
-      );
-    const answer = field(field(result, "answers"), "response");
-    const choice = field(answer, "choice");
-    if (typeof choice !== "string" || !Object.hasOwn(criteria, choice))
-      throw new Error("Ollama did not choose an offered response");
-    const probabilities: Record<string, number> = {};
-    for (const key of Object.keys(criteria)) {
-      const value = field(field(answer, "probabilities"), key);
+      throw new Error("Invalid local model inventory");
+    return tags.models.map((item: unknown) => {
       if (
-        typeof value !== "number" ||
-        !Number.isFinite(value) ||
-        value < 0 ||
-        value > 1
+        !item ||
+        typeof item !== "object" ||
+        !("name" in item) ||
+        typeof item.name !== "string"
       )
-        throw new Error("Invalid Ollama choice probability");
-      probabilities[key] = value;
-    }
-    if (
-      Math.abs(Object.values(probabilities).reduce((a, b) => a + b, 0) - 1) >=
-      0.01
-    )
-      throw new Error("Invalid Ollama probability sum");
-    return { choice, probabilities };
-  },
-};
+        throw new Error("Invalid local model name");
+      return item.name;
+    });
+  }
+  return {
+    listInstalled,
+    async checkInstalled(model, signal) {
+      if (!(await listInstalled(signal)).includes(model))
+        throw new Error(
+          `Download ${model} in Decision Agent settings before use.`,
+        );
+    },
+    async decide({ model, state, instructions, criteria }, signal) {
+      const ollama = await endpoint();
+      const response = await fetch(`${ollama}/v1/systemone`, {
+        method: "POST",
+        signal,
+        redirect: "error",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          state,
+          questions: { response: { type: "choice", instructions, criteria } },
+        }),
+      });
+      if (!response.ok)
+        throw new Error(
+          `Ollama ${model}: ${response.status} ${response.statusText}`,
+        );
+      const result: unknown = await response.json();
+      const field = (value: unknown, key: string): unknown =>
+        value && typeof value === "object"
+          ? Reflect.get(value, key)
+          : undefined;
+      const usage = field(result, "usage");
+      if (
+        ["truncated", "state_tokens_dropped", "collapsed_options"].some((key) =>
+          field(usage, key),
+        )
+      )
+        throw new Error(
+          "Ollama input too large: shorten the policy or select fewer measurements",
+        );
+      const answer = field(field(result, "answers"), "response");
+      const choice = field(answer, "choice");
+      if (typeof choice !== "string" || !Object.hasOwn(criteria, choice))
+        throw new Error("Ollama did not choose an offered response");
+      const probabilities: Record<string, number> = {};
+      for (const key of Object.keys(criteria)) {
+        const value = field(field(answer, "probabilities"), key);
+        if (
+          typeof value !== "number" ||
+          !Number.isFinite(value) ||
+          value < 0 ||
+          value > 1
+        )
+          throw new Error("Invalid Ollama choice probability");
+        probabilities[key] = value;
+      }
+      if (
+        Math.abs(Object.values(probabilities).reduce((a, b) => a + b, 0) - 1) >=
+        0.01
+      )
+        throw new Error("Invalid Ollama probability sum");
+      return { choice, probabilities };
+    },
+  };
+}
+
+export const ollamaDecisionProvider = createOllamaDecisionProvider(
+  async () => "http://127.0.0.1:11439",
+);
 
 function columns(input: Input) {
   const { dimensions } = listeningFeatureDefinition(input.feature);

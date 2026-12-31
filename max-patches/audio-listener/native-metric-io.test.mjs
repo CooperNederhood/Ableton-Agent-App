@@ -1006,6 +1006,26 @@ test("a new FFT header over the previous hop's samples cannot settle or release 
   );
 });
 
+test("FFT readback between frame boundaries catches up after missed polls", () => {
+  const { f, context: c, packets } = classicFixture();
+  c.begin(GENERATION, EPOCH, 48000);
+  function poll(bank) {
+    c.spectrum_measurement_frame(...bank);
+    c.spectrum_measurement_frame(...bank);
+  }
+  poll(f.advance());
+  poll(f.advance());
+  f.advance();
+  f.advance();
+  poll(f.readback());
+  assert.deepEqual(
+    packets
+      .filter((p) => p[2] === "spectrum-json")
+      .map((p) => JSON.parse(p[3])[4]),
+    [67584, 69632, 71680, 73728],
+  );
+});
+
 test("a torn FFT successor is requested separately, never acknowledged with its predecessor", () => {
   const { f, context: c, packets, controls } = classicFixture();
   c.begin(GENERATION, EPOCH, 48000);

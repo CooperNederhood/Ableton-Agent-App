@@ -38,6 +38,7 @@ export interface RecordedInference {
   request: DecisionRequest;
   context: DecisionContext;
   observations: Record<string, number>;
+  initialEvidence?: Record<string, ProjectionEvidence>;
   extraHistory: Record<string, ProjectionEvidence["memory"]["recent"]>;
   continuity: number;
   elapsed: number;
@@ -59,9 +60,10 @@ const cue = (event: MonitoringBarReport["episodes"][number]) =>
   event.kind === "fill"
     ? { kind: event.kind, startBar: event.startBar, endBar: event.endBar }
     : { kind: event.kind, bar: event.bar };
-function evidence(
+type MeasurementRef = { id: number; controllers: string[] };
+function evidence<T>(
   report: MonitoringBarReport,
-  ids: WeakMap<MonitoringBarFeatures, number>,
+  link: (item: HistoryBar) => T,
 ) {
   const {
     listenerId,
@@ -71,8 +73,6 @@ function evidence(
     memory: { recent, reference },
     snapshot: { projection, state, periodBars, patternVersion, lastDistance },
   } = report;
-  // The first observation may already have pattern memory from before Start.
-  const link = (item: HistoryBar) => ids.get(item.features) ?? historyBar(item);
   return {
     listenerId,
     bar,
@@ -99,7 +99,7 @@ class Take {
     MonitoringBarReport["snapshot"],
     { id: number; length: number; bar: number }
   >();
-  measurements = new WeakMap<MonitoringBarFeatures, number>();
+  measurements = new WeakMap<MonitoringBarFeatures, MeasurementRef>();
   runs = new WeakMap<object, { id: number; boundary: number }>();
   sequence = 0;
   continuity = 0;
@@ -255,7 +255,9 @@ export class DecisionRecorder {
       if (!connected.length || take.observations.has(report.snapshot)) return;
       const id = ++take.sequence;
       const bar = take.position(report.bar, pass);
-      if (report.measured) take.measurements.set(report.measured, id);
+      const controllers = [...new Set(connected.map((i) => i.owner.agentId))];
+      if (report.measured)
+        take.measurements.set(report.measured, { id, controllers });
       take.observations.set(report.snapshot, {
         id,
         length: report.memory.recent.length,
@@ -266,12 +268,18 @@ export class DecisionRecorder {
         id,
         bar,
         monitor: report.listenerId,
-        controllers: [...new Set(connected.map((i) => i.owner.agentId))],
+        controllers,
         data: {
           version: 1,
           segment: take.segment,
           agents: connected.map((i) => i.view.agentId),
-          evidence: evidence(report, take.measurements),
+          evidence: evidence(report, (item) => {
+            const ref = take.measurements.get(item.features);
+            return ref &&
+              controllers.every((id) => ref.controllers.includes(id))
+              ? ref.id
+              : historyBar(item);
+          }),
           gaps: report.snapshot.gaps,
           missing: !report.measured,
         },
@@ -294,6 +302,7 @@ export class DecisionRecorder {
     try {
       const id = ++take.sequence;
       const observations = new Map<string, number>();
+      const initialEvidence = new Map<string, ProjectionEvidence>();
       const extraHistory = new Map<
         string,
         ProjectionEvidence["memory"]["recent"]
@@ -301,7 +310,11 @@ export class DecisionRecorder {
       let bar: number | undefined;
       for (const [listener, report] of reports) {
         const saved = take.observations.get(report.snapshot);
-        if (!saved) continue;
+        if (!saved) {
+          // A context monitor can still be using the last bar before Record.
+          initialEvidence.set(listener, evidence(report, historyBar));
+          continue;
+        }
         observations.set(listener, saved.id);
         if (context.fromMonitor && listener === context.trigger)
           bar = saved.bar;
@@ -333,6 +346,9 @@ export class DecisionRecorder {
           })),
         },
         observations: Object.fromEntries(observations),
+        ...(initialEvidence.size && {
+          initialEvidence: Object.fromEntries(initialEvidence),
+        }),
         extraHistory: Object.fromEntries(extraHistory),
         continuity,
         elapsed:

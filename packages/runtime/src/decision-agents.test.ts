@@ -515,8 +515,8 @@ describe("Wiring decision agents", () => {
         (await agents.execute(inspect, owner, context)).review?.takes,
       ).toEqual([]);
       await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
-      await recorder.start(owner.sessionId, [owner.agentId]);
       agents.onBar({ ...bar(1), listenerId: "other" }, "pass", multi);
+      await recorder.start(owner.sessionId, [owner.agentId]);
       const sample = createSyntheticMetricListeningObservation({
         startSample: 0,
         endBeat: 4,
@@ -585,7 +585,7 @@ describe("Wiring decision agents", () => {
       expect(
         (await reopened.review(owner, inspect, context)).takes,
       ).toMatchObject([
-        { take: 1, observations: 5, decisions: 8, status: "complete" },
+        { take: 1, observations: 4, decisions: 8, status: "complete" },
       ]);
       expect(
         (
@@ -657,7 +657,7 @@ describe("Wiring decision agents", () => {
       );
       expect(observations.rows[0]).toMatchObject({
         kind: "observation",
-        bar: 2,
+        bar: 1,
         measurements: [{ type: "centroid-grid/v1" }],
       });
       expect(observations.nextAfterId).toEqual(first.observations.lead);
@@ -673,6 +673,19 @@ describe("Wiring decision agents", () => {
       expect(decide.mock.calls[3]![0].state).toContain(
         "Current clip: none; bars held: 0",
       );
+      const page = { ...replay, mode: "sequential" as const, limit: 1 };
+      decide.mockResolvedValueOnce(answer);
+      const start = await reopened.review(owner, page, context);
+      const next = await reopened.review(
+        owner,
+        {
+          ...page,
+          replayId: start.replayId!,
+          afterId: start.nextAfterId!,
+        },
+        context,
+      );
+      expect(next.rows[0]).toMatchObject({ playing: "sparse", held: 0 });
       const compare = {
         action: "compare-decisions" as const,
         replayId: sequential.replayId!,
@@ -689,7 +702,7 @@ describe("Wiring decision agents", () => {
           signal: cancelled.signal,
         }),
       ).rejects.toMatchObject({ name: "AbortError" });
-      expect(decide).toHaveBeenCalledTimes(4);
+      expect(decide).toHaveBeenCalledTimes(6);
       decide.mockRejectedValueOnce(new Error("Model unavailable"));
       const failed = await reopened.review(
         owner,
@@ -863,6 +876,39 @@ describe("Wiring decision agents", () => {
     expect(decide.mock.calls[0]![0].state).toBe("Warmup only.");
     agents.onBar(bar(2), "pass", plan);
     await vi.waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
+  });
+  it("does not activate event playback when the paired monitor fails to arm", async () => {
+    const { agents, arm, eventSource } = await setup();
+    const subscribeOccurrence = vi.fn(() => vi.fn());
+    eventSource.mockReturnValue({
+      subscribeOccurrence,
+      getState: () => undefined,
+      listStates: () => [],
+    });
+    arm.mockRejectedValueOnce(new Error("Monitor unavailable"));
+    const result = await agents.execute(
+      {
+        action: "create-decision-agent",
+        configuration: {
+          ...scope,
+          wires: [
+            monitor,
+            {
+              kind: "event",
+              eventId: `live-event.${randomUUID()}`,
+              enabled: true,
+              responseMode: "automatic",
+            },
+          ],
+        },
+      },
+      owner,
+      context,
+    );
+    expect(result.agents[0]?.status).toBe("blocked");
+    expect(subscribeOccurrence).not.toHaveBeenCalled();
+    agents.reconnect();
+    await vi.waitFor(() => expect(subscribeOccurrence).toHaveBeenCalledOnce());
   });
   it("keeps playback enabled through disconnects and monitor failures", async () => {
     const { agents } = await setup();
@@ -1587,6 +1633,24 @@ describe("Wiring decision agents", () => {
   );
 });
 describe("Decision evaluator", () => {
+  it("keeps older outcomes available without growing the live model snapshot", async () => {
+    const { evaluator, view } = await setup(
+      { ...scope, wires: [{ ...monitor, trigger: "bar" }] },
+      false,
+    );
+    for (let n = 1; n <= 42; n++) {
+      evaluator.onBar(bar(n), "pass", plan);
+      await vi.waitFor(() => expect(view.decisions.at(-1)?.bar).toBe(n), {
+        interval: 5,
+      });
+    }
+    expect(view.decisions).toHaveLength(8);
+    expect(
+      [...evaluator.history, ...view.decisions].map((row) => row.bar),
+    ).toEqual(Array.from({ length: 40 }, (_, i) => i + 3));
+    expect(evaluator.history[0]).not.toHaveProperty("input");
+  });
+
   it("keeps the playing clip without firing it or offering a duplicate option", async () => {
     const { evaluator, state, view, launch, stop, decide } = await setup();
     state.playingSlotIndex = clip.sceneIndex;

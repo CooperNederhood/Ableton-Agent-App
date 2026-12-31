@@ -14,7 +14,12 @@ import {
   listeningFeatureTypeSchema,
 } from "@ableton-agent/protocol";
 import { useEffect, useRef, useState } from "react";
-import type { MonitorInspection, MonitorReadout } from "../contracts";
+import type {
+  DecisionView,
+  MonitorInspection,
+  MonitorReadout,
+} from "../contracts";
+import { DecisionEstimate } from "./DecisionEstimate";
 import type { DesktopState, desktopReducer } from "./state";
 
 const presets: { name: string; rows: StateProjection }[] = [
@@ -34,6 +39,7 @@ const presets: { name: string; rows: StateProjection }[] = [
 ];
 const fieldsOf = (rows: StateProjection) => rows.flatMap((row) => row.fields);
 type Props = {
+  decision?: DecisionView;
   state: DesktopState;
   dispatch: React.Dispatch<Parameters<typeof desktopReducer>[1]>;
   target: Pick<
@@ -72,6 +78,7 @@ export function StateProjectionEditor(props: Props) {
 
 function ProjectionDialog({
   state,
+  decision,
   dispatch,
   target,
   value = levelAndPulse,
@@ -350,6 +357,8 @@ function ProjectionDialog({
           <h3>Agent input</h3>
           {rows.length ? (
             <Preview
+              decision={decision}
+              tempo={state.snapshot?.tempo}
               rows={rows}
               target={target}
               sessionId={state.activeSessionId}
@@ -380,10 +389,14 @@ function ProjectionDialog({
 }
 
 function Preview({
+  decision,
+  tempo,
   rows,
   target,
   sessionId,
 }: {
+  decision: DecisionView | undefined;
+  tempo: number | undefined;
   rows: StateProjection;
   target: Props["target"];
   sessionId: string | undefined;
@@ -443,6 +456,13 @@ function Preview({
         </strong>{" "}
         · Bar {bar.bar} · {bar.text.length} characters
       </p>
+      {decision && (
+        <DecisionEstimate
+          agent={decision}
+          projection={bar.text}
+          tempo={tempo}
+        />
+      )}
       <div
         className="projection-levels"
         role="group"
@@ -513,8 +533,7 @@ function Preview({
       <p>
         {reading.previewSource === "example" &&
           "Preview only. Your monitor replaces this example after one complete bar. "}
-        Oldest to newest. ? means unavailable. Instructions and clip choices are
-        separate.
+        Oldest to newest. ? means unavailable. The text shows only this monitor.
       </p>
     </>
   );

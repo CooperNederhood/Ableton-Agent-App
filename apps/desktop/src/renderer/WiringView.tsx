@@ -255,12 +255,13 @@ export function WiringMonitors({
       {decisions.length > 0 && (
         <section className="decision-tiles">
           <h3>Decision agents</h3>
-          {decisions.map(({ agentInstanceId, agent }) => {
+          {decisions.map(({ agentInstanceId, agent, history }) => {
             const owner = owners?.find(({ id }) => id === agentInstanceId);
             return (
               <DecisionTile
                 key={agent.agentId}
                 agent={agent}
+                history={history}
                 events={state.events}
                 color={
                   owner
@@ -2317,6 +2318,7 @@ function DecisionWirePanel({
             <StateProjectionEditor
               state={state}
               dispatch={dispatch}
+              decision={agent}
               target={{
                 listenerId: monitor.listenerId,
                 deviceReference: monitor.sourceDeviceReference,

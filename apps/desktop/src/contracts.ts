@@ -862,6 +862,18 @@ export const desktopEventsStateSchema = z.object({
       z.object({
         agentInstanceId: z.string().uuid(),
         agent: decisionViewSchema,
+        history: z
+          .array(
+            decisionViewSchema.shape.decisions.element.pick({
+              snapshotId: true,
+              bar: true,
+              version: true,
+              choice: true,
+              choiceName: true,
+              outcome: true,
+            }),
+          )
+          .optional(),
       }),
     )
     .optional(),
@@ -2844,6 +2856,30 @@ const appIpcSchemas = {
       ),
     response: desktopAgentEventListenerSchema,
   },
+  "events:decision-models": {
+    request: z.union([
+      z.strictObject({ action: z.literal("list") }),
+      z.strictObject({
+        action: z.enum(["download", "cancel"]),
+        model: decisionConfigurationSchema.shape.model,
+      }),
+    ]),
+    response: z.array(
+      z.strictObject({
+        model: decisionConfigurationSchema.shape.model,
+        status: z.enum([
+          "available",
+          "downloading",
+          "verifying",
+          "ready",
+          "failed",
+        ]),
+        completed: z.number().nonnegative(),
+        total: z.number().positive(),
+        error: z.string().optional(),
+      }),
+    ),
+  },
   "events:record-decisions": {
     request: z.strictObject({
       sessionId: z.string().min(1),
@@ -3229,6 +3265,9 @@ export interface DesktopApi {
   };
   events: {
     list(): Promise<DesktopEventsState>;
+    decisionModels(
+      request: RequestOf<"events:decision-models">,
+    ): Promise<ResponseOf<"events:decision-models">>;
     recordDecisions(
       sessionId: string,
       active: boolean,

@@ -39,7 +39,7 @@ jobs:
           version: 10.15.1
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
       - uses: actions/setup-python@v5
         with:

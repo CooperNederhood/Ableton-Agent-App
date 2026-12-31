@@ -692,6 +692,13 @@ const replayFields = {
   take: takeId,
   ...recordingRange,
   mode: z.enum(["independent", "sequential"]),
+  replayId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "For sequential continuation, pass the previous page's replayId with its nextAfterId as afterId and the same candidate.",
+    ),
   candidate: candidateSchema,
 };
 export const decisionReviewOperations = [

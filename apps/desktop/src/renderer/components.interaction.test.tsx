@@ -2,6 +2,7 @@
 
 import { act, createRef, useReducer, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { DecisionEstimate } from "./DecisionEstimate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   decisionConfigurationSchema,
@@ -779,6 +780,7 @@ describe("desktop component interactions", () => {
       });
       await click(container, "Edit projection…");
       expect(container.textContent).toContain("Example data");
+      expect(container.textContent).not.toContain("Estimated response");
       inspect.mockResolvedValueOnce({
         previewSource: "monitor",
         previews: [
@@ -843,16 +845,88 @@ describe("desktop component interactions", () => {
     }
   });
 
+  it("estimates model beats from recent inference, not queue time or the listening bar", async () => {
+    const configuration = decisionConfigurationSchema.parse({
+      name: "Pulse",
+      policy: { instructions: "Follow the bass", emptyClip: "Quiet" },
+      model: "tev1:4b",
+      clips: [
+        {
+          role: "pulse",
+          sceneIndex: 0,
+          expectedClipName: "Pulse",
+          expectedClipReference: "00000000-0000-4000-8000-000000000003",
+          description: "Strong pulse",
+        },
+      ],
+    });
+    const agent: DecisionView = {
+      agentId,
+      version: 2,
+      configuration,
+      status: "listening",
+      granted: false,
+      playbackEnabled: false,
+      playing: null,
+      queued: null,
+      skippedBars: 0,
+      decisions: [9000, 590, 600, 610].map((inferenceMs, bar) => ({
+        version: bar ? 2 : 1,
+        bar,
+        snapshotId: `pass:${bar}`,
+        targetBeat: 4 * (bar + 1),
+        input: "Current clip: none; bars held: 0\nAttack count: 4",
+        outcome: "shadow",
+        inferenceMs,
+        inferenceStartMs: 1200,
+        elapsedMs: inferenceMs + 1200,
+      })),
+    };
+    const render = (tempo: number, projection: string) =>
+      act(async () =>
+        root.render(
+          <DecisionEstimate
+            agent={agent}
+            tempo={tempo}
+            projection={projection}
+          />,
+        ),
+      );
+    await render(120, "Attack count: 4");
+    expect(container.textContent).toContain("1.2 beats at 120 BPM");
+    await render(60, "Attack count: 4");
+    expect(container.textContent).toContain("0.6 beats at 60 BPM");
+    await render(60, "Attack count: 4".repeat(20));
+    expect(container.textContent).not.toContain("0.6 beats");
+  });
+
   it("routes shared monitor wires, live edits and permission changes by decision ID and revision", async () => {
     const previous = window.desktop;
     const recordDecisions = vi.fn<DesktopApi["events"]["recordDecisions"]>();
+    const decisionModels = vi.fn<DesktopApi["events"]["decisionModels"]>();
+    const model = {
+      model: "tev1:4b" as const,
+      total: 4_360_000_000,
+      completed: 0,
+    };
+    decisionModels.mockResolvedValue([{ ...model, status: "available" }]);
     const decision = vi.fn<DesktopApi["events"]["decision"]>();
     window.desktop = {
       ...desktopApi(),
-      events: { ...desktopApi().events, decision, recordDecisions },
+      events: {
+        ...desktopApi().events,
+        decision,
+        recordDecisions,
+        decisionModels,
+      },
       monitors: {
         ...desktopApi().monitors,
-        inspect: vi.fn().mockResolvedValue({}),
+        inspect: vi.fn().mockResolvedValue({
+          previewSource: "example",
+          previews: [
+            { id: "example:1", bar: 1, level: 0.1, text: "Attack count: 4" },
+          ],
+        }),
         refresh: vi.fn().mockResolvedValue(undefined),
       },
     };
@@ -1011,11 +1085,35 @@ describe("desktop component interactions", () => {
         "Pulse",
       );
       expect(button(container, "Create decision agent").disabled).toBe(true);
+      decisionModels.mockResolvedValueOnce([
+        { ...model, status: "downloading", completed: 2_180_000_000 },
+      ]);
       await choose(container, "Local model", "tev1:4b");
+      expect(decisionModels).toHaveBeenLastCalledWith({
+        action: "download",
+        model: "tev1:4b",
+      });
+      expect(inspector().querySelector("progress")?.value).toBe(50);
       const instructions = inspector().querySelector("textarea")!;
       await replaceText(instructions, "   ");
       expect(button(container, "Create decision agent").disabled).toBe(true);
       await replaceText(instructions, "Follow the bass.");
+      expect(button(container, "Create decision agent").disabled).toBe(true);
+      await click(inspector(), "Cancel");
+      expect(decisionModels).toHaveBeenLastCalledWith({
+        action: "cancel",
+        model: "tev1:4b",
+      });
+      decisionModels.mockResolvedValueOnce([
+        { ...model, status: "failed", error: "Download interrupted" },
+      ]);
+      await click(inspector(), "Download");
+      expect(inspector().textContent).toContain("Download interrupted");
+      decisionModels.mockResolvedValue([
+        { ...model, status: "ready", completed: model.total },
+      ]);
+      await click(inspector(), "Retry");
+      expect(inspector().textContent).toContain("Ready offline");
       await click(container, "Create decision agent");
       expect(decision).toHaveBeenCalledTimes(1);
       expect(decision.mock.calls[0]).toMatchObject([
@@ -1128,6 +1226,10 @@ describe("desktop component interactions", () => {
           .click(),
       );
       await click(container, "Edit projection…");
+      expect(container.textContent).toMatch(
+        /Estimated response: .* beats at 120 BPM/,
+      );
+      expect(container.textContent).toContain("tokens · This monitor");
       await click(container, "8 bars");
       await click(container, "Left");
       await click(container, "Beat");
@@ -2677,7 +2779,7 @@ describe("desktop component interactions", () => {
   });
 
   it.each([false, true])(
-    "renders the composer only in Workspace and preserves its draft (advanced views %s)",
+    "preserves the draft, staged model and Wiring inspector across views (advanced views %s)",
     async (showAdvancedViews) => {
       const state = rendererState();
       const desktop = {
@@ -2693,6 +2795,7 @@ describe("desktop component interactions", () => {
         },
         agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
         agents: {
+          getCurrentModel: vi.fn().mockResolvedValue("model-a"),
           getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
           hydrateHistory: vi.fn().mockResolvedValue([]),
           readPlan: vi.fn().mockResolvedValue({
@@ -2734,6 +2837,22 @@ describe("desktop component interactions", () => {
       const prompt = container.querySelector<HTMLTextAreaElement>("#prompt");
       if (prompt === null) throw new Error("Expected Workspace composer");
       await replaceText(prompt, "Preserve this workspace draft");
+      await clickAria(container, "Change chat model: Model A");
+      await choose(container, "Model for next message", "model-b");
+      await clickAria(container, "Add inspector view");
+      await click(
+        container.querySelector<HTMLElement>(".inspector-add-menu")!,
+        "Wiring",
+      );
+      const checkWorkspace = () => {
+        expect(container.textContent).toContain("Model B on next send");
+        expect(
+          container
+            .querySelector('[role="tab"][aria-label="Wiring"]')
+            ?.getAttribute("aria-selected"),
+        ).toBe("true");
+      };
+      checkWorkspace();
 
       await click(container, "More");
       const navigation = [
@@ -2767,6 +2886,7 @@ describe("desktop component interactions", () => {
       expect(
         container.querySelector<HTMLTextAreaElement>("#prompt")?.value,
       ).toBe("Preserve this workspace draft");
+      checkWorkspace();
       expect(document.activeElement).toBe(
         container.querySelector<HTMLTextAreaElement>("#prompt"),
       );
@@ -4226,7 +4346,10 @@ describe("desktop component interactions", () => {
         },
       },
     };
-    const publish = async (agents: DecisionView[]) => {
+    const publish = async (
+      agents: DecisionView[],
+      history: (typeof row)[] = [],
+    ) => {
       state = desktopReducer(state, {
         type: "event",
         event: {
@@ -4237,6 +4360,7 @@ describe("desktop component interactions", () => {
             decisions: agents.map((agent) => ({
               agentInstanceId: "owner",
               agent,
+              history,
             })),
           },
         },
@@ -4300,6 +4424,24 @@ describe("desktop component interactions", () => {
     );
     expect(tile.querySelector("details")?.textContent).toContain(
       "Queued Sparse",
+    );
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+      ...row,
+      bar: i + 3,
+      snapshotId: `take:${i + 3}`,
+    }));
+    await publish(
+      [{ ...edited, decisions: rows.slice(-8) }],
+      rows.slice(0, -8),
+    );
+    const history = tile.querySelector('[aria-label="Kit decision history"]')!;
+    expect(history.children).toHaveLength(39);
+    expect(history.firstElementChild?.textContent).toContain("Bar 41");
+    expect(history.lastElementChild?.textContent).toContain(
+      "Bar 3Queued Sparse",
+    );
+    expect(tile.querySelector(".decision-latest")?.textContent).toContain(
+      "Bar 42",
     );
     await publish([]);
     expect(container.querySelector(".decision-tile")).toBeNull();

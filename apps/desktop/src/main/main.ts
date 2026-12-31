@@ -311,6 +311,9 @@ async function composeProfile(
     agentsDirectory: bundledAgentsDirectory,
     skillsDirectory: bundledSkillsDirectory,
     storage: layout,
+    decisionExecutable: app.isPackaged
+      ? join(process.resourcesPath, "ollama", "ollama")
+      : fileURLToPath(new URL("../../build/ollama/ollama", import.meta.url)),
     independentMetricListeners: desktopMetricListenersEnabled(launchOptions),
     agentBaseDirectory: layout.copilotDirectory,
     ...(githubCliDiscovery === undefined

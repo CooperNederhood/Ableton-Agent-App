@@ -2,7 +2,11 @@ import type { CSSProperties } from "react";
 import type { DecisionView, DesktopEventsState } from "../contracts";
 import { decisionChoiceName, decisionStatus } from "./DecisionPanel";
 
-function result(agent: DecisionView, row: DecisionView["decisions"][number]) {
+type HistoryRows = NonNullable<
+  DesktopEventsState["decisions"]
+>[number]["history"];
+
+function result(agent: DecisionView, row: NonNullable<HistoryRows>[number]) {
   const name = decisionChoiceName(agent, row);
   switch (row.outcome) {
     case "queued":
@@ -22,10 +26,12 @@ function result(agent: DecisionView, row: DecisionView["decisions"][number]) {
 
 export function DecisionTile({
   agent,
+  history = [],
   events,
   color,
 }: {
   agent: DecisionView;
+  history: HistoryRows;
   events: DesktopEventsState;
   color: string;
 }) {
@@ -122,15 +128,21 @@ export function DecisionTile({
               : `Total ${latest.elapsedMs}`}{" "}
             ms
           </div>
-          {decisions
-            .slice(0, -1)
-            .reverse()
-            .map((row) => (
-              <div className="decision-past" key={row.snapshotId}>
-                <span>Bar {row.bar}</span>
-                <b>{result(agent, row)[1]}</b>
-              </div>
-            ))}
+          {decisions.length > 1 && (
+            <div
+              className="decision-history"
+              role="region"
+              aria-label={`${name} decision history`}
+              tabIndex={0}
+            >
+              {[...history, ...decisions.slice(0, -1)].reverse().map((row) => (
+                <div className="decision-past" key={row.snapshotId}>
+                  <span>Bar {row.bar}</span>
+                  <b>{result(agent, row)[1]}</b>
+                </div>
+              ))}
+            </div>
+          )}
         </details>
       )}
     </article>

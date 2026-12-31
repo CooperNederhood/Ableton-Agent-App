@@ -1241,7 +1241,10 @@ function toolGuidance(
   const listeningGuidance = toolNames.includes("ableton_listening")
     ? `\n\n${LISTENING_AGENT_GUIDANCE}`
     : "";
-  return `${historyGuidance}${shellGuidance}${fileGuidance}${listeningGuidance}`;
+  const decisionGuidance = toolNames.includes("ableton_decision_agents")
+    ? "\n\nFor every-bar decisions with tev1:4b at 120 BPM in 4/4, start around 250–300 total input tokens, not a hard limit. Count all monitor projections, event context, instructions, choice descriptions and model formatting. Prefer 1–2 bars of bar-level measurements and short, distinct choices; keep the musical cues the user needs. Faster tempos leave less time. Check recent live inferenceMs separately from queue delay (inferenceStartMs); offline replay can be faster. Do not assume the same budget for other models."
+    : "";
+  return `${historyGuidance}${shellGuidance}${fileGuidance}${listeningGuidance}${decisionGuidance}`;
 }
 
 function isVerifiedOperationResult(result: unknown): boolean {

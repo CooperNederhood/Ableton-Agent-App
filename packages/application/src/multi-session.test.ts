@@ -2608,14 +2608,22 @@ describe("CopilotAgentService managed sessions", () => {
           resolvedTools: ["ableton_context"],
         }),
       );
+      expect(configs[2]?.customAgents?.[0]?.prompt).not.toContain("tev1:4b");
       await service.resumeManagedAgent(
         configuration("resumed-listener", {
-          resolvedTools: ["ableton_listening", "ableton_context"],
+          resolvedTools: [
+            "ableton_listening",
+            "ableton_context",
+            "ableton_decision_agents",
+          ],
         }),
         "persisted-sdk",
       );
       expect(service.getManagedAgentSessionId("resumed-listener")).toBe(
         "persisted-sdk",
+      );
+      expect(configs[3]?.customAgents?.[0]?.prompt).toContain(
+        "250–300 total input tokens",
       );
       for (const index of [1, 3]) {
         const prompt = configs[index]?.customAgents?.[0]?.prompt;
@@ -3268,6 +3276,9 @@ describe("CopilotAgentService managed sessions", () => {
         configuration("controller", { resolvedTools: [toolName] }),
       );
       const config = configs[1]!;
+      expect(config.customAgents?.[0]?.prompt).toContain(
+        "250–300 total input tokens",
+      );
       const handler = config.tools?.find((t) => t.name === toolName)?.handler;
       if (!handler || !config.onPermissionRequest)
         throw new Error("Missing decision agent boundary");

@@ -5058,6 +5058,10 @@ kbd {
 .decision-tile details[open] summary {
   background: var(--selection);
 }
+.decision-history {
+  max-height: 16rem;
+  overflow-y: auto;
+}
 .decision-tile details,
 .decision-past {
   border-top: 1px solid var(--border);

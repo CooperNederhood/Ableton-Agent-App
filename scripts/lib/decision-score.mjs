@@ -164,7 +164,9 @@ export function compare(before, after) {
       const part = (r) =>
         key === "state"
           ? r.request.state
-          : r.request.questions.response[key === "choices" ? "criteria" : key];
+          : key === "choices"
+            ? Object.entries(r.request.questions.response.criteria)
+            : r.request.questions.response.instructions;
       assert.deepEqual(
         part(prior),
         part(row),

@@ -1319,6 +1319,14 @@ test("records separate decision takes from Wiring without Live", async () => {
   );
   try {
     const window = await application.firstWindow();
+    // Recording does not require inference. Keep this fixture offline and
+    // independent of the developer's installed weights.
+    await application.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler("events:decision-models");
+      ipcMain.handle("events:decision-models", () => [
+        { model: "tev1:4b", status: "ready", completed: 1, total: 1 },
+      ]);
+    });
     await expect(
       window.getByRole("combobox", { name: "Active Agent", exact: true }),
     ).toBeEnabled({ timeout: 30000 });

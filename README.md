@@ -49,7 +49,7 @@ no Max for Live device is required.
   Development currently uses installed Suite 11.3.43 on Apple Silicon.
   Record the actual full version when testing; automatic Live 11 patch updates
   are not a reason to downgrade or block development.
-- Node.js 20.19+ (Node.js 22 LTS is recommended)
+- Node.js 22.13+ (decision recording uses the built-in `node:sqlite` module)
 - Python 3
 - A GitHub account with access to GitHub Copilot
 

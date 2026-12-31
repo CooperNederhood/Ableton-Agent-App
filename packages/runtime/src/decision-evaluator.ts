@@ -88,6 +88,10 @@ export function createDecisionEvaluator(
     revision: 0,
   });
   let current = fresh();
+  const history: Pick<
+    Decision,
+    "snapshotId" | "bar" | "version" | "choice" | "choiceName" | "outcome"
+  >[] = [];
   function watchPlayback(
     run: Evaluation,
     track: NonNullable<DecisionConfiguration["track"]>,
@@ -646,9 +650,15 @@ export function createDecisionEvaluator(
           skip(report, "superseded");
       }
       row.elapsedMs = Math.round(performance.now() - sealedAt);
-      view.decisions = [...view.decisions, row]
-        .sort((a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0))
-        .slice(-8);
+      view.decisions = [...view.decisions, row].sort(
+        (a, b) => (a.sealedAt ?? 0) - (b.sealedAt ?? 0),
+      );
+      if (view.decisions.length > 8) {
+        const { snapshotId, bar, version, choice, choiceName, outcome } =
+          view.decisions.shift()!;
+        history.push({ snapshotId, bar, version, choice, choiceName, outcome });
+        if (history.length + view.decisions.length > 40) history.shift();
+      }
       const { input, ...details } = row;
       record("decision", {
         ...details,
@@ -855,6 +865,9 @@ export function createDecisionEvaluator(
     onBar,
     onEvent,
     interrupt,
+    get history() {
+      return history.slice();
+    },
     async validate(signal: AbortSignal) {
       const config = view.configuration;
       let playing: string | null = null;

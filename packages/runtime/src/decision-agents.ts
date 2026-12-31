@@ -125,6 +125,7 @@ type Instance = {
   unsubscribe?: () => void;
   modelError?: string;
   restoring?: symbol;
+  wiring?: symbol;
 };
 const sameOwner = (a: ListeningOwner, b: ListeningOwner) =>
   a.sessionId === b.sessionId &&
@@ -311,11 +312,11 @@ export function createDecisionAgents(
     if (inspectBindings && view.configuration.track) {
       const token = Symbol();
       item.restoring = token;
-      const version = view.version;
+      const { version, configuration } = view;
       const current = () =>
         !item.lifetime.signal.aborted &&
         item.restoring === token &&
-        view.version === version;
+        view.configuration === configuration;
       record("restore-started", { agentId: view.agentId, version });
       try {
         const bindings = await inspectBindings(
@@ -363,16 +364,22 @@ export function createDecisionAgents(
   async function wire(item: Instance, previous?: DecisionConfiguration) {
     const { view } = item;
     const config = view.configuration;
+    const token = Symbol();
+    item.wiring = token;
+    const current = () =>
+      !item.lifetime.signal.aborted && item.wiring === token;
     item.unsubscribe?.();
     delete item.unsubscribe;
-    if (
-      config.wires.some(
-        (w) =>
-          w.enabled && w.kind === "event" && w.responseMode === "automatic",
-      )
-    ) {
-      const stop = events()?.subscribeOccurrence?.(item.evaluator.onEvent);
-      if (stop) item.unsubscribe = stop;
+    function subscribeEvents() {
+      if (
+        config.wires.some(
+          (w) =>
+            w.enabled && w.kind === "event" && w.responseMode === "automatic",
+        )
+      ) {
+        const stop = events()?.subscribeOccurrence?.(item.evaluator.onEvent);
+        if (stop) item.unsubscribe = stop;
+      }
     }
     const active = monitors(config);
     const old = previous ? monitors(previous) : [];
@@ -389,7 +396,7 @@ export function createDecisionAgents(
         item,
         removed.map((w) => w.listenerId),
       );
-    if (item.lifetime.signal.aborted || config !== view.configuration) return;
+    if (!current()) return;
     const added = active.filter(
       (w) =>
         !old.some(
@@ -402,6 +409,7 @@ export function createDecisionAgents(
           .tracks.some((t) => t.listenerId === w.listenerId),
     );
     if (!added.length) {
+      subscribeEvents();
       if (view.status === "reconnecting") {
         view.status = "waiting";
         delete view.reason;
@@ -419,7 +427,7 @@ export function createDecisionAgents(
         },
         contextFor(item),
       );
-      if (item.lifetime.signal.aborted || config !== view.configuration) return;
+      if (!current()) return;
       for (const w of added) {
         const track = result.tracks.find((t) => t.listenerId === w.listenerId);
         if (!track || result.status === "failed")
@@ -430,12 +438,13 @@ export function createDecisionAgents(
         )
           throw new Error("Monitor device changed. Rewire this source.");
       }
+      subscribeEvents();
       if (view.status === "reconnecting" || view.status === "blocked") {
         view.status = "waiting";
         delete view.reason;
       }
     } catch (error) {
-      if (item.lifetime.signal.aborted || config !== view.configuration) return;
+      if (!current()) return;
       cancel(
         item,
         error instanceof Error ? error.message : String(error),
@@ -699,6 +708,7 @@ export function createDecisionAgents(
     disconnect() {
       for (const item of instances.values()) {
         delete item.restoring;
+        delete item.wiring;
         if (
           !item.view.configuration.wires.some((w) => w.enabled) &&
           !item.view.granted &&
@@ -719,6 +729,7 @@ export function createDecisionAgents(
         .map((i) => ({
           agentInstanceId: i.owner.agentId,
           agent: snapshot(i),
+          history: i.evaluator.history,
         }));
     },
     bind(

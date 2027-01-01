@@ -436,28 +436,33 @@ describe("monitoring controller", () => {
       "L2",
     ]);
 
-    const manual = await controller.disarm(undefined, appContext);
-    expect(manual.tracks.map((t) => t.listenerId)).toEqual(["L2"]);
-    const off = await controller.disarm(undefined, context);
+    const off = await controller.disarm(undefined, appContext);
     expect(off.status).toBe("off");
     expect(off.tracks).toEqual([]);
     expect(updates).toEqual(["L1:closed", "L2:closed"]);
   });
 
-  it("retains a listener until the manual arm and both decision wires release it", async () => {
+  it("lets the user override decision wires without letting agents disarm each other", async () => {
     const { controller, passes } = harness();
     const listenerIds = ["L1"];
-    await controller.arm({ listenerIds }, appContext);
     await controller.arm({ listenerIds, consumerId: "first" }, context);
     await controller.arm({ listenerIds, consumerId: "second" }, context);
-    await controller.disarm(undefined, appContext);
     await controller.disarm(listenerIds, context, "first");
     expect(passes).toHaveLength(1);
     expect(passes[0]!.disarm).not.toHaveBeenCalled();
-    expect(
-      (await controller.disarm(listenerIds, context, "second")).status,
-    ).toBe("off");
+    expect((await controller.disarm(listenerIds, appContext)).status).toBe(
+      "off",
+    );
     expect(passes[0]!.disarm).toHaveBeenCalledOnce();
+    const retry = await controller.arm(
+      { listenerIds, consumerId: "second" },
+      context,
+    );
+    expect(retry.tracks).toEqual([]);
+    expect(retry.error).toContain("manually disarmed");
+    expect((await controller.arm({ listenerIds }, appContext)).status).toBe(
+      "armed",
+    );
   });
 
   it("arms a track while playing as pending until the next stop", async () => {

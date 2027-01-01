@@ -2085,6 +2085,41 @@ const spectrumRetentionRejection = (code) => [
   ...emptyDiagnosticRow(-2),
 ];
 
+test("an FFT fault while armed publishes a gap as soon as playback begins", async () => {
+  const h = await controllerHarness({
+    liveChosen: true,
+    arrangementLaunchBeat: 4,
+    spectrumEnabled: true,
+    runtimeBridge: true,
+    requestedMetrics: ["level", "spectral-centroid", "attacks"],
+    totalSamples: 120000,
+    deadlineMs: 20000,
+  });
+  h.launch();
+  assert.equal(h.controller.snapshot().state, "armed");
+  h.runtimeHarness.handlers.native_spectrum(
+    "native",
+    GENERATION,
+    ...spectrumRetentionRejection(12),
+  );
+  await untilAsync(
+    h,
+    () =>
+      h.results.some(
+        ({ payload }) =>
+          payload.metricChunk?.metric === "spectral-centroid" &&
+          payload.metricChunk.gaps[0]?.firstIndex === 0,
+      ),
+    128,
+    1000,
+  );
+  assert.equal(h.controller.snapshot().state, "capturing");
+  await assertSpectrumOnlyFailed(
+    h,
+    "retention-rejection: immutable_slot_changed",
+  );
+});
+
 test("a failed FFT reader releases the remaining spectrum supports before playback ends", async () => {
   const h = await controllerHarness({
     spectrumEnabled: true,

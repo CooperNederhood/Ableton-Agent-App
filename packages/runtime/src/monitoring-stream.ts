@@ -325,8 +325,9 @@ interface ListenerStream {
   readonly bars: Generator<ListeningFeatureSegment>;
   next: IteratorResult<ListeningFeatureSegment, void>;
   chunks: MetricRecordChunk[];
-  /** How far each requested metric has arrived; a bar seals once all have. */
+  /** Sample coverage, including explicit gaps. */
   readonly frontiers: Map<MetricRecordStreamMetric, number>;
+  waiting?: { metric: MetricRecordStreamMetric; since: number };
   readonly arrivals: Map<
     MetricRecordStreamMetric,
     { end: number; at: number }[]
@@ -335,8 +336,8 @@ interface ListenerStream {
 }
 
 /**
- * Seals each complete bar as soon as every requested metric has arrived for
- * it, derives all of the bar's features once, and feeds the bar to that
+ * Seals each complete bar once its measurements arrive, marking a stalled
+ * family unavailable rather than blocking healthy ones. Feeds the bar to that
  * listener's observer. Retains only the chunks still needed by unsealed bars;
  * the observer decides which sealed bars it keeps.
  */
@@ -355,8 +356,23 @@ export function createMonitoringStreamSink(
         stream.next = stream.bars.next();
         continue;
       }
-      if (!all && Math.min(...stream.frontiers.values()) < segment.endSample)
-        break;
+      const behind = [...stream.frontiers].filter(
+        ([, end]) => end < segment.endSample,
+      );
+      let missing: MetricRecordStreamMetric | undefined;
+      if (!all && behind.length) {
+        // A burst of out-of-order chunks is not a stall. Give the last
+        // family half a bar after the others arrive, then resume on fresh data.
+        if (behind.length !== 1 || stream.frontiers.size < 2) break;
+        missing = behind[0]![0];
+        const now = performance.now();
+        if (stream.waiting?.metric !== missing)
+          stream.waiting = { metric: missing, since: now };
+        const barMs =
+          (1000 * (segment.endSample - segment.startSample)) /
+          segment.sampleRate;
+        if (now - stream.waiting.since < barMs / 2) break;
+      } else delete stream.waiting;
       stream.next = stream.bars.next();
       const bar = Math.floor(segment.startBeat / barBeats + 1e-9) + 1;
       if (!observer) continue;
@@ -371,16 +387,18 @@ export function createMonitoringStreamSink(
         startSample: segment.startSample,
         endSample: segment.endSample,
       };
-      const relevant = stream.chunks.filter((chunk) =>
-        [
-          ...chunk.records.map((record) => record.support),
-          ...chunk.gaps.map((gap) => gap.support),
-        ].some(
-          (support) =>
-            support.startSample < range.endSample &&
-            // An attack at the previous window's endpoint belongs to this bar.
-            support.endSample >= range.startSample,
-        ),
+      const relevant = stream.chunks.filter(
+        (chunk) =>
+          chunk.metric !== missing &&
+          [
+            ...chunk.records.map((record) => record.support),
+            ...chunk.gaps.map((gap) => gap.support),
+          ].some(
+            (support) =>
+              support.startSample < range.endSample &&
+              // An attack at the previous window's endpoint belongs to this bar.
+              support.endSample >= range.startSample,
+          ),
       );
       // Bars are compared by mel bands, so only a mel gap breaks the pattern;
       // a gap in another metric leaves just that feature unavailable.
@@ -397,6 +415,7 @@ export function createMonitoringStreamSink(
           ),
         ),
       ];
+      if (missing) gaps.push(`${missing}:unavailable`);
       const features = extractListeningFeatures(
         projectMetricFeatureSource(stream.reference, relevant, range),
         segment,

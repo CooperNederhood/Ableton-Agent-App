@@ -953,6 +953,24 @@ test("stale generations are ignored, same-generation epoch forgery is fatal, and
   assert.equal(f.io.spectrumCleanupEvidence(OTHER, EPOCH + 1), false);
 });
 
+test("a settling FFT slot with the next hop's energy and bounds is retried without ACK", () => {
+  const f = spectrumFixture();
+  f.begin();
+  const row = f.advance();
+  f.poll(row);
+  const split = [...row];
+  split[13] = 0.000004036506949;
+  split[14] += 2048;
+  split[15] += 2048;
+  const controls = f.controls.length;
+  assert.equal(f.poll(split), false);
+  assert.equal(f.controls.length, controls);
+  assert.equal(f.io.retentionReader.stats().state, "started");
+  assert.equal(f.poll(row), false);
+  assert.equal(f.poll(row), true);
+  assert.equal(f.io.retentionReader.stats().accepted, 1);
+});
+
 test("the old FFT request with the next payload waits for a coherent page before ACK", () => {
   const f = spectrumFixture();
   f.begin();

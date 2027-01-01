@@ -277,7 +277,11 @@ the Live device reference distinguishes another device moved into that slot.
   any); pass it back unchanged as the next `afterSequence`.
 - `stop-monitoring` releases the caller's subscriptions to the given
   `listenerIds`, or all of its subscriptions when omitted. Other agents,
-  decision wires and manual arms keep their own subscriptions.
+  decision wires and manual arms keep their own subscriptions. In contrast,
+  **Disarm** in Wiring stops the selected monitor for everyone, and
+  **Disarm all** stops every monitor. Agents cannot re-arm those monitors
+  during this session until the user arms them again. Wiring and playback
+  permissions are unchanged.
 
 Monitoring reuses the existing `arrangement` device mode: each pass arms at the
 current stopped playhead and records the same measurements a capture listen
@@ -312,8 +316,12 @@ runs the loop:
    bars match; the other features are kept for the summary. The stereo FFT
    keeps the next queued frame visible throughout each processing block so
    the reader can catch up after a missed poll without skipping frames.
-   If the reader fails, it reports the missing range on the next stream flush
-   so healthy measurements can keep sealing bars.
+   If a snapshot mixes adjacent FFT windows, the reader waits for a coherent
+   frame before acknowledging it. If the reader fails, even before Play,
+   it reports the missing range on the next stream flush. If one measurement
+   silently stalls, the next update after half a bar of waiting marks that
+   measurement unavailable and lets the others continue. A missing mel grid
+   still interrupts pattern matching rather than inventing a match.
 3. Each sealed bar goes to that track's `MonitoringObserver`
    (`packages/protocol/src/monitoring-observer.ts`). This state machine tries
    loop lengths of 1, 2, 4 and 8 bars (up to `maxWindowBars`). It emits

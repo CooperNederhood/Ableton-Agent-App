@@ -210,6 +210,7 @@ export function createMonitoringController(
     Math.ceil(launchWaitMs / 2),
   );
   const monitors = new Map<string, Monitor>();
+  const manuallyDisarmed = new Set<string>();
   const episodes: {
     sequence: number;
     listenerId: string;
@@ -707,7 +708,27 @@ export function createMonitoringController(
     async arm(request, armingContext) {
       if (stopping && !(await stopping)) return view();
       const key = subscriber(armingContext, request.consumerId);
-      for (const id of request.listenerIds) {
+      const manual = armingContext.actorKind === "application";
+      const listenerIds = request.listenerIds.filter(
+        (id) => manual || !manuallyDisarmed.has(id),
+      );
+      const overridden = listenerIds.length !== request.listenerIds.length;
+      const result = () => {
+        const current = view();
+        return overridden && !current.error
+          ? {
+              ...current,
+              error: "Monitor manually disarmed. Re-arm it in Wiring.",
+            }
+          : current;
+      };
+      if (overridden)
+        record("arm-overridden", {
+          requested: request.listenerIds,
+          listenerIds,
+        });
+      if (!listenerIds.length) return result();
+      for (const id of listenerIds) {
         const device = monitors.get(id)?.deviceReference;
         const expected = request.expectedDevices?.get(id);
         if (device && expected && device !== expected)
@@ -721,7 +742,7 @@ export function createMonitoringController(
           ? { actorKind: armingContext.actorKind }
           : {}),
       };
-      const added = request.listenerIds.filter((id) => !monitors.has(id));
+      const added = listenerIds.filter((id) => !monitors.has(id));
       const playing = handle !== undefined && launched;
       for (const listenerId of added)
         monitors.set(listenerId, {
@@ -739,7 +760,8 @@ export function createMonitoringController(
           }),
         });
       let extended = false;
-      for (const id of request.listenerIds) {
+      for (const id of listenerIds) {
+        if (manual) manuallyDisarmed.delete(id);
         const monitor = monitors.get(id)!;
         const before = remaining(monitor);
         if (!monitor.consumers.has(key))
@@ -753,14 +775,14 @@ export function createMonitoringController(
           extended = true;
       }
       record("arm-requested", {
-        listenerIds: request.listenerIds,
+        listenerIds,
         added,
         playing,
         actorKind: armingContext.actorKind ?? "agent",
       });
       if (added.length === 0 && !extended) {
         await untilSettled();
-        return view();
+        return result();
       }
       if (loop === undefined || status === "failed" || status === "off") {
         start();
@@ -773,7 +795,7 @@ export function createMonitoringController(
         replan = true;
       }
       if (!playing) await untilSettled();
-      return view();
+      return result();
     },
     async read({ afterSequence, waitMs = 0, signal } = {}) {
       const deadline = Date.now() + waitMs;
@@ -790,10 +812,16 @@ export function createMonitoringController(
     },
     async disarm(listenerIds, disarmingContext, consumerId) {
       const key = subscriber(disarmingContext, consumerId);
-      const removed = (listenerIds ?? [...monitors.keys()]).filter((id) => {
-        const monitor = monitors.get(id);
-        return monitor?.consumers.delete(key) && monitor.consumers.size === 0;
-      });
+      const removed = [...new Set(listenerIds ?? monitors.keys())].filter(
+        (id) => {
+          const monitor = monitors.get(id);
+          if (monitor && disarmingContext.actorKind === "application") {
+            manuallyDisarmed.add(id);
+            return true;
+          }
+          return monitor?.consumers.delete(key) && monitor.consumers.size === 0;
+        },
+      );
       record("disarm-requested", {
         listenerIds: listenerIds ?? null,
         removed,
@@ -835,6 +863,7 @@ export function createMonitoringController(
     async shutdown() {
       await stopLoop();
       monitors.clear();
+      manuallyDisarmed.clear();
       status = "off";
       subscribers.clear();
     },

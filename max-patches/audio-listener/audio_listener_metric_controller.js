@@ -1641,13 +1641,20 @@ function createMetricController(options) {
         outstanding: false,
         failure: null,
       };
-    if (p.spectrum.phase && !p.spectrum.failure) {
+    if (p.spectrum.phase) {
       const first = p.collector.envelope.spectrum.firstEndSample;
       const count = Math.max(
         0,
         Math.floor((p.coordinates.endSample - first) / 2048) + 1,
       );
       p.spectrum.expectedCount = count;
+      // A reader can fail while waiting for Play. Its declared supports
+      // still need a gap on the first stream flush, even without a handoff.
+      if (p.spectrum.failure) {
+        p.collector.failMetric("spectrum", "analyzer_failed");
+        p.spectrum.pending = [];
+        return;
+      }
       p.spectrum.handoff = createMetricSpectrumHandoff(
         {
           owner: p.collectorOwner,
@@ -1685,8 +1692,7 @@ function createMetricController(options) {
       for (const packet of p.spectrum.pending)
         receiveSpectrumHandoff(p, packet[2], packet);
       discardSpectrumBefore(p, first, true);
-    } else if (p.spectrum.failure && p.spectrum.phase)
-      p.collector.failMetric("spectrum", "analyzer_failed");
+    }
     p.spectrum.pending = [];
   }
   function cleanup(p) {

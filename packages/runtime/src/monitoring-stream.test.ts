@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createSyntheticMetricRecordStreamFixture } from "@ableton-agent/protocol/testing";
 import {
   MonitoringObserver,
@@ -212,6 +212,42 @@ async function run(
 }
 
 describe("monitoring stream sink", () => {
+  it("continues publishing healthy measurements when a family never arrives", async () => {
+    const fixture = await createSyntheticMetricRecordStreamFixture({
+      seconds: 10,
+    });
+    const reports: MonitoringBarReport[] = [];
+    const observer = new MonitoringObserver<MonitoringBarFeatures>({
+      distance: monitoringBarDistance,
+      maxWindowBars: 8,
+      matchThreshold: SYNTHETIC_MATCH_THRESHOLD,
+    });
+    const sink = createMonitoringStreamSink({
+      source,
+      alignment,
+      observer: () => observer,
+      onBar: (report) => reports.push(report),
+    });
+    await sink.begin(fixture.descriptor);
+    const clock = vi.spyOn(performance, "now");
+    try {
+      let now = 0;
+      for await (const chunk of fixture.chunks()) {
+        if (chunk.metric === "spectral-centroid") continue;
+        clock.mockReturnValue(now);
+        await sink.append(chunk);
+        now += 1500;
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    expect(reports.length).toBeGreaterThanOrEqual(3);
+    for (const report of reports) {
+      expect(report.measured).toBeDefined();
+      expect(report.snapshot.gaps).toEqual(["spectral-centroid:unavailable"]);
+    }
+  });
+
   it("waits independently for a post-boundary record or explicit gap on each track", async () => {
     const options = {
       seconds: 4,

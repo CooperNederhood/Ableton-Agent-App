@@ -6000,6 +6000,7 @@ export class HeadlessDesktopService implements DesktopService {
       { listenerIds: ids, expectedDevices },
       this.#monitorContext(),
     );
+    if (view.status !== "failed") monitors.decisions?.reconnect();
     await this.#saveArmedMonitors((saved) => {
       for (const { listenerId, deviceReference } of view.tracks) {
         const reference = deviceReference ?? expectedDevices.get(listenerId);

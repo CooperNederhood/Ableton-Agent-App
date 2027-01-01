@@ -608,6 +608,14 @@ var AudioListenerMeasurements = (function () {
         }
         skip = null;
       }
+      // The payload can advance one FFT hop before either sequence bookend
+      // changes, including while the current slot is still settling.
+      if (
+        declaration.kind === "native-stereo-spectrum/v1" &&
+        row[13] === row[6] &&
+        row[14] === row[6] + declaration.hopSamples
+      )
+        return unstable();
       // mc.snapshot~ can straddle a request change even with matching
       // bookends. Either copy of the FFT bounds can change first. If one
       // identifies the opposite page, wait without consuming or freeing either.

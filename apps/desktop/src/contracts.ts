@@ -1904,7 +1904,24 @@ const artifactMutationBaseSchema = z
   })
   .strict();
 
+export const voiceEventSchema = z.object({
+  type: z.literal("voice"),
+  phase: z.enum([
+    "ready",
+    "permission",
+    "recording",
+    "downloading",
+    "loading",
+    "transcribing",
+    "transcript",
+    "error",
+  ]),
+  percent: z.number().int().min(0).max(100).optional(),
+  text: z.string(),
+});
+
 export const appEventSchema = z.discriminatedUnion("type", [
+  voiceEventSchema,
   z.strictObject({
     type: z.literal("listening.changed"),
     page: desktopListeningPageSchema,

@@ -2729,6 +2729,98 @@ describe("desktop component interactions", () => {
     );
   });
 
+  it("sends one voice transcript to the original chat without touching the draft", async () => {
+    let publish!: (event: DesktopAppEvent) => void;
+    const state = rendererState();
+    const send = vi.fn().mockResolvedValue({ messageId: "voice-message" });
+    Object.defineProperty(window, "desktop", {
+      configurable: true,
+      value: {
+        ...desktopApi(),
+        lifecycle: { get: async () => "ready" },
+        ableton: { getStatus: async () => ({ state: "disconnected" }) },
+        preferences: { get: async () => initialState.preferences },
+        agent: { getSessions: async () => state.sessions },
+        agents: desktopApi({
+          getCatalog: async () => state.agentCatalog,
+          hydrateHistory: async () => [],
+          send,
+        }).agents,
+        outputs: {
+          list: async () => ({
+            ...initialState.outputs,
+            activeSessionId: sessionId,
+          }),
+        },
+        events: {
+          list: async () => initialState.events,
+          subscribe: (listener: typeof publish) => {
+            publish = listener;
+            return vi.fn();
+          },
+        },
+      },
+    });
+    await act(async () => root.render(<App />));
+    const prompt = container.querySelector<HTMLTextAreaElement>("#prompt")!;
+    await replaceText(prompt, "my unsent draft");
+    await clickAria(container, "Change chat model: Model A");
+    await choose(container, "Model for next message", "model-b");
+    expect(container.textContent).toContain("Model B on next send");
+    const record = () =>
+      publish({ type: "voice", phase: "recording", text: "" });
+    const transcript = (text: string) =>
+      publish({ type: "voice", phase: "transcript", text });
+    await act(async () => record());
+    expect(container.textContent).toContain("Release Option+Shift+/ to send");
+    for (const percent of [0, 62]) {
+      await act(async () =>
+        publish({ type: "voice", phase: "downloading", text: "", percent }),
+      );
+      const bar = container.querySelector<HTMLProgressElement>(
+        'progress[aria-label="Parakeet download"]',
+      );
+      expect(bar?.position).toBe(percent / 100);
+      expect(container.textContent).toContain(`${percent}%`);
+    }
+    await act(async () =>
+      publish({ type: "voice", phase: "loading", text: "" }),
+    );
+    expect(container.querySelector(".voice-download")).toBeNull();
+    expect(container.textContent).toContain("Loading Parakeet");
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      transcript("  Mute the bass  ");
+      transcript("Mute the bass");
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith(
+      agentId,
+      "Mute the bass",
+      [],
+      "interactive",
+      "model-b",
+      undefined,
+    );
+    expect(prompt.value).toBe("my unsent draft");
+    await act(async () => {
+      record();
+      transcript("/yolo on");
+    });
+    expect(container.textContent).toContain("without a slash command");
+    await act(async () => {
+      record();
+      publish({
+        type: "agent.instance_changed",
+        instance: { ...activeAgent(), mode: "plan" },
+        change: "mode-changed",
+      });
+    });
+    await act(async () => transcript("Change the tempo"));
+    expect(send).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain("Check the selected chat");
+  });
+
   it("waits for context restoration before hydrating Agent history", async () => {
     let publish!: (event: DesktopAppEvent) => void;
     const hydrateHistory = vi.fn().mockResolvedValue([]);

@@ -41,6 +41,13 @@ extraResources:
   - from: ../../skills
     to: skills
 mac:
+  extendInfo:
+    NSMicrophoneUsageDescription: Hold Option+Shift+/ to record and send a voice message using local transcription.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extraResources:
+    - from: build/voice
+      to: voice
   icon: build/icon.icns
   category: public.app-category.music
   target:

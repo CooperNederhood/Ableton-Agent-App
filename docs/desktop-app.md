@@ -5,6 +5,23 @@ an Electron app with a React UI: you chat with agents, watch their tool
 activity, approve changes to your Live Set, and inspect history. It runs the
 same agent core as the [CLI](cli.md); it just adds a visual layer on top.
 
+## Push to talk
+
+On Apple Silicon with macOS 14 or later, select a chat in Signature. Hold
+**Option+Shift+/** (Option+?) even while working in Live, speak into the
+default input, then release. Signature sends the transcript automatically
+without changing your typed draft. The first use requests microphone access
+and downloads Parakeet V3. Signature shows a progress bar, and the Mac menu
+bar shows the download percentage even when Live is in front. Allow the
+request and hold the shortcut again if
+you released it during the prompt.
+
+The Swift helper (`apps/desktop/voice`, Swift 6 or later) registers just this
+shortcut, keeps audio in memory and uses FluidAudio locally. Only the text
+goes through normal agent messaging, which may use a cloud provider.
+If the target chat, mode or selected context changes, the message is not sent.
+Automation runs do not register the shortcut.
+
 ## Three processes, one trust boundary
 
 Electron splits an app into separate processes. We use that split as a
@@ -135,8 +152,9 @@ A few Workspace details worth knowing:
   banner, because nothing in Live will change. Selected
   tracks, clips and devices are attached as context chips. The model picker
   beside the mode button shows the current model, including the SDK's preferred
-  model when the agent inherits its default. Changing it affects only this chat. On the next message or skill
-  request, the old model compacts any conversation history before the session
+  model when the agent inherits its default. Changing it affects only this chat.
+  On the next typed message, voice message or skill request, the old model
+  compacts any conversation history before the session
   switches models and answers. Picking the current model cancels a pending
   change. Reopening the chat keeps its applied model; new instances still
   start with the definition's default from Agents.

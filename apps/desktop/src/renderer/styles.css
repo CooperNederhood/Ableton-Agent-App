@@ -4068,6 +4068,35 @@ progress {
   color: var(--text-muted);
 }
 
+.voice-status {
+  position: fixed;
+  z-index: 100;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface-rail);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 1rem;
+}
+
+.voice-download {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  min-width: 18rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-download progress {
+  grid-column: 1 / -1;
+}
+
 .composer-error {
   align-self: center;
   color: var(--status-danger);

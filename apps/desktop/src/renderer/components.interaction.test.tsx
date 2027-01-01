@@ -1569,14 +1569,12 @@ describe("desktop component interactions", () => {
     state.events.events = [event];
     const updateListener = vi.fn().mockResolvedValue(undefined);
     const text = "Clip: 1/16s\n42 0.2578125 0.125 95";
-    const previewProjectContext = vi
-      .fn()
-      .mockResolvedValue({
-        text,
-        clipCount: 1,
-        noteCount: 1,
-        status: "partial",
-      });
+    const previewProjectContext = vi.fn().mockResolvedValue({
+      text,
+      clipCount: 1,
+      noteCount: 1,
+      status: "partial",
+    });
     const previous = window.desktop;
     window.desktop = {
       ...desktopApi(),
@@ -4171,6 +4169,7 @@ describe("desktop component interactions", () => {
       .mockResolvedValue({ accepted: true, messageId: "test-message" });
     const saveDefinition = vi.fn();
     const api = desktopApi({ send, saveDefinition });
+    const stageModel = vi.spyOn(api.agents, "stageModel");
     Object.defineProperty(window, "desktop", {
       configurable: true,
       value: api,
@@ -4193,7 +4192,7 @@ describe("desktop component interactions", () => {
     await clickAria(container, "Change chat model: Model A");
     await choose(container, "Model for next message", "model-b");
     expect(container.textContent).toContain("Model B on next send");
-    expect(api.agents.stageModel).toHaveBeenCalledWith(
+    expect(stageModel).toHaveBeenCalledWith(
       agentId,
       "sdk-model-switch",
       "model-b",

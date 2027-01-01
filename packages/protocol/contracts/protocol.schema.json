@@ -751,7 +751,15 @@
                     "additionalProperties": false
                   }
                 },
-                "devicesTruncated": { "type": "boolean" }
+                "devicesTruncated": { "type": "boolean" },
+                "emptySceneIndices": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                }
               },
               "required": [
                 "index",
@@ -812,6 +820,18 @@
                 "looping": {
                   "anyOf": [{ "type": "boolean" }, { "type": "null" }]
                 },
+                "loopStart": {
+                  "anyOf": [{ "type": "number" }, { "type": "null" }]
+                },
+                "loopEnd": {
+                  "anyOf": [{ "type": "number" }, { "type": "null" }]
+                },
+                "positionUnit": {
+                  "anyOf": [
+                    { "type": "string", "enum": ["beats", "seconds"] },
+                    { "type": "null" }
+                  ]
+                },
                 "isPlaying": { "type": "boolean" },
                 "isTriggered": { "type": "boolean" }
               },
@@ -827,7 +847,8 @@
               ],
               "additionalProperties": false
             }
-          }
+          },
+          "clipsTruncated": { "type": "boolean" }
         },
         "required": [
           "tempo",
@@ -36381,6 +36402,18 @@
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
               },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
+              },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
             },
@@ -36572,6 +36605,18 @@
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
               },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
+              },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
             },
@@ -36626,6 +36671,18 @@
               "muted": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
+              },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
               },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
@@ -36729,6 +36786,18 @@
               "muted": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
+              },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
               },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
@@ -36845,6 +36914,18 @@
               "muted": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
+              },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
               },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
@@ -37564,6 +37645,18 @@
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
               },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
+              },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }
             },
@@ -37741,6 +37834,18 @@
               "muted": { "anyOf": [{ "type": "boolean" }, { "type": "null" }] },
               "looping": {
                 "anyOf": [{ "type": "boolean" }, { "type": "null" }]
+              },
+              "loopStart": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "loopEnd": {
+                "anyOf": [{ "type": "number" }, { "type": "null" }]
+              },
+              "positionUnit": {
+                "anyOf": [
+                  { "type": "string", "enum": ["beats", "seconds"] },
+                  { "type": "null" }
+                ]
               },
               "isPlaying": { "type": "boolean" },
               "isTriggered": { "type": "boolean" }

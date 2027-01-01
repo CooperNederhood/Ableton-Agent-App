@@ -13,10 +13,12 @@ import {
 
 import {
   constructNextPromptSignalContext,
+  type PendingSignalContext,
   type SignalContextOptions,
 } from "./signal-delivery.js";
 import {
   constructNextPromptLiveEventContext,
+  type PendingLiveEventContext,
   type LiveEventContextOptions,
 } from "./live-event-delivery.js";
 
@@ -105,6 +107,10 @@ export interface AgentPolicyServices {
   signalContext?: SignalContextOptions;
   liveEventContext?: LiveEventContextOptions;
   promptContextEnabled?: () => boolean;
+  promptReports?(
+    signals: PendingSignalContext[],
+    events: PendingLiveEventContext[],
+  ): string | undefined;
   mutationBlocked?: () => boolean;
   mutationBlockReason?: () => string | undefined;
   /** Sub-agent definition names whose replies the parent must never see. */
@@ -410,6 +416,8 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
             : (await services.sessionContext.getInventory()).slice(0, 16_384),
           browserIntentGuidance(input.prompt),
         ];
+        const signals: PendingSignalContext[] = [];
+        const events: PendingLiveEventContext[] = [];
         const signalOptions = services.signalContext;
         if (
           signalOptions?.provider !== undefined &&
@@ -427,6 +435,11 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
             await signalOptions.provider.markDelivered(
               input.sessionId,
               constructed.deliveryIds,
+            );
+            signals.push(
+              ...pending.filter(({ deliveryId }) =>
+                constructed.deliveryIds.includes(deliveryId),
+              ),
             );
           }
         }
@@ -449,8 +462,14 @@ export function createAgentPolicy(services: AgentPolicyServices): AgentPolicy {
               input.sessionId,
               constructed.deliveryIds,
             );
+            events.push(
+              ...pending.filter(({ deliveryId }) =>
+                constructed.deliveryIds.includes(deliveryId),
+              ),
+            );
           }
         }
+        parts.push(services.promptReports?.(signals, events));
         return parts
           .filter((value): value is string => value !== undefined)
           .join("\n\n");

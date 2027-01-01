@@ -11,6 +11,7 @@ import {
   agentDefinitionSchema,
   agentReasoningEffortSchema,
   agentEventListenerSchema,
+  projectSelectionSchema,
   stateProjectionSchema,
   liveEventDefinitionSchema,
   liveEventInitialStateSchema,
@@ -848,7 +849,28 @@ export const desktopMonitorsStateSchema = z.object({
 });
 export type DesktopMonitorsState = z.infer<typeof desktopMonitorsStateSchema>;
 
+const scheduledDeliverySchema = z.object({
+  id: z.string().uuid(),
+  agentInstanceId: z.string().uuid(),
+  due: z.number().nonnegative(),
+});
 export const desktopEventsStateSchema = z.object({
+  scheduleStatus: z
+    .object({
+      elapsedBars: z.number().nonnegative().optional(),
+      playing: z.boolean().optional(),
+      lanes: z.array(
+        z.object({
+          id: z.string().uuid(),
+          next: z.number().optional(),
+          last: z.number().optional(),
+          count: z.number().int().nonnegative(),
+        }),
+      ),
+      queued: z.array(scheduledDeliverySchema),
+      history: z.array(scheduledDeliverySchema.extend({ outcome: z.string() })),
+    })
+    .optional(),
   recording: z
     .strictObject({
       active: z.boolean(),
@@ -1419,6 +1441,48 @@ export const desktopSessionOwnershipManifestSchema = z
     "Session ownership manifest exceeds its encoded quota",
   );
 
+const previewRequestSchema = z.strictObject({
+  sessionId: z.string().min(1),
+  selection: projectSelectionSchema,
+});
+const previewResultSchema = z.strictObject({
+  text: z.string().max(16384),
+  omittedCount: z.number().int().nonnegative(),
+  clipCount: z.number().int().nonnegative(),
+  noteCount: z.number().int().nonnegative(),
+  status: z.enum(["ready", "partial", "pending"]),
+});
+export type ProjectPreviewRequest = z.infer<typeof previewRequestSchema>;
+export type ProjectPreviewResult = z.infer<typeof previewResultSchema>;
+
+export const scheduledMessageSchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string().trim().min(1).max(80),
+    agentInstanceIds: z
+      .array(z.string().uuid())
+      .refine((ids) => new Set(ids).size === ids.length),
+    everyBars: z.number().int().min(1).max(1024),
+    offsetBars: z.number().int().min(1).max(1024).optional(),
+    projectSelections: z
+      .record(z.string().uuid(), projectSelectionSchema)
+      .optional(),
+    message: z.string().trim().min(1).max(4096),
+    enabled: z.boolean(),
+  })
+  .strict();
+export type ScheduledMessage = z.infer<typeof scheduledMessageSchema>;
+const scheduleChangeSchema = z
+  .object({
+    sessionId: z.string().min(1),
+    change: z.union([
+      scheduledMessageSchema,
+      scheduledMessageSchema.pick({ id: true }),
+    ]),
+  })
+  .strict();
+export type ScheduleChange = z.infer<typeof scheduleChangeSchema>;
+
 export const sessionSchema = z
   .object({
     version: z.literal(4),
@@ -1440,6 +1504,7 @@ export const sessionSchema = z
       .max(MAX_LIVE_EVENTS_PER_SESSION)
       .default([]),
     /** The path-derived listener ID alone can be reused by a sibling after a move. */
+    scheduledMessages: z.array(scheduledMessageSchema).max(64).optional(),
     armedMonitors: z
       .array(
         desktopMonitorSchema.pick({ listenerId: true, deviceReference: true }),
@@ -1485,6 +1550,25 @@ export const sessionSchema = z
       });
     }
     const eventIdSet = new Set(eventIds);
+    const schedules = session.scheduledMessages ?? [];
+    if (
+      new Set(schedules.map((source) => source.id)).size !== schedules.length ||
+      schedules.some(
+        (source) =>
+          Object.keys(source.projectSelections ?? {}).some(
+            (id) => !source.agentInstanceIds.includes(id),
+          ) ||
+          source.agentInstanceIds.some(
+            (id) => !session.activeAgents.some((agent) => agent.id === id),
+          ),
+      )
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["scheduledMessages"],
+        message: "Schedules must be unique and wired to active agents.",
+      });
+    }
     const listenerIds = new Set<string>();
     for (const [agentIndex, agent] of session.activeAgents.entries()) {
       for (const [listenerIndex, listener] of agent.eventListeners.entries()) {
@@ -2028,7 +2112,15 @@ export const appEventSchema = z.discriminatedUnion("type", [
     content: z.string().min(1).max(16_000),
     agentInstanceId: z.string().uuid().optional(),
     agentMode: agentModeSchema,
-    origin: z.literal("automation"),
+    origin: z.enum(["automation", "schedule"]),
+    schedule: z
+      .object({
+        id: z.string().uuid(),
+        name: z.string(),
+        due: z.number(),
+        runId: z.string(),
+      })
+      .optional(),
     timestamp: z.number().finite().nonnegative(),
     traceId: z.string().uuid(),
     correlationId: z.string().uuid(),
@@ -2409,6 +2501,14 @@ const agentIpcSchemas = {
       })
       .strict(),
     response: z.object({ accepted: z.literal(true), messageId: z.string() }),
+  },
+  "agents:stage-model": {
+    request: z.strictObject({
+      instanceId: z.string().uuid(),
+      sdkSessionId: z.string().min(1),
+      model: z.string().trim().min(1).max(256).nullable(),
+    }),
+    response: z.literal(true),
   },
   "agents:set-mode": {
     request: z
@@ -2817,6 +2917,14 @@ const appIpcSchemas = {
       .strict(),
     response: z.object({ removed: z.boolean() }),
   },
+  "events:preview-project-context": {
+    request: previewRequestSchema,
+    response: previewResultSchema,
+  },
+  "events:schedule": {
+    request: scheduleChangeSchema,
+    response: z.object({ saved: z.literal(true) }),
+  },
   "events:assign-listener": {
     request: z
       .object({
@@ -2826,6 +2934,7 @@ const appIpcSchemas = {
         responseMode: agentEventListenerSchema.shape.responseMode,
         messagePrefix: agentEventListenerSchema.shape.messagePrefix,
         preparedContext: agentEventListenerSchema.shape.preparedContext,
+        projectSelection: agentEventListenerSchema.shape.projectSelection,
         when: agentEventListenerSchema.shape.when,
         monitorCadence: agentEventListenerSchema.shape.monitorCadence,
         stateProjection: agentEventListenerSchema.shape.stateProjection,
@@ -2854,6 +2963,8 @@ const appIpcSchemas = {
           .optional(),
         preparedContext:
           agentEventListenerSchema.shape.preparedContext.optional(),
+        projectSelection:
+          agentEventListenerSchema.shape.projectSelection.nullable(),
         when: z
           .union([agentEventListenerSchema.shape.when.unwrap(), z.null()])
           .optional(),
@@ -3080,6 +3191,11 @@ export interface DesktopApi {
       targetModel?: string,
       deliveryMode?: MessageDeliveryMode,
     ): Promise<{ accepted: true; messageId: string }>;
+    stageModel(
+      instanceId: string,
+      sdkSessionId: string,
+      model: string | null,
+    ): Promise<true>;
     setMode(
       instanceId: string,
       mode: DesktopAgentMode,
@@ -3302,6 +3418,10 @@ export interface DesktopApi {
     enable(eventId: string): Promise<LiveEventDefinition>;
     disable(eventId: string): Promise<LiveEventDefinition>;
     delete(eventId: string): Promise<boolean>;
+    schedule(request: ScheduleChange): Promise<{ saved: true }>;
+    previewProjectContext(
+      request: ProjectPreviewRequest,
+    ): Promise<ProjectPreviewResult>;
     assignListener(
       agentInstanceId: string,
       eventId: string,

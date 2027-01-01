@@ -35,6 +35,7 @@ class RemoteScriptServer(object):
         max_outbound=128,
         logger=None,
         on_client_disconnect=None,
+        on_subscribed=None,
     ):
         self._executor = executor
         self._authentication_token = authentication_token
@@ -42,6 +43,7 @@ class RemoteScriptServer(object):
         self._port = port
         self._logger = logger or (lambda _message: None)
         self._on_client_disconnect = on_client_disconnect
+        self._on_subscribed = on_subscribed
         self._outbound = queue.Queue(maxsize=max_outbound)
         self._pending_outbound = None
         self._stop_event = threading.Event()
@@ -152,6 +154,8 @@ class RemoteScriptServer(object):
                 if not authenticated:
                     authenticated = self._handle_hello(request)
                     self._client_authenticated = authenticated
+                    if authenticated and self._on_subscribed:
+                        self._on_subscribed(self._event_subscriptions)
                     continue
                 if request["command"] == "system.hello":
                     self._enqueue(failure(request, "invalid_request", "Handshake already completed"))

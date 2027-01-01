@@ -68,6 +68,12 @@ If the sandbox is unavailable or the support check fails, the app fails closed:
 The support check is recorded as `agent.shell_sandbox.*` runtime events, and
 every shell decision records its policy stage and whether it was sandboxed.
 
+### Scheduled actions
+
+A scheduled message starts a chat turn, not a pre-approved edit. The agent's
+tool permissions and approval policy still apply. Disabling the schedule stops
+future requests; it doesn't undo work already started.
+
 ### Decision agents
 
 Saving **Allow clip launches and stops in Live** in Wiring authorizes

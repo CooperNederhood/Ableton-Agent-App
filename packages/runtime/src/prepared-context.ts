@@ -1,6 +1,7 @@
 import type {
   AgentEventListener,
   PreparedContextConfiguration,
+  ProjectSelection,
 } from "@ableton-agent/agent-config";
 import { resolvePreparedContextConfiguration } from "@ableton-agent/agent-config";
 import type { PreparedContextProvider } from "@ableton-agent/application";
@@ -20,6 +21,12 @@ import type {
   Logger,
 } from "@ableton-agent/shared";
 import { noopLogger } from "@ableton-agent/shared";
+import type { AbletonService } from "@ableton-agent/ableton-contracts";
+import {
+  formatProjectContext,
+  readProjectNotes,
+  type ProjectPreview,
+} from "./project-attachment.js";
 
 const DEFAULT_TTL_MS = 5_000;
 const DEFAULT_REFRESH_DEBOUNCE_MS = 100;
@@ -28,6 +35,7 @@ const SESSION_CLIP_LIMIT = 128;
 const TRACK_DEVICE_LIMIT = 32;
 
 interface PreparedProjectFacts {
+  readonly blocks: Awaited<ReturnType<typeof readProjectNotes>>;
   readonly status: Extract<ConnectionStatus, { state: "connected" }>;
   readonly snapshot: SessionSnapshot;
   readonly capturedAt: string;
@@ -38,6 +46,7 @@ export interface PreparedProjectContextStoreOptions {
   readonly events: EventPublisher;
   readonly getAbletonStatus: () => Promise<ConnectionStatus>;
   readonly inspectSession: () => Promise<SessionSnapshot>;
+  readonly inspectMidiNotes?: AbletonService["inspectMidiNotes"];
   readonly getProjectRevision?: () => number | undefined;
   readonly logger?: Logger;
   readonly now?: () => Date;
@@ -60,10 +69,35 @@ function configurationKey(configuration: PreparedContextConfiguration): string {
   return JSON.stringify(configuration);
 }
 
+function changesSession(event: string, payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  if (event === "live_event.occurred")
+    return "kind" in payload && payload.kind === "track.playing_clip_changed";
+  if (event !== "live_state.changed" || !("entry" in payload)) return false;
+  const entry = payload.entry;
+  return (
+    !!entry &&
+    typeof entry === "object" &&
+    "topic" in entry &&
+    [
+      "transport",
+      "tempo-signature",
+      "track-topology",
+      "scene-topology",
+      "clip-topology",
+    ].includes(String(entry.topic))
+  );
+}
+
 export class PreparedProjectContextStore implements PreparedContextProvider {
   readonly #events: EventPublisher;
   readonly #getAbletonStatus: () => Promise<ConnectionStatus>;
   readonly #inspectSession: () => Promise<SessionSnapshot>;
+  readonly #inspectMidiNotes: AbletonService["inspectMidiNotes"] | undefined;
+  #selections: ProjectSelection[] = [];
+  #poll: ReturnType<typeof setInterval> | undefined;
+  #selectionVersion = 0;
+  #preparedVersion = -1;
   readonly #getProjectRevision: (() => number | undefined) | undefined;
   readonly #logger: Logger;
   readonly #now: () => Date;
@@ -74,6 +108,7 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
   readonly #materialized = new Map<string, string>();
   #status: ConnectionStatus = { state: "disconnected" };
   #facts: PreparedProjectFacts | undefined;
+  #observedRevision: number | undefined;
   #stale = true;
   #refreshPromise: Promise<void> | undefined;
   #refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -86,6 +121,7 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
     this.#events = options.events;
     this.#getAbletonStatus = options.getAbletonStatus;
     this.#inspectSession = options.inspectSession;
+    this.#inspectMidiNotes = options.inspectMidiNotes;
     this.#getProjectRevision = options.getProjectRevision;
     this.#logger = options.logger ?? noopLogger;
     this.#now = options.now ?? (() => new Date());
@@ -101,9 +137,52 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
     this.#unsubscribe ??= this.#events.subscribe((event) =>
       this.#handleEvent(event),
     );
+    this.#startPolling();
+  }
+
+  #startPolling(): void {
+    if (!this.#unsubscribe || !this.#selections.length || this.#poll) return;
+    // Live does not reliably notify note edits or individual slot changes.
+    this.#poll = setInterval(() => this.refreshProjectSelections(), 2000);
+    this.#poll.unref?.();
+  }
+
+  public setProjectSelections(selections: ProjectSelection[]): void {
+    const next = selections.filter((s) => s.length);
+    if (JSON.stringify(next) === JSON.stringify(this.#selections)) return;
+    this.#selections = structuredClone(next);
+    this.#selectionVersion++;
+    if (!next.length) {
+      clearInterval(this.#poll);
+      this.#poll = undefined;
+      this.#facts?.blocks.clear();
+      return;
+    }
+    this.#startPolling();
+    this.refreshProjectSelections();
+  }
+
+  public refreshProjectSelections(): void {
+    if (this.#selections.length) void this.refresh();
+  }
+
+  public previewProjectContext(selections: ProjectSelection[]): ProjectPreview {
+    const facts =
+      this.#preparedVersion === this.#selectionVersion
+        ? this.#facts
+        : undefined;
+    return formatProjectContext(
+      selections,
+      facts,
+      this.#stale ||
+        this.#isExpired() ||
+        facts?.projectRevision !== this.#getProjectRevision?.(),
+    );
   }
 
   public stop(): void {
+    clearInterval(this.#poll);
+    this.#poll = undefined;
     this.#lifecycleVersion += 1;
     this.#refreshAgain = false;
     this.#unsubscribe?.();
@@ -209,6 +288,7 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const invalidationVersion = this.#invalidationVersion;
+        const selectionVersion = this.#selectionVersion;
         const status = await this.#getAbletonStatus();
         if (lifecycleVersion !== this.#lifecycleVersion) return;
         this.#status = status;
@@ -218,7 +298,21 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
         }
         const snapshot = await this.#inspectSession();
         if (lifecycleVersion !== this.#lifecycleVersion) return;
+        const projectRevision = this.#getProjectRevision?.();
+        const current = () =>
+          lifecycleVersion === this.#lifecycleVersion &&
+          selectionVersion === this.#selectionVersion &&
+          invalidationVersion === this.#invalidationVersion &&
+          projectRevision === this.#getProjectRevision?.();
+        const blocks = await readProjectNotes(
+          snapshot,
+          this.#selections,
+          this.#inspectMidiNotes,
+          current,
+        );
+        if (lifecycleVersion !== this.#lifecycleVersion) return;
         const latestStatus = await this.#getAbletonStatus();
+        if (lifecycleVersion !== this.#lifecycleVersion) return;
         if (
           latestStatus.state !== "connected" ||
           latestStatus.liveSetId !== status.liveSetId
@@ -227,14 +321,14 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
           this.#clear();
           return;
         }
-        if (
-          invalidationVersion !== this.#invalidationVersion &&
-          attempt === 0
-        ) {
-          continue;
+        if (!current()) {
+          if (attempt === 0) continue;
+          this.#refreshAgain = true;
+          return;
         }
-        const projectRevision = this.#getProjectRevision?.();
+        this.#preparedVersion = selectionVersion;
         this.#facts = {
+          blocks,
           status,
           snapshot,
           capturedAt: this.#now().toISOString(),
@@ -307,12 +401,19 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
       return;
     }
     if (event.type !== "ableton.event_received") return;
-    const cachedRevision = this.#facts?.projectRevision;
+    // Clock events repeat the same revision while a post-edit refresh is running.
+    const revision = Math.max(
+      this.#observedRevision ?? -1,
+      this.#facts?.projectRevision ?? -1,
+    );
+    const advanced =
+      event.projectRevision !== undefined && event.projectRevision > revision;
+    if (advanced) this.#observedRevision = event.projectRevision;
     if (
       event.event === "live_set.changed" ||
-      (event.projectRevision !== undefined &&
-        (cachedRevision === undefined ||
-          event.projectRevision > cachedRevision))
+      (this.#selections.length > 0 &&
+        changesSession(event.event, event.payload)) ||
+      advanced
     ) {
       this.#invalidationVersion += 1;
       this.#stale = true;
@@ -359,6 +460,7 @@ export class PreparedProjectContextStore implements PreparedContextProvider {
   }
 
   #clear(): void {
+    this.#observedRevision = undefined;
     this.#facts = undefined;
     this.#stale = true;
     this.#materialized.clear();

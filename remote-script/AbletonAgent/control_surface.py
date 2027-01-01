@@ -14,6 +14,7 @@ from .event_subscriptions import (
 )
 from .executor import MainThreadExecutor
 from .listeners import LomListenerManager
+from .playback_clock import CLOCK_EVENT, PlaybackClock
 from .registry import CommandRegistry
 from .save_observer import LiveSetSaveObserver
 from .server import RemoteScriptServer
@@ -61,13 +62,25 @@ class AbletonAgentControlSurface(ControlSurface):
         capabilities = build_capability_document(
             context.application, context.song, registry
         )
+        self._clock = PlaybackClock(
+            context.song, lambda *args: self._server.publish_event(*args),
+            self.log_message,
+        )
+
+        def subscribed(names):
+            if capabilities["capabilities"][CLOCK_EVENT] and (
+                CLOCK_EVENT in names or "*" in names
+            ):
+                self.schedule_message(1, self._clock.start)
+
         self._server = RemoteScriptServer(
             self._executor,
             token,
             capabilities,
             logger=self.log_message,
+            on_subscribed=subscribed,
             on_client_disconnect=lambda: self.schedule_message(
-                0, self._clear_client_resources
+                1, self._clear_client_resources
             ),
         )
         context.publish_event = self._server.publish_event
@@ -82,6 +95,7 @@ class AbletonAgentControlSurface(ControlSurface):
         self._save_observer.start()
 
     def _clear_client_resources(self):
+        self._clock.stop()
         try:
             clear_session_listening_pass(self._runtime_context)
         finally:
@@ -97,6 +111,7 @@ class AbletonAgentControlSurface(ControlSurface):
                 clear_session_listening_pass(self._runtime_context)
             finally:
                 self._save_observer.stop()
+                self._clock.stop()
                 self._subscription_manager.stop()
                 self._listeners.stop()
                 self._server.stop()

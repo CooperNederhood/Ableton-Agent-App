@@ -276,6 +276,12 @@ def _session_view_clip_summary(
         "looping": (
             bool(clip.looping) if hasattr(clip, "looping") else None
         ),
+        "loopStart": _safe_lom_getattr(clip, "loop_start"),
+        "loopEnd": _safe_lom_getattr(clip, "loop_end"),
+        "positionUnit": (
+            "beats" if is_midi or _safe_lom_getattr(clip, "warping") is True
+            else "seconds" if _safe_lom_getattr(clip, "warping") is False else None
+        ),
         "isPlaying": bool(getattr(clip, "is_playing", False)),
         "isTriggered": bool(getattr(clip, "is_triggered", False)),
     }
@@ -399,6 +405,8 @@ def inspect_session(context, _params):
                 ),
             }
         )
+        empty = []
+        tracks[-1]["emptySceneIndices"] = empty
         for scene_index, slot in enumerate(track.clip_slots):
             if slot.has_clip:
                 clips.append(
@@ -406,6 +414,8 @@ def inspect_session(context, _params):
                         context, track, index, scene_index, slot.clip
                     )
                 )
+            elif not _safe_lom_getattr(track, "is_foldable", False):
+                empty.append(scene_index)
     return {
         "tempo": song.tempo,
         "timeSignature": {
@@ -416,6 +426,7 @@ def inspect_session(context, _params):
         "trackCount": len(tracks),
         "tracks": tracks,
         "clips": clips,
+        "clipsTruncated": False,
     }
 
 def _set_tempo_params(params):

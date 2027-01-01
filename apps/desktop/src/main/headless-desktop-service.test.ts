@@ -22,6 +22,7 @@ import type {
   AgentLiveEventListener,
   LiveSetSaveActionContext,
   LiveEventRuntime,
+  PerformanceSample,
   ListeningMonitors,
   LiveEventRuntimeEvent,
   LiveEventRuntimeState,
@@ -313,6 +314,12 @@ async function harness(
     };
     signals?: SignalRuntime;
     liveEvents?: LiveEventRuntime;
+    projectContext?: NonNullable<
+      ConstructorParameters<typeof HeadlessDesktopService>[0]["projectContext"]
+    >;
+    playbackClock?: NonNullable<
+      ConstructorParameters<typeof HeadlessDesktopService>[0]["playbackClock"]
+    >;
     monitors?: ListeningMonitors;
     onAutoApprovedAgentIdsChange?: (
       agentInstanceIds: ReadonlySet<string>,
@@ -3069,6 +3076,245 @@ describe("desktop adapter over the shared application", () => {
         },
       ],
     });
+    await service.stop();
+  });
+
+  it("prepares a wire once per deadline and uses its current selection without shifting playback", async () => {
+    let publish: (sample: PerformanceSample | undefined) => void = () => {};
+    const projectContext = {
+      setProjectSelections: vi.fn(),
+      refreshProjectSelections: vi.fn(),
+      previewProjectContext: vi.fn(() => ({
+        text: "Kick",
+        status: "ready" as const,
+        omittedCount: 0,
+        clipCount: 1,
+        noteCount: 4,
+      })),
+    };
+    const { service, application } = await harness(
+      {},
+      {
+        projectContext,
+        playbackClock: {
+          subscribe(listener) {
+            publish = listener;
+            return () => {};
+          },
+        },
+      },
+    );
+    await service.start();
+    const agent = (await service.listActiveAgents())[0]!;
+    const session = (await service.getSessions()).find((s) =>
+      s.activeAgents.some((a) => a.id === agent.id),
+    )!;
+    const sessionId = session.id;
+    const selection = [
+      { trackReference: randomUUID(), mode: "playing" as const },
+    ];
+    const change = {
+      id: randomUUID(),
+      name: "Drums",
+      enabled: true,
+      everyBars: 16,
+      offsetBars: 12,
+      message: "Write drums",
+      agentInstanceIds: [agent.id],
+    };
+    const send = vi
+      .spyOn(application, "sendToManagedAgent")
+      .mockResolvedValue("done");
+    await service.scheduleMessage({
+      sessionId,
+      change: { ...change, projectSelections: { [agent.id]: selection } },
+    });
+    expect(projectContext.setProjectSelections).toHaveBeenLastCalledWith([
+      selection,
+    ]);
+    expect(service.previewProjectContext({ sessionId, selection }).text).toBe(
+      "Kick",
+    );
+    expect(() =>
+      service.previewProjectContext({ sessionId: randomUUID(), selection }),
+    ).toThrow();
+    expect(send).not.toHaveBeenCalled();
+    const tick = (elapsedBars: number) =>
+      publish({
+        elapsedBars,
+        sequence: elapsedBars,
+        playing: true,
+        liveSetId: session.liveSetId,
+        runId: "performance",
+      });
+    tick(0);
+    tick(9);
+    expect(projectContext.refreshProjectSelections).not.toHaveBeenCalled();
+    tick(10);
+    tick(11);
+    expect(projectContext.refreshProjectSelections).toHaveBeenCalledTimes(1);
+    const updated = [{ trackReference: randomUUID(), mode: "all" as const }];
+    await service.scheduleMessage({
+      sessionId,
+      change: { ...change, projectSelections: { [agent.id]: updated } },
+    });
+    tick(12);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(
+        agent.id,
+        change.message,
+        "interactive",
+        undefined,
+        updated,
+      ),
+    );
+    await service.scheduleMessage({
+      sessionId,
+      change: { ...change, agentInstanceIds: [] },
+    });
+    await service.scheduleMessage({ sessionId, change });
+    expect(projectContext.setProjectSelections).toHaveBeenLastCalledWith([]);
+    await service.stop();
+  });
+
+  it("applies a pending chat model on the next scheduled turn only", async () => {
+    let publish: (sample: PerformanceSample | undefined) => void = () => {};
+    const { service, application } = await harness(
+      {},
+      {
+        playbackClock: {
+          subscribe(listener) {
+            publish = listener;
+            return () => {};
+          },
+        },
+      },
+    );
+    await service.start();
+    const agent = (await service.listActiveAgents())[0]!;
+    const session = (await service.getSessions()).find((s) =>
+      s.activeAgents.some((a) => a.id === agent.id),
+    )!;
+    const send = vi
+      .spyOn(application, "sendToManagedAgent")
+      .mockImplementation(async (_id, _prompt, _mode, switchModel) => {
+        if (switchModel)
+          await switchModel.applied(
+            { model: switchModel.model },
+            agent.sdkSessionId!,
+          );
+        return "done";
+      });
+    await service.scheduleMessage({
+      sessionId: session.id,
+      change: {
+        id: randomUUID(),
+        enabled: true,
+        name: "Drums",
+        message: "Write drums",
+        everyBars: 16,
+        offsetBars: 12,
+        agentInstanceIds: [agent.id],
+      },
+    });
+    const tick = (elapsedBars: number) =>
+      publish({
+        elapsedBars,
+        sequence: elapsedBars,
+        playing: true,
+        runId: "run",
+        liveSetId: session.liveSetId,
+      });
+    tick(0);
+    service.stageChatModel(agent.id, agent.sdkSessionId!, "model-b");
+    tick(12);
+    await vi.waitFor(async () =>
+      expect((await service.listActiveAgents())[0]).toMatchObject({
+        lifecycle: "ready",
+        chatModel: { model: "model-b" },
+      }),
+    );
+    expect(send.mock.calls[0]?.[3]?.model).toBe("model-b");
+    tick(28);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[3]).toBeUndefined();
+    await service.stop();
+  });
+
+  it("coalesces scheduled turns per recipient and cancels waiting deliveries on clock loss", async () => {
+    let publish: (sample: PerformanceSample | undefined) => void = () => {};
+    const { service, agent, events } = await harness(
+      {},
+      {
+        playbackClock: {
+          subscribe(listener) {
+            publish = listener;
+            return () => {
+              publish = () => {};
+            };
+          },
+        },
+      },
+    );
+    await service.start();
+    const first = await service.createActiveAgent("default");
+    const second = await service.createActiveAgent("default");
+    const session = (await service.getSessions()).find((s) =>
+      s.activeAgents.some((a) => a.id === first.id),
+    )!;
+    const change = {
+      id: randomUUID(),
+      enabled: true,
+      name: "Drums",
+      message: "Write drums",
+      everyBars: 16,
+      agentInstanceIds: [first.id, second.id],
+    };
+    await service.scheduleMessage({ sessionId: session.id, change });
+    const release = deferred<void>();
+    const send = agent.sendToManagedAgent.bind(agent);
+    agent.sendToManagedAgent = async (...args) => {
+      if (args[0] === first.id && args[1] === "hold") await release.promise;
+      return send(...args);
+    };
+    await service.sendToActiveAgent(first.id, "hold");
+    const tick = (elapsedBars: number) =>
+      publish({
+        elapsedBars,
+        sequence: elapsedBars,
+        runId: "one",
+        liveSetId: session.liveSetId,
+        playing: true,
+      });
+    tick(0);
+    tick(16);
+    await vi.waitFor(() =>
+      expect(agent.managedPrompts.get(second.id)).toHaveLength(1),
+    );
+    tick(32);
+    await vi.waitFor(() =>
+      expect(agent.managedPrompts.get(second.id)).toHaveLength(2),
+    );
+    expect((await service.listLiveEvents()).scheduleStatus?.queued).toEqual([
+      { id: change.id, due: 32, agentInstanceId: first.id },
+    ]);
+    release.resolve();
+    await vi.waitFor(() =>
+      expect(agent.managedPrompts.get(first.id)).toEqual([
+        "hold",
+        "Write drums",
+      ]),
+    );
+    expect(
+      events.filter(
+        (event) =>
+          event.type === "agent.user_message_submitted" &&
+          event.origin === "schedule",
+      ),
+    ).toHaveLength(3);
+    tick(48);
+    publish(undefined);
+    expect((await service.listLiveEvents()).scheduleStatus?.queued).toEqual([]);
     await service.stop();
   });
 

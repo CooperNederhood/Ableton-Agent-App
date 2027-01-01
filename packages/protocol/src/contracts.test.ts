@@ -12,6 +12,7 @@ import {
 import {
   failureResponseEnvelopeSchema,
   messageEnvelopeSchema,
+  playbackClockEnvelopeSchema,
   protocolErrorCodeSchema,
   requestEnvelopeSchema,
   successResponseEnvelopeSchema,
@@ -111,7 +112,13 @@ describe("generated protocol contracts", () => {
     expect(fixture.producer).toBe("typescript");
     expect(
       fixture.messages.map((message) => messageEnvelopeSchema.parse(message)),
-    ).toHaveLength(8);
+    ).toHaveLength(9);
+    const clock = fixture.messages.find(
+      (message) => playbackClockEnvelopeSchema.safeParse(message).success,
+    );
+    expect(playbackClockEnvelopeSchema.parse(clock).payload.elapsedBars).toBe(
+      16.125,
+    );
     const errors = fixture.errors.map((message) =>
       failureResponseEnvelopeSchema.parse(message),
     );

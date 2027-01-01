@@ -40,7 +40,12 @@ import {
   Workspace,
   type WorkspaceSidebarWidths,
 } from "./App";
-import { ArmAllButton, monitorPatternEvent, WiringView } from "./WiringView";
+import {
+  ArmAllButton,
+  monitorPatternEvent,
+  WiringView,
+  WiringMonitors,
+} from "./WiringView";
 import { listeningFailureFixture } from "./test-fixtures/listening-failure.js";
 import {
   pendingListeningFixture,
@@ -57,6 +62,34 @@ import {
 
 const agentId = "00000000-0000-4000-8000-000000000001";
 const sessionId = "production-session";
+function projectSnapshot(): DesktopLiveSetSnapshot {
+  return {
+    liveSetId: "live-set-1",
+    liveSetName: "Project",
+    tempo: 120,
+    timeSignature: "4/4",
+    tracks: ["Hihats", "Kick"].map((name, index) => ({
+      name,
+      index,
+      id: crypto.randomUUID(),
+      kind: "midi",
+      volume: 1,
+      pan: 0,
+      muted: false,
+      color: "orange",
+      devices: [],
+      clips: (index ? ["Pulse"] : ["1/8s", "1/16s"]).map(
+        (clip, sceneIndex) => ({
+          id: crypto.randomUUID(),
+          name: clip,
+          sceneIndex,
+          lengthBeats: 4,
+          status: sceneIndex ? "stopped" : "playing",
+        }),
+      ),
+    })),
+  };
+}
 function failedListeningJob(): DesktopListeningJob {
   return {
     passId: "history-failure",
@@ -197,6 +230,7 @@ function desktopApi(
       }),
       listModels: vi.fn().mockResolvedValue(models),
       getCurrentModel: vi.fn().mockResolvedValue("model-a"),
+      stageModel: vi.fn().mockResolvedValue(true),
       saveDefinition: vi.fn(),
       createDefinition: vi.fn(),
       readPlan: vi.fn().mockResolvedValue({
@@ -839,6 +873,16 @@ describe("desktop component interactions", () => {
       expect(container.textContent).not.toContain("pass:12");
       expect(container.textContent).toContain("Waiting for a completed bar");
       expect(refresh).toHaveBeenCalledOnce();
+      state.snapshot = projectSnapshot();
+      await render();
+      await click(container, "+ Add track…");
+      await choose(container, "Include", "all");
+      await click(container, "Attach track");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        projectSelection: [
+          { trackReference: state.snapshot.tracks[0]!.id, mode: "all" },
+        ],
+      });
     } finally {
       vi.useRealTimers();
       window.desktop = previous;
@@ -1488,6 +1532,300 @@ describe("desktop component interactions", () => {
       Reflect.deleteProperty(document, "elementFromPoint");
       window.desktop = previous;
     }
+  });
+
+  it("edits exact Session clips on an event wire and previews only the returned text", async () => {
+    const state = rendererState();
+    state.snapshot = projectSnapshot();
+    const [hats, kick] = state.snapshot.tracks;
+    const eventId = `live-event.${agentId}`;
+    const event: DesktopLiveEventState = {
+      definition: {
+        id: eventId,
+        name: "Bass clip",
+        kind: "track.playing_clip_changed",
+        enabled: true,
+        projectId: "set",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        classification: "discrete",
+        target: { track: { name: "Bass", occurrence: 0 } },
+      },
+      resolution: { status: "unresolved", reason: "missing" },
+      listeners: [
+        {
+          agentInstanceId: agentId,
+          agentLabel: "Default",
+          listener: {
+            id: `event-listener.${agentId}`,
+            eventId,
+            enabled: true,
+            responseMode: "next-prompt",
+          },
+        },
+      ],
+      history: [],
+    };
+    state.events.events = [event];
+    const updateListener = vi.fn().mockResolvedValue(undefined);
+    const text = "Clip: 1/16s\n42 0.2578125 0.125 95";
+    const previewProjectContext = vi.fn().mockResolvedValue({
+      text,
+      clipCount: 1,
+      noteCount: 1,
+      status: "partial",
+    });
+    const previous = window.desktop;
+    window.desktop = {
+      ...desktopApi(),
+      events: { ...desktopApi().events, updateListener, previewProjectContext },
+    };
+    const render = () =>
+      act(async () =>
+        root.render(
+          <WiringView
+            state={{ ...state }}
+            dispatch={vi.fn()}
+            onModeChange={vi.fn()}
+            agentColor={() => "orange"}
+            renderEventDetails={() => null}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+    try {
+      await render();
+      await clickAria(container, "Edit connection Bass clip to Default");
+      await click(container, "+ Add track…");
+      await choose(container, "Include", "specific");
+      expect(button(container, "Attach track").disabled).toBe(true);
+      await act(async () => {
+        container
+          .querySelectorAll<HTMLInputElement>(".project-track input")[1]!
+          .click();
+      });
+      await click(container, "Attach track");
+      const selection = [
+        {
+          trackReference: hats!.id,
+          mode: "specific" as const,
+          clipReferences: [hats!.clips[1]!.id],
+        },
+      ];
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        projectSelection: selection,
+      });
+      event.listeners[0]!.listener.projectSelection = selection;
+      await render();
+      await click(container, "Preview…");
+      expect(previewProjectContext).toHaveBeenLastCalledWith({
+        sessionId,
+        selection,
+      });
+      expect(container.querySelector(".project-dialog pre")?.textContent).toBe(
+        text,
+      );
+      expect(
+        container.querySelector(".project-context")?.textContent,
+      ).toContain("Partial");
+      expect(updateListener).toHaveBeenCalledOnce();
+      await click(
+        container.querySelector<HTMLElement>(".project-context")!,
+        "Close",
+      );
+      hats!.clips.pop();
+      await render();
+      expect(container.textContent).toContain("Unavailable clip");
+      await clickAria(container, "Edit Hihats");
+      expect(button(container, "Apply changes").disabled).toBe(true);
+      await choose(container, "Track", kick!.id);
+      await click(container, "Apply changes");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        projectSelection: [{ trackReference: kick!.id, mode: "playing" }],
+      });
+      await clickAria(container, "Remove Hihats");
+      expect(updateListener).toHaveBeenLastCalledWith(agentId, eventId, {
+        projectSelection: null,
+      });
+    } finally {
+      window.desktop = previous;
+    }
+  });
+
+  it("wires one schedule to multiple chat agents and removes just the selected wire", async () => {
+    const state = rendererState();
+    const session = state.sessions[0]!;
+    const second = activeAgent({ id: crypto.randomUUID(), label: "Bass" });
+    session.activeAgents.push(second);
+    const source = {
+      id: crypto.randomUUID(),
+      name: "Drums",
+      message: "Play",
+      everyBars: 16,
+      enabled: true,
+      agentInstanceIds: [agentId],
+    };
+    session.scheduledMessages = [source];
+    const schedule = vi.fn().mockResolvedValue(undefined);
+    const previous = window.desktop;
+    window.desktop = {
+      ...desktopApi(),
+      events: { ...desktopApi().events, schedule },
+    };
+    const render = () =>
+      act(async () =>
+        root.render(
+          <WiringView
+            state={{ ...state }}
+            dispatch={vi.fn()}
+            onModeChange={vi.fn()}
+            agentColor={() => "orange"}
+            renderEventDetails={() => null}
+            onError={vi.fn()}
+          />,
+        ),
+      );
+    try {
+      await render();
+      await click(container, "Schedule message…");
+      await replaceText(
+        container.querySelector<HTMLInputElement>(".wiring-field input")!,
+        "Harmony",
+      );
+      await replaceText(
+        container.querySelector<HTMLTextAreaElement>(".wiring-field textarea")!,
+        "Play",
+      );
+      await click(container, "Create schedule");
+      expect(schedule).toHaveBeenCalledWith({
+        sessionId,
+        change: {
+          ...source,
+          id: expect.any(String) as string,
+          name: "Harmony",
+          agentInstanceIds: [],
+        },
+      });
+      await clickAria(container, "Connect Drums to an agent");
+      await clickAria(container, "Connect to Bass");
+      const change = { ...source, agentInstanceIds: [agentId, second.id] };
+      expect(schedule).toHaveBeenCalledWith({ sessionId, change });
+      state.snapshot = projectSnapshot();
+      const other = {
+        [second.id]: [
+          {
+            trackReference: state.snapshot.tracks[1]!.id,
+            mode: "all" as const,
+          },
+        ],
+      };
+      session.scheduledMessages = [{ ...change, projectSelections: other }];
+      await render();
+      await clickAria(container, "Edit connection Drums to Default");
+      await click(container, "+ Add track…");
+      await click(container, "Attach track");
+      const attached = {
+        ...change,
+        projectSelections: {
+          ...other,
+          [agentId]: [
+            {
+              trackReference: state.snapshot.tracks[0]!.id,
+              mode: "playing" as const,
+            },
+          ],
+        },
+      };
+      expect(schedule).toHaveBeenLastCalledWith({
+        sessionId,
+        change: attached,
+      });
+      session.scheduledMessages = [attached];
+      await render();
+      await click(container, "Edit schedule");
+      await click(container, "Save changes");
+      expect(schedule).toHaveBeenLastCalledWith({
+        sessionId,
+        change: attached,
+      });
+      await clickAria(container, "Edit connection Drums to Default");
+      await click(container, "Remove connection");
+      expect(schedule).toHaveBeenLastCalledWith({
+        sessionId,
+        change: {
+          ...source,
+          agentInstanceIds: [second.id],
+          projectSelections: other,
+        },
+      });
+    } finally {
+      window.desktop = previous;
+    }
+  });
+
+  it("aligns upcoming schedule markers, replaces queued deliveries and drops stale timing", async () => {
+    const state = rendererState();
+    const source = {
+      id: crypto.randomUUID(),
+      name: "Drums",
+      message: "Play",
+      everyBars: 16,
+      enabled: true,
+      agentInstanceIds: [agentId],
+    };
+    const bass = {
+      ...source,
+      id: crypto.randomUUID(),
+      name: "Bass",
+      everyBars: 8,
+    };
+    state.sessions[0]!.scheduledMessages = [source, bass];
+    const item = { id: source.id, agentInstanceId: agentId, due: 16 };
+    const render = async (playing: boolean | undefined, due: number) => {
+      state.events = {
+        ...state.events,
+        scheduleStatus: {
+          playing,
+          elapsedBars: due,
+          lanes: [
+            { id: source.id, next: due + 16, count: 1 },
+            { id: bass.id, next: due + 8, count: 2 },
+          ],
+          queued: [{ ...item, due }],
+          history: [{ ...item, outcome: "coalesced" }],
+        },
+      };
+      await act(async () =>
+        root.render(
+          <WiringMonitors state={state} agentColor={() => "orange"} />,
+        ),
+      );
+    };
+    await render(true, 16);
+    expect(
+      [...container.querySelectorAll<HTMLElement>(".schedule-marker")].map(
+        (node) => node.style.left,
+      ),
+    ).toEqual(["50%", "100%", "25%", "50%", "75%", "100%"]);
+    expect(
+      container.querySelector(".schedule-marker")?.getAttribute("aria-label"),
+    ).toBe("Performance bar 33 · Play → Default");
+    const row = container.querySelector(".schedule-queue div");
+    expect(row?.textContent).toContain("due bar 17");
+    await render(true, 32);
+    expect(container.querySelector(".schedule-queue div")).toBe(row);
+    expect(row?.textContent).toContain("due bar 33");
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(".schedule-row button")!
+        .click(),
+    );
+    expect(container.textContent).toContain("coalesced");
+    await render(undefined, 32);
+    expect(
+      container.querySelector(".schedule-marker, .schedule-queue div"),
+    ).toBeNull();
+    expect(container.textContent).toContain("Timing unavailable");
   });
 
   it("creates one pattern event when a monitor is dropped again mid-connect", async () => {
@@ -2888,6 +3226,7 @@ describe("desktop component interactions", () => {
         agent: { getSessions: vi.fn().mockResolvedValue(state.sessions) },
         agents: {
           getCurrentModel: vi.fn().mockResolvedValue("model-a"),
+          stageModel: vi.fn().mockResolvedValue(true),
           getCatalog: vi.fn().mockResolvedValue(state.agentCatalog),
           hydrateHistory: vi.fn().mockResolvedValue([]),
           readPlan: vi.fn().mockResolvedValue({
@@ -3922,11 +4261,13 @@ describe("desktop component interactions", () => {
       .mockResolvedValue({ accepted: true, messageId: "test-message" });
     const saveDefinition = vi.fn();
     const api = desktopApi({ send, saveDefinition });
+    const stageModel = vi.spyOn(api.agents, "stageModel");
     Object.defineProperty(window, "desktop", {
       configurable: true,
       value: api,
     });
     const state = rendererState();
+    state.sessions[0]!.activeAgents[0]!.sdkSessionId = "sdk-model-switch";
     await act(async () =>
       root.render(
         <DesktopComposer
@@ -3943,6 +4284,11 @@ describe("desktop component interactions", () => {
     await clickAria(container, "Change chat model: Model A");
     await choose(container, "Model for next message", "model-b");
     expect(container.textContent).toContain("Model B on next send");
+    expect(stageModel).toHaveBeenCalledWith(
+      agentId,
+      "sdk-model-switch",
+      "model-b",
+    );
     expect(send).not.toHaveBeenCalled();
     await act(async () => container.querySelector("form")!.requestSubmit());
     expect(send).toHaveBeenCalledWith(

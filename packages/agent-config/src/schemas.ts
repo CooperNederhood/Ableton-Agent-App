@@ -234,6 +234,31 @@ export const monitorBarTriggerStateSchema = z.object({
   }),
 });
 
+export const projectSelectionSchema = z
+  .array(
+    z
+      .strictObject({
+        trackReference: z.string().uuid(),
+        mode: z.enum(["all", "playing", "specific"]),
+        clipReferences: z
+          .array(z.string().uuid())
+          .min(1)
+          .refine((ids) => new Set(ids).size === ids.length)
+          .optional(),
+      })
+      .refine(
+        (rule) =>
+          (rule.mode === "specific") === (rule.clipReferences !== undefined),
+        "Select clips only for specific mode",
+      ),
+  )
+  .refine(
+    (rules) =>
+      new Set(rules.map((rule) => rule.trackReference)).size === rules.length,
+    "Choose each track once",
+  );
+export type ProjectSelection = z.infer<typeof projectSelectionSchema>;
+
 export const agentEventListenerSchema = z.object({
   id: agentEventListenerIdSchema,
   eventId: liveEventIdSchema,
@@ -246,6 +271,7 @@ export const agentEventListenerSchema = z.object({
     .max(MAX_LIVE_EVENT_MESSAGE_PREFIX_LENGTH)
     .optional(),
   preparedContext: preparedContextConfigurationSchema.optional(),
+  projectSelection: projectSelectionSchema.optional(),
   /** Monitor episodes that wake this listener; omitted means every change. */
   when: z.array(monitoringEpisodeKindSchema).min(1).max(5).optional(),
   monitorCadence: z.enum(["changes", "every-bar"]).optional(),

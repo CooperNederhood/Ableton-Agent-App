@@ -10,6 +10,7 @@ import { commandCatalog } from "../src/catalog.ts";
 import { PROTOCOL_VERSION } from "../src/constants.ts";
 import {
   eventEnvelopeSchema,
+  playbackClockEnvelopeSchema,
   failureResponseEnvelopeSchema,
   liveEventInvalidatedEnvelopeSchema,
   liveEventOccurredEnvelopeSchema,
@@ -199,6 +200,7 @@ const schemaDocument = {
     successResponse: z.toJSONSchema(successResponseEnvelopeSchema),
     failureResponse: z.toJSONSchema(failureResponseEnvelopeSchema),
     event: z.toJSONSchema(eventEnvelopeSchema),
+    playbackClock: z.toJSONSchema(playbackClockEnvelopeSchema),
     liveSetSaveObserved: z.toJSONSchema(liveSetSaveObservedEnvelopeSchema),
   },
   commands: Object.fromEntries(
@@ -266,6 +268,23 @@ const fixtures = {
       sequence: 7,
       payload: { reason: "track_added" },
       projectRevision: 4,
+    }),
+    playbackClockEnvelopeSchema.parse({
+      protocolVersion: PROTOCOL_VERSION,
+      kind: "event",
+      event: "transport.playback_clock",
+      sequence: 5,
+      payload: {
+        liveSetId: "set-1",
+        runId: "run-1",
+        sequence: 70,
+        playing: true,
+        elapsedBars: 16.125,
+        songTime: 0.5,
+        numerator: 4,
+        denominator: 4,
+        discontinuity: false,
+      },
     }),
     liveEventOccurredEnvelopeSchema.parse({
       protocolVersion: PROTOCOL_VERSION,

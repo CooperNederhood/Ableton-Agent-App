@@ -192,6 +192,10 @@ export function createIpcHandlers(
         targetModel,
         deliveryMode,
       ),
+    "agents:stage-model": async ({ instanceId, sdkSessionId, model }) => {
+      service.stageChatModel(instanceId, sdkSessionId, model);
+      return true as const;
+    },
     "agents:set-mode": ({ instanceId, mode }) =>
       service.setActiveAgentMode(instanceId, mode),
     "agents:resolve-plan": async ({
@@ -368,6 +372,12 @@ export function createIpcHandlers(
     "events:delete": async ({ eventId }) => ({
       removed: await service.deleteLiveEvent(eventId),
     }),
+    "events:preview-project-context": async (request) =>
+      service.previewProjectContext(request),
+    "events:schedule": async (request) => {
+      await service.scheduleMessage(request);
+      return { saved: true };
+    },
     "events:assign-listener": ({ agentInstanceId, eventId, ...settings }) =>
       service.assignLiveEventListener(agentInstanceId, eventId, settings),
     "events:unassign-listener": async ({ agentInstanceId, eventId }) => ({

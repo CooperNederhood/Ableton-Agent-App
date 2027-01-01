@@ -19,6 +19,7 @@ import {
   type BoundTrackScope,
   type EditScopeEntry,
   type AgentEventListener,
+  type ProjectSelection,
   type SkillInvocation,
 } from "@ableton-agent/agent-config";
 import {
@@ -501,6 +502,7 @@ export interface AgentService
     prompt: string,
     agentMode?: AgentMode,
     modelSwitch?: ChatModelSwitch,
+    projectSelection?: ProjectSelection,
   ): Promise<string>;
   /** Admits a follow-up without starting a second turn-completion listener. */
   deliverManagedAgentMessage?(
@@ -1645,6 +1647,7 @@ interface PendingListeningApproval {
 }
 
 interface InstrumentedTurn {
+  projectSelections?: ProjectSelection[];
   recreationEvaluation?: boolean;
   onPromptSent?: (turn?: InstrumentedTurn) => void;
   modelSwitchCancelled?: boolean;
@@ -3664,21 +3667,8 @@ export class CopilotAgentService implements AgentService {
     return {
       ...signalContext,
       provider: {
-        getPendingContexts: async () => {
-          const contexts = await signalContext.provider!.getPendingContexts(
-            state.signalTargetId,
-          );
-          for (const context of contexts) {
-            this.#recordPromptContext(
-              state,
-              "output.next-prompt",
-              context.context.content,
-              [context.context.assignmentId],
-              [context.deliveryId],
-            );
-          }
-          return contexts;
-        },
+        getPendingContexts: () =>
+          signalContext.provider!.getPendingContexts(state.signalTargetId),
         markDelivered: async (...[, deliveryIds]) =>
           signalContext.provider!.markDelivered(
             state.signalTargetId,
@@ -3696,22 +3686,10 @@ export class CopilotAgentService implements AgentService {
     return {
       ...liveEventContext,
       provider: {
-        getPendingLiveEventContexts: async () => {
-          const contexts =
-            await liveEventContext.provider!.getPendingLiveEventContexts(
-              state.signalTargetId,
-            );
-          for (const context of contexts) {
-            this.#recordPromptContext(
-              state,
-              "live-event.next-prompt",
-              context.occurrence.summary,
-              [context.occurrence.occurrenceId],
-              [context.deliveryId],
-            );
-          }
-          return contexts;
-        },
+        getPendingLiveEventContexts: () =>
+          liveEventContext.provider!.getPendingLiveEventContexts(
+            state.signalTargetId,
+          ),
         markLiveEventContextsDelivered: async (...[, deliveryIds]) =>
           liveEventContext.provider!.markLiveEventContextsDelivered(
             state.signalTargetId,
@@ -6241,6 +6219,46 @@ export class CopilotAgentService implements AgentService {
         ? {}
         : { liveEventContext: scopedLiveEventContext }),
       promptContextEnabled: () => state.turnKind === "user",
+      promptReports: (signals, events) => {
+        const selections = [...(state.activeTurn?.projectSelections ?? [])];
+        for (const signal of signals) {
+          this.#recordPromptContext(
+            state,
+            "output.next-prompt",
+            signal.context.content,
+            [signal.context.assignmentId],
+            [signal.deliveryId],
+          );
+          if (signal.projectSelection?.length)
+            selections.push(signal.projectSelection);
+        }
+        for (const event of events) {
+          this.#recordPromptContext(
+            state,
+            "live-event.next-prompt",
+            event.occurrence.summary,
+            [event.occurrence.occurrenceId],
+            [event.deliveryId],
+          );
+          if (event.listener.projectSelection?.length)
+            selections.push(event.listener.projectSelection);
+        }
+        if (!selections.length) return;
+        const start = performance.now();
+        const preview =
+          this.options.preparedContextProvider?.previewProjectContext?.(
+            selections,
+          );
+        if (!preview) return;
+        this.#recordRuntime(state, "agent.prompt.project_context", {
+          clipCount: preview.clipCount,
+          noteCount: preview.noteCount,
+          status: preview.status,
+          omittedCount: preview.omittedCount,
+          durationMs: performance.now() - start,
+        });
+        return preview.text;
+      },
       mutationBlocked: () =>
         state.turnKind === "automatic-analysis" ||
         state.activeAgentMode === "plan",
@@ -9197,6 +9215,7 @@ export class CopilotAgentService implements AgentService {
     prompt: string,
     agentMode?: AgentMode,
     modelSwitch?: ChatModelSwitch,
+    projectSelection?: ProjectSelection,
   ): Promise<string> {
     const state = this.#requireManagedState(instanceId);
     let invocation: SkillInvocation | undefined;
@@ -9212,6 +9231,7 @@ export class CopilotAgentService implements AgentService {
       prompt,
       agentMode === undefined ? {} : { agentMode },
     );
+    if (projectSelection?.length) turn.projectSelections = [projectSelection];
     return this.#serialize(
       state,
       async () => {
@@ -9684,6 +9704,8 @@ export class CopilotAgentService implements AgentService {
                     `Managed signal target '${state.signalTargetId}' is not active`,
                   );
                 }
+                if (item.request.projectSelection?.length)
+                  item.turn.projectSelections = [item.request.projectSelection];
                 const response = await this.#sendNow(
                   state,
                   (item.turn.prompt = formatAutomaticSignalPrompt(
@@ -9724,15 +9746,23 @@ export class CopilotAgentService implements AgentService {
         ),
       );
     }
+    const selections: ProjectSelection[] = [];
+    if (request.listener.projectSelection?.length)
+      selections.push(request.listener.projectSelection);
     const prompt = formatAutomaticLiveEventPrompt(
       request,
       this.options.liveEventContext,
+      ({ listener }) => {
+        if (listener.projectSelection?.length)
+          selections.push(listener.projectSelection);
+      },
     );
     const turn = this.#newTurn("live-event.automatic", prompt, {
       traceId: request.occurrence.occurrenceId,
       occurrenceIds: [request.occurrence.occurrenceId],
       deliveryIds: [request.deliveryId],
     });
+    turn.projectSelections = selections;
     this.options.events.publish({
       type: "agent.live_event_trigger_changed",
       trigger: this.#liveEventTrigger(state, request, "queued"),
@@ -9768,6 +9798,7 @@ export class CopilotAgentService implements AgentService {
               deliveryIds: [request.deliveryId],
             });
             retryTurn.retryAttempted = true;
+            retryTurn.projectSelections = selections;
             response = await this.#sendNow(
               state,
               prompt,
@@ -9994,18 +10025,22 @@ export class HeadlessApplication {
     prompt: string,
     agentMode?: AgentMode,
     modelSwitch?: ChatModelSwitch,
+    projectSelection?: ProjectSelection,
   ): Promise<string> {
     if (this.#state !== "ready" && this.#state !== "degraded") {
       return Promise.reject(
         new Error(`Application is not running (${this.#state})`),
       );
     }
-    return this.#requireManagedAgentMethod("sendToManagedAgent")(
-      instanceId,
-      prompt,
-      agentMode,
-      ...(modelSwitch ? [modelSwitch] : []),
-    );
+    const send = this.#requireManagedAgentMethod("sendToManagedAgent");
+    return projectSelection
+      ? send(instanceId, prompt, agentMode, modelSwitch, projectSelection)
+      : send(
+          instanceId,
+          prompt,
+          agentMode,
+          ...(modelSwitch ? [modelSwitch] : []),
+        );
   }
 
   public deliverManagedAgentMessage(

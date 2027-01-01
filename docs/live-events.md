@@ -179,6 +179,59 @@ and the application runs it with `enqueueLiveEventTurn` in
   without inspecting Live first. The cache refreshes in the background when
   the Set changes.
 
+## Project context on connections
+
+System 2 wires can request additional Session material independently of
+the ordinary Set summary. Trigger wires supply it to the turn they start.
+Context-only wires contribute only when the corresponding report is included
+in a turn. Previewing an attachment does not consume a report.
+
+Prepare selections in the background and request a refresh two bars before
+a scheduled deadline (immediately for shorter intervals). Dispatch uses
+available facts without waiting for Live. Missing or stale data is flagged
+so the agent can make targeted reads. An empty slot is not a reservation.
+The runtime reads empty scene indices directly from Session slots, never
+from gaps in the clip list. While selections are active, it rechecks every
+two seconds even with transport stopped, since note edits do not always
+send notifications. Each refresh shares up to 64 guarded MIDI reads across
+wires. Audio clips contribute metadata only.
+
+The preview and prompt use the same compact MIDI representation: pitch,
+start and duration in beats, then velocity. The shared 16,384-character
+attachment budget counts duplicate clips once. Specific clips take priority,
+then playing clips, then whole-track selections. Omitted note blocks are
+identified rather than presenting a partial rhythm as complete.
+
+## Scheduled messages
+
+A schedule is a Wiring input, not a Live object observer. Create a named
+message, choose an interval in bars and connect its output to one or more
+chat agents. No monitor is needed. Connections share one cadence; each
+recipient gets an ordinary user turn with its own context and permissions.
+
+The Remote Script reports playback progress through the bridge. The runtime's
+`BarScheduler` calculates deadlines from the start of each active interval.
+It does not measure time with a Desktop timer or wait for model responses.
+Four passes through a four-bar loop count as 16 bars. A schedule activated
+at the start of bar 1 first fires at the start of bar 17. An agent added to
+an active schedule joins the next trigger without restarting the count.
+Set **First trigger after (bars)** to 12 with a 16-bar interval to request
+material after 12, 28 and 44 played bars. Leave it blank to wait one full
+interval. The offset changes when work starts, not when it finishes.
+Scheduled turns use the recipient's pending chat model selection at dispatch,
+including when the message had to wait behind another turn.
+
+The Workspace Wiring inspector aligns upcoming triggers on one bar ruler.
+**Queued** lists requests already due, not predictions of when an agent will
+finish. A busy agent keeps only the latest pending request per schedule.
+Other recipients run independently. Unwiring drops that connection's pending
+request. Pausing or deleting a schedule drops all its pending requests.
+
+Stopping, losing the clock or changing Sets discards pending requests and
+resets phase. Session restore brings back definitions and wires, not pending
+turns. If timing is unavailable, check the Remote Script connection and
+version. The initial wait starts over when verified playback resumes.
+
 ## The Wiring view
 
 The Desktop **Wiring** tab (`apps/desktop/src/renderer/WiringView.tsx`) is a

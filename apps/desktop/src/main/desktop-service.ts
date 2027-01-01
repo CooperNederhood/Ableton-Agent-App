@@ -88,6 +88,9 @@ import type {
   LiveEventDefinitionDraft,
   LiveEventSelection,
   DesktopSession,
+  ScheduleChange,
+  ProjectPreviewRequest,
+  ProjectPreviewResult,
   PlanSection,
 } from "../contracts.js";
 import type { AutomationTrace } from "@ableton-agent/debug-control";
@@ -162,6 +165,11 @@ export interface DesktopService {
     deliveryMode?: MessageDeliveryMode,
   ): Promise<{ accepted: true; messageId: string }>;
   getActiveAgentModel(instanceId: string): Promise<string | null>;
+  stageChatModel(
+    instanceId: string,
+    sdkSessionId: string,
+    model: string | null,
+  ): void;
   setActiveAgentMode(
     instanceId: string,
     mode: DesktopAgentMode,
@@ -284,6 +292,8 @@ export interface DesktopService {
     enabled: boolean,
   ): Promise<LiveEventDefinition>;
   deleteLiveEvent(eventId: string): Promise<boolean>;
+  scheduleMessage(request: ScheduleChange): Promise<void>;
+  previewProjectContext(request: ProjectPreviewRequest): ProjectPreviewResult;
   assignLiveEventListener(
     agentInstanceId: string,
     eventId: string,

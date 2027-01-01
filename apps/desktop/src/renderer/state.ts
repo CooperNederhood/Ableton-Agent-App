@@ -575,6 +575,7 @@ function reduceEvent(
   event: DesktopAppEvent,
 ): DesktopState {
   switch (event.type) {
+    case "voice":
     case "listening.changed":
     case "listening.reset":
       return state;

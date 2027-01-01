@@ -904,6 +904,37 @@ function focusWorkspaceInteraction(
   (interaction ?? composerRef.current)?.focus();
 }
 
+const voiceStatus = {
+  ready: "",
+  permission: "Allow microphone access to use Option+Shift+/",
+  recording: "Listening… Release Option+Shift+/ to send",
+  loading: "Loading Parakeet…",
+  transcribing: "Transcribing locally…",
+  transcript: "",
+};
+
+function voiceTarget(state: DesktopState): string | undefined {
+  const agent = selectedAgentInstance(state);
+  const workspace = selectedAgentWorkspace(state);
+  if (
+    !state.activeSessionId ||
+    !agent ||
+    workspace.elicitation ||
+    workspace.planApproval ||
+    workspace.artifactReview ||
+    workspace.approval ||
+    (agent.lifecycle !== "ready" && agent.lifecycle !== "busy")
+  )
+    return undefined;
+  return JSON.stringify([
+    state.activeSessionId,
+    agent.id,
+    agent.sdkSessionId,
+    agent.mode,
+    contextForSelection(state),
+  ]);
+}
+
 export function App(): React.JSX.Element {
   const [state, dispatch] = useReducer(desktopReducer, initialState);
   const [leftSidebarVisible, setLeftSidebarVisible] = useState(true);
@@ -915,9 +946,13 @@ export function App(): React.JSX.Element {
   const [profileRefreshToken, setProfileRefreshToken] = useState(0);
   const [composerValue, setComposerValue] = useState("");
   const pendingModelState = usePendingModels();
+  const pendingModelsRef = useRef(pendingModelState[0]);
+  pendingModelsRef.current = pendingModelState[0];
   const [inspectorLayout, setInspectorLayout] =
     useState<InspectorLayoutState>();
   const [composerError, setComposerError] = useState("");
+  const [voice, setVoice] =
+    useState<Extract<DesktopAppEvent, { type: "voice" }>>();
   const [planEditorOpen, setPlanEditorOpen] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const stateRef = useRef(state);
@@ -953,7 +988,43 @@ export function App(): React.JSX.Element {
         dispatch({ type: "event", event });
       pendingWorkingDeltas.clear();
     };
+    let target: string | undefined;
     const unsubscribe = window.desktop.events.subscribe((event) => {
+      if (event.type === "voice") {
+        setVoice(event);
+        const current = stateRef.current;
+        if (event.phase === "recording") target = voiceTarget(current);
+        if (event.phase === "error" || event.phase === "ready")
+          target = undefined;
+        if (event.phase !== "transcript") return;
+        const original = target;
+        target = undefined;
+        const fail = (text: string) =>
+          setVoice({ type: "voice", phase: "error", text });
+        if (!original || original !== voiceTarget(current)) {
+          fail(
+            "Voice message not sent. Check the selected chat and any pending requests.",
+          );
+          return;
+        }
+        const message = event.text.trim();
+        if (!message || message.startsWith("/")) {
+          fail(
+            "Voice message not sent. Speak a message without a slash command.",
+          );
+          return;
+        }
+        void sendComposerMessage(
+          window.desktop,
+          current,
+          message,
+          dispatch,
+          pendingModelsRef.current[modelPickerChatKey(current)],
+        ).catch((error: unknown) =>
+          fail(error instanceof Error ? error.message : "Voice message failed"),
+        );
+        return;
+      }
       if (event.type === "events.changed") {
         pendingEvents = event;
         eventsFrame ??= requestAnimationFrame(() => {
@@ -1190,6 +1261,33 @@ export function App(): React.JSX.Element {
       <div
         className={`app-shell ${topChromeVisible ? "" : "top-chrome-hidden"}`}
       >
+        {voice && voice.phase !== "ready" && voice.phase !== "transcript" && (
+          <div
+            className="voice-status"
+            role={voice.phase === "error" ? "alert" : "status"}
+          >
+            {voice.phase === "error" ? (
+              <>
+                <span className="composer-error">{voice.text}</span>
+                <button type="button" onClick={() => setVoice(undefined)}>
+                  Dismiss
+                </button>
+              </>
+            ) : voice.phase === "downloading" ? (
+              <label className="voice-download">
+                Downloading Parakeet
+                <span>{voice.percent ?? 0}%</span>
+                <progress
+                  aria-label="Parakeet download"
+                  max={100}
+                  value={voice.percent ?? 0}
+                />
+              </label>
+            ) : (
+              voiceStatus[voice.phase]
+            )}
+          </div>
+        )}
         {topChromeVisible && (
           <ConnectionHeader
             state={state}
@@ -8989,6 +9087,15 @@ function usePendingModels() {
   return useState<Record<string, string>>({});
 }
 
+function modelPickerChatKey(state: DesktopState): string {
+  const instance = selectedAgentInstance(state);
+  return JSON.stringify([
+    state.activeSessionId,
+    instance?.id,
+    instance?.sdkSessionId,
+  ]);
+}
+
 export function DesktopComposer({
   state,
   pendingModelState,
@@ -9014,11 +9121,7 @@ export function DesktopComposer({
 }): React.JSX.Element {
   const instance = selectedAgentInstance(state);
   const selectedInstanceId = instance?.id;
-  const chatKey = JSON.stringify([
-    state.activeSessionId,
-    selectedInstanceId,
-    instance?.sdkSessionId,
-  ]);
+  const chatKey = modelPickerChatKey(state);
   const localModelState = usePendingModels();
   const [pendingModels, setPendingModels] =
     pendingModelState ?? localModelState;

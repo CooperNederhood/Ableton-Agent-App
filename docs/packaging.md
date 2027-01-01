@@ -75,6 +75,8 @@ sources, delete the payload or run the script without `--reuse`.
 The packaged app's `Resources/` folder then contains:
 
 - `ableton-integrations/`: the three Max device bundles and their inventory manifest.
+- `voice/`: Apple Silicon builds include the Swift 6 push-to-talk helper and
+  FluidAudio license. Model weights download on first use, not during packaging.
 - `remote-script/AbletonAgent/`: the Remote Script, without any token, install
   receipt, or `__pycache__`.
 - `agents/` (`*.yaml`) and `skills/` (`SKILL.md`): the built-in agents and

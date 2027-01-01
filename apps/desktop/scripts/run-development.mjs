@@ -47,7 +47,12 @@ function stop() {
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
-for (const build of ["build:dependencies", "build:preload", "build:electron"]) {
+for (const build of [
+  "build:dependencies",
+  "build:preload",
+  "build:electron",
+  "build:voice",
+]) {
   const child = run("pnpm", [build]);
   const code = await new Promise((resolve) => child.once("exit", resolve));
   if (code !== 0) process.exit(code ?? 1);

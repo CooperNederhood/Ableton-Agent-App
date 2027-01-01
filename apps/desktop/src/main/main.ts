@@ -1,4 +1,4 @@
-import { homedir } from "node:os";
+import { homedir, release } from "node:os";
 import { access } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +56,7 @@ import {
 } from "./launch-options.js";
 import type { AutomationControlServer } from "@ableton-agent/debug-control";
 import { DesktopProfileManager } from "./profile-manager.js";
+import { startVoice } from "./voice.js";
 
 const currentDirectory = fileURLToPath(new URL(".", import.meta.url));
 const launchOptions = parseDesktopLaunchOptions(process.argv);
@@ -274,6 +275,26 @@ async function createWindow(): Promise<void> {
     await window.loadURL(url.toString());
   } else {
     await window.loadFile(join(currentDirectory, "../renderer/index.html"));
+  }
+  if (
+    process.platform === "darwin" &&
+    process.arch === "arm64" &&
+    Number.parseInt(release(), 10) >= 23 &&
+    launchOptions.automation === undefined &&
+    !window.isDestroyed()
+  ) {
+    startVoice(
+      window,
+      join(
+        app.isPackaged
+          ? process.resourcesPath
+          : resolve(currentDirectory, "../../build"),
+        "voice",
+        "SignatureVoice",
+      ),
+      join(storage.profileRoot, "models", "parakeet-tdt-0.6b-v3"),
+      logger,
+    );
   }
   if (
     shouldOpenDevelopmentTools(

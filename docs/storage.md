@@ -93,6 +93,7 @@ directories with owner-only (`0700`) permissions.
 | `copilot/artifact-workspaces/` | Scratch copies of memory and skills the agent edits before review; reseeded from the real folders and removed when the session ends | `packages/application/src/artifact-workspace.ts` |
 | `system/memory/`, `*/memory/` | Memory topics and generated `INDEX.md`, written only after the user approves a draft | `packages/agent-config/src/memory.ts` |
 | `system/decision-models/` | Bundled Ollama's home and downloaded weights, shared across profiles in the same storage root | `apps/desktop/src/main/decision-models.ts` |
+| `models/` | Per-profile Parakeet speech model downloaded on first use; no microphone recordings | `apps/desktop/voice` |
 | `observability/` | Profile-wide history journal and quiz database (`quiz-history.sqlite`, storing MC and recreation challenges) | `packages/observability` (see [Observability](observability.md)), `packages/project-state` (`mc-quiz-store.ts`) |
 | `logs/` | Redacted Desktop log | `apps/desktop/src/main/logger.ts` |
 | `*/session-state/{id}/context/` | Listening passes and derived audio features | `packages/project-state` (`context-repository.ts`) |

@@ -7,7 +7,8 @@
   "type": "module",
   "main": "dist/main/main.js",
   "scripts": {
-    "build": "pnpm build:renderer && pnpm build:preload && pnpm build:electron",
+    "build": "pnpm build:renderer && pnpm build:preload && pnpm build:electron && pnpm build:voice",
+    "build:voice": "node scripts/build-voice.mjs",
     "build:dependencies": "pnpm --filter '@ableton-agent/desktop^...' build",
     "build:renderer": "vite build",
     "build:preload": "vite build --config vite.preload.config.ts",

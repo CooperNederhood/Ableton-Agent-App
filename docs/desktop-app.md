@@ -93,7 +93,7 @@ the agent picker.
 | **Skills**      | Read and edit `SKILL.md` skills, see which agents use one, and insert it into chat. Skills also work as slash commands.   |
 | **Memory**      | Read memory topics as tiles, move them between scopes, delete them, or start an `/update-memory` edit in chat.             |
 | **Outputs**     | Route MIDI/audio observations from Max for Live devices to agents; see listening passes and stored listening context.     |
-| **Wiring**      | Wire sources (Machine Listening monitors and Live Events) to active agents, arm monitors, add listeners and events. **History** opens the event journal. |
+| **Wiring**      | Connect monitors, Live Events and scheduled messages to agents. **History** opens the event journal. |
 | **Browser**     | Look through Live's browser and installed plug-ins.                                                                        |
 | **Profile**     | A scope ladder counts agents, skills and memory per scope (click a count to open that list), above the full file manager. |
 | **Diagnostics** | Check the bridge, Remote Script compatibility, Copilot auth; copy a summary or export a support bundle.                    |
@@ -155,6 +155,29 @@ A few Workspace details worth knowing:
 
 [live-events.md](live-events.md), [listening.md](listening.md) and
 [observability.md](observability.md) cover Wiring, Outputs and History in depth.
+
+### Attaching clips to a connection
+
+Click the wire from a scheduled message, Live Event or Monitor to a chat
+agent. Under **Project context**, add a track and choose all Session clips,
+the playing clip, or specific clips. Specific clips follow edits to those
+clips, not the current Workspace selection. Each recipient has its own rules.
+The Set saves the selections, not a copy of the notes.
+
+**Preview** shows the text prepared for this connection now, including MIDI
+notes and available slots. What reaches the agent can change as playback
+advances or when other reports share the [turn budget](live-events.md#project-context-on-connections).
+Removing the attachment does not change the schedule or disconnect the wire.
+
+### Scheduled messages in Wiring
+
+In Wiring, create a [scheduled message](live-events.md#scheduled-messages),
+connect it to one or more chat agents and enter a prompt such as
+“Write a new drum variation in an unused Session slot on Drums. Don't launch
+it.” With the default interval, the first request goes out after 16 bars of
+playback and repeats every 16 bars. The interval controls when the agent gets
+the request, not when it finishes. Each turn can use model credits.
+Select the schedule to edit, pause or delete it.
 
 ### Memory and skill review
 

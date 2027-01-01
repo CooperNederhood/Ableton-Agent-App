@@ -2972,6 +2972,21 @@ describe("HeadlessApplication agent and connection ports", () => {
       "Follow up",
       undefined,
     );
+    const selection = [{ trackReference: "drums", mode: "all" as const }];
+    await application.sendToManagedAgent(
+      "agent-a",
+      "Variation",
+      "interactive",
+      undefined,
+      selection,
+    );
+    expect(sendToManagedAgent).toHaveBeenLastCalledWith(
+      "agent-a",
+      "Variation",
+      "interactive",
+      undefined,
+      selection,
+    );
     expect(invokeManagedAgentSkill).toHaveBeenCalledWith(
       "agent-a",
       "/midi keep the original rhythm",

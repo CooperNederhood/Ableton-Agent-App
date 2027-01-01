@@ -22,6 +22,7 @@ import {
   createLiveEventId,
   skillNameSchema,
   type AgentEventListener,
+  type ProjectSelection,
   type BoundTrackScope,
   type LiveEventDefinition,
   type OutputSubscription,
@@ -45,6 +46,8 @@ import {
   projectionPreviews,
   type LiveSetSaveActionContext,
   type LiveEventRuntime,
+  BarScheduler,
+  type PerformanceSample,
   type LiveEventRuntimeEvent,
   type ListeningMonitors,
   type SignalRuntime,
@@ -135,6 +138,9 @@ import {
   type DesktopSessionListeningPreflight,
   type DesktopLiveSetIdentity,
   type DesktopSession,
+  type ScheduleChange,
+  type ProjectPreviewRequest,
+  type ProjectPreviewResult,
   type PlanSection,
   type LatestAcceptedOutput,
   type LiveEventDefinitionDraft,
@@ -275,6 +281,16 @@ export interface HeadlessDesktopServiceOptions {
     Partial<Pick<AgentCatalogService, "runtimeSkills">>;
   signals?: SignalRuntime;
   liveEvents?: LiveEventRuntime;
+  projectContext?: {
+    setProjectSelections(selections: ProjectSelection[]): void;
+    refreshProjectSelections(): void;
+    previewProjectContext(selections: ProjectSelection[]): ProjectPreviewResult;
+  };
+  playbackClock?: {
+    subscribe(
+      listener: (sample: PerformanceSample | undefined) => void,
+    ): () => void;
+  };
   /** Shared Machine Listening monitors the GUI and agents arm and disarm. */
   monitors?: ListeningMonitors;
   decisionModels?: DecisionModels;
@@ -374,6 +390,18 @@ interface ResolvedActiveAgentTarget {
  * unsupported instead of being simulated.
  */
 export class HeadlessDesktopService implements DesktopService {
+  readonly #bars = new BarScheduler();
+  readonly #preparedDeadlines = new Map<string, number>();
+  #unsubscribeClock: (() => void) | undefined;
+  #scheduleOwner: string | undefined;
+  readonly #pendingSchedules = new Map<
+    string,
+    { id: string; agentInstanceId: string; due: number }
+  >();
+  readonly #dispatching = new Set<string>();
+  readonly #scheduleHistory: NonNullable<
+    DesktopEventsState["scheduleStatus"]
+  >["history"] = [];
   readonly #listeners = new Set<(event: DesktopAppEvent) => void>();
   readonly #application: HeadlessApplication;
   readonly #approvals: ApprovalCoordinator;
@@ -415,6 +443,10 @@ export class HeadlessDesktopService implements DesktopService {
   #pinnedContext: ContextChip[] = [];
   #turn: ActiveTurn | undefined;
   readonly #managedTurns = new Map<string, ActiveTurn>();
+  readonly #pendingChatModels = new Map<
+    string,
+    { sdkSessionId: string; model: string }
+  >();
   readonly #managedAgentReplacements = new Set<string>();
   readonly #automaticStreamMessageIds = new Map<string, string>();
   readonly #managedTurnCleanup = new Set<string>();
@@ -622,6 +654,8 @@ export class HeadlessDesktopService implements DesktopService {
     const startedAt = Date.now();
     this.#logger.info("Desktop service stopping");
     this.#acceptingActions = false;
+    this.#bindSchedules(undefined);
+    this.#pendingChatModels.clear();
     await this.options.monitors?.decisions?.recording?.stop();
     if (this.#liveSetIdentityTimer !== undefined) {
       clearTimeout(this.#liveSetIdentityTimer);
@@ -1695,6 +1729,23 @@ export class HeadlessDesktopService implements DesktopService {
         await this.#replaceActiveProductionSession({
           ...session,
           activeAgents,
+          ...(session.scheduledMessages
+            ? {
+                scheduledMessages: session.scheduledMessages.map((source) => ({
+                  ...source,
+                  ...(source.projectSelections && {
+                    projectSelections: Object.fromEntries(
+                      Object.entries(source.projectSelections).filter(
+                        ([id]) => id !== instanceId,
+                      ),
+                    ),
+                  }),
+                  agentInstanceIds: source.agentInstanceIds.filter(
+                    (id) => id !== instanceId,
+                  ),
+                })),
+              }
+            : {}),
           ...(selectedAgentInstanceId === undefined
             ? { selectedAgentInstanceId: undefined }
             : { selectedAgentInstanceId }),
@@ -1759,6 +1810,20 @@ export class HeadlessDesktopService implements DesktopService {
     return this.#application.getManagedAgentModel(instanceId);
   }
 
+  public stageChatModel(
+    instanceId: string,
+    sdkSessionId: string,
+    model: string | null,
+  ): void {
+    const { instance } = this.#resolveActiveAgentTarget(
+      this.#captureActiveAgentTarget(instanceId),
+    );
+    if (instance.sdkSessionId !== sdkSessionId)
+      throw new Error("Chat changed while selecting model.");
+    if (model === null) this.#pendingChatModels.delete(instanceId);
+    else this.#pendingChatModels.set(instanceId, { sdkSessionId, model });
+  }
+
   #chatModelSwitch(target: ActiveAgentTarget, model: string): ChatModelSwitch {
     return {
       model,
@@ -1768,6 +1833,9 @@ export class HeadlessDesktopService implements DesktopService {
             throw new Error("Chat changed while switching model.");
           const updated = { ...instance, chatModel };
           await this.#replaceAgent(session, updated);
+          const pending = this.#pendingChatModels.get(instance.id);
+          if (pending?.sdkSessionId === sdkSessionId && pending.model === model)
+            this.#pendingChatModels.delete(instance.id);
           await this.#recordAgentConfiguration(session, updated);
           this.emit({
             type: "agent.instance_changed",
@@ -3104,6 +3172,7 @@ export class HeadlessDesktopService implements DesktopService {
       session === undefined ||
       !this.#ephemeralSessionIds.has(session.id) ||
       session.productionPlan.length > 0 ||
+      session.scheduledMessages?.length ||
       session.activeAgents.some(
         ({ autoApprove, autoApproveMemory, modified, outputSubscriptions }) =>
           autoApprove ||
@@ -4233,6 +4302,7 @@ export class HeadlessDesktopService implements DesktopService {
       status.liveSetId !== this.#activeSession()?.liveSetId
     ) {
       this.options.monitors?.decisions?.disconnect();
+      this.#resetPlayback();
     }
     if (status.state !== "connected") return;
     const identity: DesktopLiveSetIdentity = {
@@ -6259,6 +6329,343 @@ export class HeadlessDesktopService implements DesktopService {
     return this.#liveEvents.inspectSelection();
   }
 
+  public previewProjectContext({
+    sessionId,
+    selection,
+  }: ProjectPreviewRequest): ProjectPreviewResult {
+    this.#assertAccepting();
+    this.#requireExpectedActiveSession(sessionId);
+    if (!this.options.projectContext)
+      throw new Error("Project context is unavailable.");
+    return this.options.projectContext.previewProjectContext([selection]);
+  }
+
+  public async scheduleMessage({
+    sessionId,
+    change,
+  }: ScheduleChange): Promise<void> {
+    this.#assertAccepting();
+    await this.#queueSessionAction(async () => {
+      const session = this.#requireExpectedActiveSession(sessionId);
+      const scheduledMessages = (session.scheduledMessages ?? []).filter(
+        ({ id }) => id !== change.id,
+      );
+      if ("message" in change) {
+        if (
+          change.agentInstanceIds.some(
+            (id) => !session.activeAgents.some((agent) => agent.id === id),
+          )
+        )
+          throw new Error("Choose an active chat agent.");
+        if (scheduledMessages.length >= 64)
+          throw new Error("This session already has 64 scheduled messages.");
+        const index =
+          session.scheduledMessages?.findIndex(
+            (item) => item.id === change.id,
+          ) ?? -1;
+        const selections =
+          change.projectSelections ??
+          session.scheduledMessages?.[index]?.projectSelections;
+        scheduledMessages.splice(
+          index < 0 ? scheduledMessages.length : index,
+          0,
+          selections
+            ? {
+                ...change,
+                projectSelections: Object.fromEntries(
+                  Object.entries(selections).filter(([id]) =>
+                    change.agentInstanceIds.includes(id),
+                  ),
+                ),
+              }
+            : change,
+        );
+      }
+      await this.#replaceActiveProductionSessionStrict({
+        ...session,
+        scheduledMessages,
+      });
+      const previous = session.scheduledMessages?.find(
+        (item) => item.id === change.id,
+      );
+      if (
+        "message" in change &&
+        previous &&
+        (previous.message !== change.message ||
+          previous.offsetBars !== change.offsetBars ||
+          previous.everyBars !== change.everyBars)
+      ) {
+        for (const [key, item] of this.#pendingSchedules)
+          if (item.id === change.id) this.#pendingSchedules.delete(key);
+      }
+      this.#bindSchedules(this.#activeSession());
+      this.#emitLiveEvents();
+    });
+  }
+
+  #bindSchedules(session: DesktopSession | undefined) {
+    const sources =
+      session?.scheduledMessages?.filter(
+        (source) => source.enabled && source.agentInstanceIds.length,
+      ) ?? [];
+    const selections = sources.flatMap((source) =>
+      Object.values(source.projectSelections ?? {}),
+    );
+    for (const agent of session?.activeAgents ?? []) {
+      for (const listener of agent.eventListeners) {
+        if (listener.enabled && listener.projectSelection?.length)
+          selections.push(listener.projectSelection);
+      }
+    }
+    this.options.projectContext?.setProjectSelections(selections);
+    this.#preparedDeadlines.clear();
+    const owner = sources.length ? session?.id : undefined;
+    for (const [key, item] of this.#pendingSchedules) {
+      if (
+        !sources.some(
+          (source) =>
+            source.id === item.id &&
+            source.agentInstanceIds.includes(item.agentInstanceId),
+        )
+      )
+        this.#pendingSchedules.delete(key);
+    }
+    if (this.#scheduleOwner === owner) {
+      this.#bars.configure(sources);
+      return;
+    }
+    this.#scheduleOwner = owner;
+    this.#unsubscribeClock?.();
+    this.#unsubscribeClock = undefined;
+    this.#resetPlayback();
+    this.#scheduleHistory.length = 0;
+    if (!owner) return;
+    this.#unsubscribeClock = this.options.playbackClock?.subscribe((sample) => {
+      if (this.#scheduleOwner !== owner) return;
+      const current = this.#activeSession();
+      if (
+        !sample ||
+        !current ||
+        current.id !== owner ||
+        current.liveSetId !== sample.liveSetId ||
+        this.#pendingLiveSetTransition ||
+        this.#liveSetOwnershipTransitions.size
+      ) {
+        this.#resetPlayback();
+        return;
+      }
+      const active =
+        current.scheduledMessages?.filter(
+          (source) => source.enabled && source.agentInstanceIds.length,
+        ) ?? [];
+      const { reset, due } = this.#bars.advance(sample, active);
+      if (reset) {
+        this.#pendingSchedules.clear();
+        this.#preparedDeadlines.clear();
+      }
+      let refresh = false;
+      for (const { id, next } of this.#bars.lanes) {
+        if (
+          next - sample.elapsedBars > 2 ||
+          this.#preparedDeadlines.get(id) === next
+        )
+          continue;
+        this.#preparedDeadlines.set(id, next);
+        if (active.find((source) => source.id === id)?.projectSelections)
+          refresh = true;
+      }
+      if (refresh) this.options.projectContext?.refreshProjectSelections();
+      for (const tick of due) {
+        const source = active.find((action) => action.id === tick.id);
+        for (const agentInstanceId of source?.agentInstanceIds ?? []) {
+          const key = `${tick.id}:${agentInstanceId}`;
+          const item = { id: tick.id, agentInstanceId, due: tick.due };
+          this.#noteSchedule(
+            item,
+            this.#pendingSchedules.has(key) ? "coalesced" : "due",
+          );
+          this.#pendingSchedules.set(key, item);
+        }
+      }
+      for (const agent of current.activeAgents) this.#drainSchedule(agent.id);
+      this.#emitLiveEvents();
+    });
+  }
+
+  #resetPlayback() {
+    const notify = this.#bars.sample !== undefined;
+    this.#bars.advance(undefined, []);
+    this.#pendingSchedules.clear();
+    if (notify && this.#acceptingActions) this.#emitLiveEvents();
+  }
+
+  #noteSchedule(
+    item: { id: string; agentInstanceId: string; due: number },
+    outcome: string,
+  ) {
+    this.#scheduleHistory.unshift({ ...item, outcome });
+    if (this.#scheduleHistory.length > 100) this.#scheduleHistory.pop();
+    this.#logger.info("Scheduled message", {
+      ...item,
+      outcome,
+      runId: this.#bars.sample?.runId,
+    });
+    const journal = this.#eventJournal;
+    const session = this.#activeSession();
+    if (!journal || !session || !this.#preferences.eventHistoryEnabled) return;
+    const id = randomUUID();
+    const stage =
+      outcome === "failed"
+        ? "failed"
+        : outcome === "delivered"
+          ? "completed"
+          : "started";
+    createNonBlockingObservabilityRecorder({
+      enqueue: (event) => journal.enqueue(event),
+      enqueueConfigurationSnapshot: () => undefined,
+    }).enqueue({
+      version: 2,
+      id,
+      occurredAt: new Date().toISOString(),
+      name: `desktop.schedule.message.${stage}`,
+      source: "desktop",
+      category: "agent",
+      stage,
+      level: stage === "failed" ? "error" : "info",
+      outcome:
+        stage === "failed"
+          ? "failure"
+          : stage === "completed"
+            ? "success"
+            : "unknown",
+      sessionId: session.id,
+      liveSetId: session.liveSetId,
+      activeAgentId: item.agentInstanceId,
+      correlationId: item.id,
+      causationId: item.id,
+      trace: { traceId: item.id, spanId: id },
+      attributes: sanitizeTelemetryAttributes({
+        scheduleId: item.id,
+        due: item.due,
+        delivery: outcome,
+        runId: this.#bars.sample?.runId,
+      }),
+    });
+  }
+
+  #drainSchedule(id: string) {
+    if (
+      !this.#acceptingActions ||
+      this.#dispatching.has(id) ||
+      this.#managedTurns.has(id) ||
+      this.#managedTurnCleanup.has(id)
+    )
+      return;
+    const session = this.#activeSession();
+    const agent = session?.activeAgents.find(
+      (candidate) => candidate.id === id,
+    );
+    const pending = Array.from(this.#pendingSchedules).find(
+      ([, item]) => item.agentInstanceId === id,
+    );
+    if (
+      !pending ||
+      !session ||
+      session.id !== this.#scheduleOwner ||
+      agent?.lifecycle !== "ready"
+    )
+      return;
+    const [key, item] = pending;
+    const source = session.scheduledMessages?.find(
+      (action) => action.id === item.id,
+    );
+    if (!source) return;
+    const target = this.#captureActiveAgentTarget(id);
+    const messageId = randomUUID();
+    this.#dispatching.add(id);
+    void this.#beginManagedTurn(
+      target,
+      async () => {
+        this.#assertSendAvailable();
+        const runId = this.#bars.sample?.runId;
+        if (!runId || this.#pendingSchedules.get(key) !== item)
+          throw new Error("Scheduled message cancelled");
+        this.#pendingSchedules.delete(key);
+        this.emit({
+          type: "agent.user_message_submitted",
+          messageId,
+          content: source.message,
+          agentInstanceId: id,
+          agentMode: agent.mode ?? "interactive",
+          origin: "schedule",
+          schedule: { id: item.id, name: source.name, due: item.due, runId },
+          timestamp: Date.now(),
+          traceId: item.id,
+          correlationId: item.id,
+          causationId: messageId,
+        });
+        this.#noteSchedule(item, "delivered");
+        this.#emitLiveEvents();
+        try {
+          const pending = this.#pendingChatModels.get(id);
+          const modelSwitch =
+            pending && pending.sdkSessionId === agent.sdkSessionId
+              ? this.#chatModelSwitch(target, pending.model)
+              : undefined;
+          const selection = source.projectSelections?.[id];
+          if (selection?.length)
+            return await this.#application.sendToManagedAgent(
+              id,
+              source.message,
+              agent.mode ?? "interactive",
+              modelSwitch,
+              selection,
+            );
+          return await this.#application.sendToManagedAgent(
+            id,
+            source.message,
+            agent.mode ?? "interactive",
+            ...(modelSwitch ? [modelSwitch] : []),
+          );
+        } catch (error) {
+          if (session.id === this.#scheduleOwner) {
+            this.#noteSchedule(item, "failed");
+            this.#emitLiveEvents();
+          }
+          throw error;
+        }
+      },
+      (current) => {
+        this.#assertSendAvailable();
+        if (
+          current.lifecycle !== "ready" ||
+          current.mode !== agent.mode ||
+          this.#pendingSchedules.get(key) !== item ||
+          this.#scheduleOwner !== session.id ||
+          this.#liveSetOwnershipTransitions.size ||
+          !this.#bars.sample?.playing
+        )
+          throw new Error("Scheduled message is no longer current");
+      },
+      messageId,
+    )
+      .catch((error: unknown) => {
+        if (
+          this.#pendingSchedules.get(key) === item &&
+          !this.#managedTurns.has(id)
+        ) {
+          this.#pendingSchedules.delete(key);
+          this.#noteSchedule(item, "failed");
+          this.#emitLiveEvents();
+        }
+        this.#logger.warn("Scheduled dispatch interrupted", {
+          error: String(error),
+          scheduleId: item.id,
+        });
+      })
+      .finally(() => this.#dispatching.delete(id));
+  }
+
   public async createLiveEvent(
     draft: LiveEventDefinitionDraft,
   ): Promise<LiveEventDefinition> {
@@ -6468,6 +6875,11 @@ export class HeadlessDesktopService implements DesktopService {
         }),
       };
       const listener = { ...updatedListener };
+      if (settings.projectSelection !== undefined) {
+        if (settings.projectSelection?.length)
+          listener.projectSelection = settings.projectSelection;
+        else delete listener.projectSelection;
+      }
       if (settings.messagePrefix === null) delete listener.messagePrefix;
       if (settings.when === null) delete listener.when;
       await this.#commitLiveEventSession({
@@ -6601,6 +7013,17 @@ export class HeadlessDesktopService implements DesktopService {
     return {
       activeSessionId: session.id,
       monitors: this.#monitorsState(),
+      ...(session.scheduledMessages?.length
+        ? {
+            scheduleStatus: {
+              playing: this.#bars.sample?.playing,
+              elapsedBars: this.#bars.sample?.elapsedBars,
+              lanes: this.#bars.lanes,
+              queued: [...this.#pendingSchedules.values()],
+              history: [...this.#scheduleHistory],
+            },
+          }
+        : {}),
       decisions: this.options.monitors?.decisions?.list(session.id) ?? [],
       recording: this.options.monitors?.decisions?.recording?.status,
       events: session.liveEvents.map((definition) => {
@@ -6974,6 +7397,7 @@ export class HeadlessDesktopService implements DesktopService {
           // The instance may have been removed or its session switched.
         } finally {
           this.#managedTurnCleanup.delete(target.agentInstanceId);
+          this.#drainSchedule(target.agentInstanceId);
         }
       }
     })();
@@ -7023,6 +7447,7 @@ export class HeadlessDesktopService implements DesktopService {
   #bindActiveOutputAssignments(): void {
     this.#clearRuntimeAssignments();
     const session = this.#activeSession();
+    this.#bindSchedules(session);
     this.options.monitors?.decisions?.bind(
       session?.id,
       session?.liveSetId,

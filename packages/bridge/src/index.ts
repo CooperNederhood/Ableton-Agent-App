@@ -1,12 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import { isDeepStrictEqual } from "node:util";
+import { BridgePlaybackClock } from "./playback-clock.js";
+export type { PlaybackClock } from "./playback-clock.js";
 
 import type {
   AbletonRequestOptions,
   AbletonService,
 } from "@ableton-agent/ableton-contracts";
 import {
+  PLAYBACK_CLOCK_EVENT,
   inspectArrangementListeningSourceParamsSchema,
   inspectArrangementListeningSourceResultSchema,
   type InspectArrangementListeningSourceParams,
@@ -628,6 +631,11 @@ export class AbletonBridgeError extends Error {
 }
 
 export class AbletonBridgeService implements AbletonService {
+  readonly #clock = new BridgePlaybackClock();
+  public readonly playbackClock = {
+    subscribe: this.#clock.subscribe.bind(this.#clock),
+  };
+  #initialClock: EventEnvelope | undefined;
   readonly #host: string;
   readonly #port: number;
   readonly #appVersion: string;
@@ -783,6 +791,13 @@ export class AbletonBridgeService implements AbletonService {
       this.#capabilities = capabilities;
       this.#handshakeComplete = true;
       this.#lastEventSequence = undefined;
+      if (
+        this.#initialClock &&
+        capabilities.capabilities[PLAYBACK_CLOCK_EVENT]
+      ) {
+        this.#clock.receive(this.#initialClock, capabilities.liveSetId);
+      }
+      this.#initialClock = undefined;
       const reconnecting = this.#successfulConnections > 0;
       const replayedSubscriptions = await this.#replayLiveEventSubscriptions();
       if (reconnecting) {
@@ -2571,6 +2586,14 @@ export class AbletonBridgeService implements AbletonService {
       });
     }
     this.#lastEventSequence = message.sequence;
+    if (message.event === PLAYBACK_CLOCK_EVENT) {
+      // The initial event may share a TCP frame batch with system.hello.
+      if (!this.#handshakeComplete) this.#initialClock = message;
+      else if (this.#capabilities?.capabilities[PLAYBACK_CLOCK_EVENT]) {
+        this.#clock.receive(message, this.#capabilities.liveSetId);
+      }
+      return;
+    }
     if (message.projectRevision !== undefined) {
       this.#projectRevision = message.projectRevision;
     }
@@ -2802,6 +2825,7 @@ export class AbletonBridgeService implements AbletonService {
       return;
     }
     const previousLiveSetId = this.#status.liveSetId;
+    if (previousLiveSetId !== identity.liveSetId) this.#clock.reset();
     const transitionId = stableTelemetryId(
       `bridge-identity-transition:${sequence}:${previousLiveSetId}:${identity.liveSetId}`,
     );
@@ -2895,6 +2919,8 @@ export class AbletonBridgeService implements AbletonService {
   }
 
   #invalidateConnection(error: Error): void {
+    this.#initialClock = undefined;
+    this.#clock.reset();
     this.#connectionGeneration += 1;
     this.#handshakeComplete = false;
     this.#capabilities = undefined;

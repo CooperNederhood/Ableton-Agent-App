@@ -7,6 +7,7 @@ import {
   type DecisionMonitor,
   type DecisionWire,
   type PreparedContextConfiguration,
+  type ProjectSelection,
 } from "@ableton-agent/agent-config/schemas";
 import type { MonitoringEpisodeKind } from "@ableton-agent/protocol";
 import {
@@ -21,6 +22,7 @@ import {
 import type {
   DecisionView,
   DesktopActiveAgent,
+  ScheduledMessage,
   DesktopAgentDefinition,
   DesktopLiveEventState,
   DesktopLiveSetSnapshot,
@@ -33,12 +35,18 @@ import { Icon } from "./Icon";
 import { MonitorTile } from "./MonitorTile";
 import { DecisionTile } from "./DecisionTile";
 import {
+  ScheduleTimeline,
+  SchedulePreview,
+  ScheduleDetails,
+} from "./ScheduleTimeline";
+import {
   DecisionPanel,
   DecisionReadiness,
   DecisionTrigger,
   MonitorEvidence,
 } from "./DecisionPanel";
 import { StateProjectionEditor } from "./StateProjectionEditor";
+import { ProjectContext } from "./ProjectContext";
 import {
   clipEventKinds,
   eventKindLabels,
@@ -241,6 +249,7 @@ export function WiringMonitors({
   }, [available]);
   return (
     <section className="inspector-monitors">
+      <ScheduleTimeline key={state.activeSessionId} state={state} />
       <h3>Monitors</h3>
       {available && error && <p role="alert">{error}</p>}
       {!available ? (
@@ -390,7 +399,16 @@ function ArmToggle({
 
 // ── Graph model ──────────────────────────────────────────────────────────
 
-type Source =
+type ScheduleSource = {
+  kind: "schedule";
+  id: string;
+  name: string;
+  schedule: ScheduledMessage;
+  track?: never;
+  event?: never;
+};
+type Source = ScheduleSource | LiveSource;
+type LiveSource =
   | {
       kind: "monitor";
       id: string;
@@ -407,8 +425,17 @@ type Source =
       track: DesktopTrack | undefined;
     };
 
-interface Wire {
-  source: Source;
+type Wire =
+  | LiveWire
+  | {
+      source: ScheduleSource;
+      agent: DesktopActiveAgent;
+      event: undefined;
+      listener: WireSettings & { id: string };
+    };
+
+interface LiveWire {
+  source: LiveSource;
   event: DesktopLiveEventState;
   agent: DesktopActiveAgent;
   listener: AgentEventListener;
@@ -441,7 +468,7 @@ function wireKey(wire: DecisionWire): string {
       ]);
 }
 
-function newInput(source: Source, first: boolean): DecisionWire {
+function newInput(source: LiveSource, first: boolean): DecisionWire {
   const settings = {
     enabled: true,
     responseMode: first ? ("automatic" as const) : ("next-prompt" as const),
@@ -463,6 +490,7 @@ function newInput(source: Source, first: boolean): DecisionWire {
 }
 
 type Selection =
+  | { kind: "add-schedule" }
   | {
       kind: "decision";
       owner: string;
@@ -476,11 +504,12 @@ type Selection =
   | { kind: "agent"; agentId: string }
   | { kind: "wire"; sourceId: string; agentId: string };
 
-type Filter = "all" | "monitors" | "events" | "unwired";
+type Filter = "all" | "monitors" | "events" | "schedules" | "unwired";
 const FILTER_LABELS: Record<Filter, string> = {
   all: "All",
   monitors: "Monitors",
   events: "Live events",
+  schedules: "Schedules",
   unwired: "Unwired",
 };
 
@@ -572,7 +601,15 @@ function buildSources(state: DesktopState): Source[] {
       event,
       track: resolvedTrack(event, state.snapshot),
     }));
-  return [...monitors, ...liveEvents];
+  const schedules: ScheduleSource[] = (
+    activeSession(state)?.scheduledMessages ?? []
+  ).map((schedule) => ({
+    kind: "schedule",
+    id: `schedule:${schedule.id}`,
+    name: schedule.name,
+    schedule,
+  }));
+  return [...schedules, ...monitors, ...liveEvents];
 }
 
 function buildWires(
@@ -580,7 +617,25 @@ function buildWires(
   agents: readonly DesktopActiveAgent[],
 ): Wire[] {
   const byId = new Map(agents.map((agent) => [agent.id, agent]));
-  return sources.flatMap((source) => {
+  return sources.flatMap<Wire>((source) => {
+    if (source.kind === "schedule")
+      return source.schedule.agentInstanceIds.flatMap<Wire>((id) => {
+        const agent = byId.get(id);
+        return agent
+          ? [
+              {
+                source,
+                agent,
+                event: undefined,
+                listener: {
+                  id: `${source.id}:${id}`,
+                  enabled: source.schedule.enabled,
+                  responseMode: "automatic",
+                },
+              },
+            ]
+          : [];
+      });
     const event = source.event;
     if (!event) return [];
     return event.listeners.flatMap(({ agentInstanceId, listener }) => {
@@ -743,12 +798,20 @@ export function WiringView({
       ? source.kind === "monitor"
       : filter === "events"
         ? source.kind === "event"
-        : filter === "unwired"
-          ? !wiredSourceIds.has(source.id)
-          : true,
+        : filter === "schedules"
+          ? source.kind === "schedule"
+          : filter === "unwired"
+            ? !wiredSourceIds.has(source.id)
+            : true,
   );
   const monitorSources = visibleSources.filter(
     (source) => source.kind === "monitor",
+  );
+  const scheduleSources = visibleSources.filter(
+    (source) => source.kind === "schedule",
+  );
+  const connectingSchedule = scheduleSources.some(
+    (source) => source.id === connecting?.sourceId,
   );
   const eventSources = visibleSources.filter(
     (source) => source.kind === "event",
@@ -795,6 +858,9 @@ export function WiringView({
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(stage);
+    stage
+      .querySelectorAll(".wiring-node")
+      .forEach((node) => observer.observe(node));
     return () => observer.disconnect();
   }, [layoutKey]);
 
@@ -820,6 +886,7 @@ export function WiringView({
       ({ agent }) => `decision:${agent.agentId}` === agentId,
     );
     if (decision) {
+      if (source.kind === "schedule") return;
       if (
         source.kind === "event" &&
         source.event.definition.kind === "track.pattern_changed"
@@ -854,6 +921,19 @@ export function WiringView({
     if (pending.has(sourceId)) return;
     setPending((current) => new Map(current).set(sourceId, agentId));
     try {
+      if (source.kind === "schedule") {
+        if (!agents.some((agent) => agent.id === agentId)) return;
+        const schedule = source.schedule;
+        await window.desktop.events.schedule({
+          sessionId: session.id,
+          change: {
+            ...schedule,
+            agentInstanceIds: [...schedule.agentInstanceIds, agentId],
+          },
+        });
+        setSelection({ kind: "wire", sourceId, agentId });
+        return;
+      }
       let eventId = source.event?.definition.id;
       if (eventId === undefined && source.kind === "monitor") {
         // Track names change in Live (loading a kit renames the track), so
@@ -975,7 +1055,9 @@ export function WiringView({
     />
   );
 
-  const togglePanel = (kind: "add-agent" | "add-listener" | "add-event") =>
+  const togglePanel = (
+    kind: "add-agent" | "add-listener" | "add-event" | "add-schedule",
+  ) =>
     setSelection((current) => (current?.kind === kind ? undefined : { kind }));
 
   const selectedWire =
@@ -1125,6 +1207,14 @@ export function WiringView({
         >
           Add event…
         </button>
+        <button
+          type="button"
+          aria-expanded={selection?.kind === "add-schedule"}
+          disabled={!sessionActive}
+          onClick={() => togglePanel("add-schedule")}
+        >
+          Schedule message…
+        </button>
       </WiringBar>
       {!sessionActive && (
         <div className="notice" role="status">
@@ -1203,6 +1293,50 @@ export function WiringView({
               <path ref={draftRef} className="line draft" />
             </svg>
             <div className="wiring-column sources">
+              {scheduleSources.length > 0 && (
+                <>
+                  <h3 className="wiring-colhead">Scheduled messages</h3>
+                  {scheduleSources.map((source) => {
+                    const { schedule, id } = source;
+                    const selected =
+                      selection?.kind === "source" && selection.sourceId === id;
+                    return (
+                      <div
+                        key={id}
+                        className={`wiring-node ${selected ? "selected" : ""}`}
+                      >
+                        <div className="wiring-type">
+                          <Icon name="sessions" /> Every{" "}
+                          {schedule.everyBars === 1
+                            ? "bar"
+                            : `${schedule.everyBars} bars`}
+                        </div>
+                        <button
+                          type="button"
+                          className="wiring-node-main"
+                          aria-pressed={selected}
+                          title={schedule.message}
+                          onClick={() =>
+                            setSelection({ kind: "source", sourceId: id })
+                          }
+                        >
+                          <span
+                            className="wiring-node-name"
+                            title={schedule.name}
+                          >
+                            {schedule.name}
+                          </span>
+                          <SchedulePreview
+                            schedule={schedule}
+                            status={state.events.scheduleStatus}
+                          />
+                        </button>
+                        {outPort(source)}
+                      </div>
+                    );
+                  })}
+                </>
+              )}
               <h3 className="wiring-colhead">Monitors</h3>
               {monitorSources.length === 0 ? (
                 <p className="wiring-empty">
@@ -1265,7 +1399,7 @@ export function WiringView({
                 return (
                   <div
                     key={id}
-                    className={`wiring-node agent ${selected ? "selected" : ""} ${connecting ? "target" : ""}`}
+                    className={`wiring-node agent ${selected ? "selected" : ""} ${connecting && !connectingSchedule ? "target" : ""}`}
                     style={
                       owner
                         ? ({
@@ -1273,7 +1407,7 @@ export function WiringView({
                           } as CSSProperties)
                         : undefined
                     }
-                    data-agent-id={id}
+                    data-agent-id={connectingSchedule ? undefined : id}
                   >
                     <span className="wiring-port in" data-port-in={id} />
                     <div className="wiring-type">
@@ -1284,6 +1418,7 @@ export function WiringView({
                       className="wiring-node-main"
                       aria-pressed={selected}
                       aria-label={`${connecting ? "Connect to" : "Edit"} ${name}`}
+                      disabled={connectingSchedule}
                       onClick={(event) => {
                         event.stopPropagation();
                         if (connecting) void connect(connecting.sourceId, id);
@@ -1445,7 +1580,11 @@ export function WiringView({
             sessionActive={sessionActive}
             agentColor={agentColor}
             renderEventDetails={renderEventDetails}
-            onSelect={setSelection}
+            onSelect={(next) => {
+              if (selection?.kind === "add-schedule" && next?.kind === "source")
+                setFilter("all");
+              setSelection(next);
+            }}
             onError={onError}
           />
         </aside>
@@ -1639,6 +1778,7 @@ function WireBadge({
   onSelect: () => void;
 }): React.JSX.Element {
   const { listener } = wire;
+  const live = wire.event ? wire.listener : undefined;
   return (
     <button
       type="button"
@@ -1646,10 +1786,10 @@ function WireBadge({
       style={{ left: at.x, top: at.y }}
       aria-label={`Edit connection ${wire.source.name} to ${wire.agent.label}`}
       title={
-        listener.monitorCadence === "every-bar"
+        live?.monitorCadence === "every-bar"
           ? "Every bar"
-          : listener.when
-            ? `${listener.when.length}/${ALL_EPISODES.length} changes`
+          : live?.when
+            ? `${live.when.length}/${ALL_EPISODES.length} changes`
             : undefined
       }
       aria-pressed={selected}
@@ -1659,7 +1799,7 @@ function WireBadge({
       }}
     >
       {wireLabel(listener)}
-      {listener.messagePrefix && <span aria-hidden="true">✎</span>}
+      {live?.messagePrefix && <span aria-hidden="true">✎</span>}
     </button>
   );
 }
@@ -1707,6 +1847,17 @@ function Inspector({
 }): React.JSX.Element {
   const close = (): void => onSelect(undefined);
   switch (selection?.kind) {
+    case "add-schedule": {
+      if (!state.activeSessionId) break;
+      return (
+        <SchedulePanel
+          key={state.activeSessionId}
+          sessionId={state.activeSessionId}
+          onSelect={onSelect}
+          onError={onError}
+        />
+      );
+    }
     case "decision": {
       const { owner, agentId, input } = selection;
       const agent = decisions.find(
@@ -1831,12 +1982,25 @@ function Inspector({
         />
       );
     case "wire":
-      if (selectedWire)
+      if (selectedWire && !selectedWire.event && state.activeSessionId)
+        return (
+          <ScheduleConnection
+            key={`${state.activeSessionId}:${selectedWire.listener.id}`}
+            snapshot={state.snapshot}
+            sessionId={state.activeSessionId}
+            schedule={selectedWire.source.schedule}
+            agent={selectedWire.agent}
+            color={agentColor(selectedWire.agent.definitionName)}
+            onSelect={onSelect}
+            onError={onError}
+          />
+        );
+      if (selectedWire?.event)
         return (
           <WirePanel
             state={state}
             dispatch={dispatch}
-            key={selectedWire.listener.id}
+            key={`${state.activeSessionId}:${selectedWire.listener.id}`}
             wire={selectedWire}
             sessionId={state.activeSessionId}
             snapshot={state.snapshot}
@@ -1852,6 +2016,32 @@ function Inspector({
       break;
     case "source": {
       const source = sources.find(({ id }) => id === selection.sourceId);
+      if (source?.kind === "schedule" && state.activeSessionId)
+        return (
+          <SchedulePanel
+            key={`${state.activeSessionId}:${source.id}`}
+            sessionId={state.activeSessionId}
+            saved={source.schedule}
+            onSelect={onSelect}
+            onError={onError}
+          >
+            <ScheduleDetails schedule={source.schedule} state={state} />
+            <ConnectionList
+              wires={wires.filter((wire) => wire.source === source)}
+              describe={({ agent }) => ({
+                name: agent.label,
+                color: agentColor(agent.definitionName),
+              })}
+              onSelect={({ agent }) =>
+                onSelect({
+                  kind: "wire",
+                  sourceId: source.id,
+                  agentId: agent.id,
+                })
+              }
+            />
+          </SchedulePanel>
+        );
       if (source)
         return (
           <SourcePanel
@@ -1897,7 +2087,8 @@ function Inspector({
       <p className="wiring-help">
         A <strong>monitor</strong> listens to a track's audio and reports
         pattern changes or every bar. A <strong>Live event</strong> watches a
-        clip or knob.
+        clip or knob. A scheduled message sends a prompt after each interval of
+        played bars.
       </p>
     </div>
   );
@@ -1932,7 +2123,7 @@ function Endpoint({
   name,
 }: {
   label: string;
-  icon: "wave" | "bolt" | "knob" | "agent";
+  icon: "wave" | "bolt" | "knob" | "agent" | "sessions";
   color: string | undefined;
   name: string;
 }): React.JSX.Element {
@@ -1949,7 +2140,8 @@ function Endpoint({
   );
 }
 
-function sourceIcon(source: Source): "wave" | "bolt" | "knob" {
+function sourceIcon(source: Source): "wave" | "bolt" | "knob" | "sessions" {
+  if (source.kind === "schedule") return "sessions";
   if (source.kind === "monitor") return "wave";
   return source.event.definition.kind === "parameter.value_changed"
     ? "knob"
@@ -2410,7 +2602,7 @@ function WirePanel({
   onRemoved,
   onError,
 }: {
-  wire: Wire;
+  wire: LiveWire;
   state: DesktopState;
   dispatch: DesktopDispatch;
   sessionId: string | undefined;
@@ -2458,7 +2650,7 @@ function WirePanel({
 
   return (
     <div className="wiring-panel">
-      <PanelHead title={`${source.name} → ${agent.label}`} onClose={onClose} />
+      <PanelHead title="Edit connection" onClose={onClose} />
       <Endpoint
         label="From"
         icon={sourceIcon(source)}
@@ -2471,6 +2663,19 @@ function WirePanel({
         color={agentColor(agent.definitionName)}
         name={agent.label}
       />
+      {sessionId && (
+        <ProjectContext
+          key={JSON.stringify(listener.projectSelection)}
+          sessionId={sessionId}
+          snapshot={snapshot}
+          recipient={agent.label}
+          selection={listener.projectSelection}
+          disabled={disabled}
+          onChange={(rules) =>
+            update({ projectSelection: rules.length ? rules : null })
+          }
+        />
+      )}
       {source.kind === "monitor" && (
         <MonitorEvidence
           monitor={source.monitor}
@@ -2575,7 +2780,11 @@ function WirePanel({
       <details className="wiring-advanced">
         <summary>Advanced</summary>
         <fieldset className="wiring-fieldset">
-          <legend className="wiring-sub">Set details sent along</legend>
+          <legend className="wiring-sub">Set structure</legend>
+          <p className="wiring-help">
+            Track and clip metadata, separate from the MIDI notes in Project
+            context.
+          </p>
           <label className="wiring-check">
             <input
               type="radio"
@@ -2658,7 +2867,7 @@ function WirePanel({
                 })
               }
             />
-            Include Session clips
+            Include Session clip metadata
           </label>
         </fieldset>
         <p className="wiring-help">
@@ -3037,6 +3246,222 @@ function ParameterSearch({
         )}
       </p>
     </div>
+  );
+}
+
+interface ScheduleActions {
+  sessionId: string;
+  onSelect: (selection: Selection | undefined) => void;
+  onError: ReportError;
+}
+
+function ScheduleConnection({
+  sessionId,
+  snapshot,
+  schedule,
+  agent,
+  color,
+  onSelect,
+  onError,
+}: ScheduleActions & {
+  snapshot: DesktopLiveSetSnapshot | undefined;
+  schedule: ScheduledMessage;
+  agent: DesktopActiveAgent;
+  color: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const open = () =>
+    onSelect({ kind: "source", sourceId: `schedule:${schedule.id}` });
+  const save = async (selection: ProjectSelection, disconnect = false) => {
+    const change = { ...schedule };
+    const selections = { ...schedule.projectSelections };
+    if (selection.length) selections[agent.id] = selection;
+    else delete selections[agent.id];
+    if (Object.keys(selections).length) change.projectSelections = selections;
+    else delete change.projectSelections;
+    if (disconnect)
+      change.agentInstanceIds = schedule.agentInstanceIds.filter(
+        (id) => id !== agent.id,
+      );
+    setBusy(true);
+    try {
+      await window.desktop.events.schedule({ sessionId, change });
+      if (disconnect) open();
+    } catch (error) {
+      onError(
+        error,
+        disconnect ? "Could not disconnect schedule" : "Connection not saved",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="wiring-panel">
+      <PanelHead title="Edit connection" onClose={() => onSelect(undefined)} />
+      <Endpoint
+        label="From"
+        icon="sessions"
+        name={schedule.name}
+        color={undefined}
+      />
+      <Endpoint label="To" icon="agent" name={agent.label} color={color} />
+      <ProjectContext
+        key={JSON.stringify(schedule.projectSelections?.[agent.id])}
+        sessionId={sessionId}
+        snapshot={snapshot}
+        recipient={agent.label}
+        selection={schedule.projectSelections?.[agent.id]}
+        disabled={busy}
+        scheduled
+        onChange={(rules) => void save(rules)}
+      />
+      <p className="wiring-help">
+        Each trigger sends a chat message and can use model credits. Removing
+        this connection won’t stop a turn already running.
+      </p>
+      <button type="button" onClick={open}>
+        Edit schedule
+      </button>
+      <button type="button" disabled={busy} onClick={() => void save([], true)}>
+        Remove connection
+      </button>
+    </div>
+  );
+}
+
+function SchedulePanel({
+  sessionId,
+  saved,
+  children,
+  onSelect,
+  onError,
+}: ScheduleActions & {
+  saved?: ScheduledMessage;
+  children?: ReactNode;
+}): React.JSX.Element {
+  const [name, setName] = useState(saved?.name ?? "");
+  const [message, setMessage] = useState(saved?.message ?? "");
+  const [bars, setBars] = useState(String(saved?.everyBars ?? 16));
+  const [offset, setOffset] = useState(String(saved?.offsetBars ?? ""));
+  const [enabled, setEnabled] = useState(saved?.enabled ?? true);
+  const [busy, setBusy] = useState(false);
+  const save = async (remove: boolean) => {
+    setBusy(true);
+    try {
+      const id = saved?.id ?? crypto.randomUUID();
+      await window.desktop.events.schedule({
+        sessionId,
+        change: remove
+          ? { id }
+          : {
+              id,
+              name: name.trim(),
+              agentInstanceIds: saved?.agentInstanceIds ?? [],
+              ...(saved?.projectSelections && {
+                projectSelections: saved.projectSelections,
+              }),
+              message: message.trim(),
+              everyBars: Number(bars),
+              ...(offset ? { offsetBars: Number(offset) } : {}),
+              enabled,
+            },
+      });
+      onSelect(
+        remove ? undefined : { kind: "source", sourceId: `schedule:${id}` },
+      );
+    } catch (error) {
+      onError(error, "Could not save schedule");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="wiring-panel"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(false);
+      }}
+    >
+      <PanelHead
+        title="Scheduled message"
+        onClose={() => onSelect(undefined)}
+      />
+      <label className="wiring-field">
+        Name
+        <input
+          required
+          maxLength={80}
+          placeholder="Drum variations"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </label>
+      <label className="wiring-field">
+        Interval (bars)
+        <input
+          type="number"
+          min={1}
+          max={1024}
+          required
+          value={bars}
+          onChange={(event) => setBars(event.target.value)}
+        />
+      </label>
+      <label className="wiring-field">
+        First trigger after (bars)
+        <input
+          type="number"
+          min={1}
+          max={1024}
+          placeholder={bars}
+          value={offset}
+          onChange={(event) => setOffset(event.target.value)}
+        />
+      </label>
+      <p className="wiring-help">
+        Leave blank to wait one interval. With 12 here and a 16-bar interval,
+        messages fire after 12, 28 and 44 bars.
+      </p>
+      <label className="wiring-field">
+        Message
+        <textarea
+          rows={5}
+          maxLength={4096}
+          required
+          placeholder="Write a new variation on the Drums track."
+          value={message}
+          onChange={(event) => setMessage(event.target.value)}
+        />
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => setEnabled(event.target.checked)}
+        />{" "}
+        Enabled
+      </label>
+      <p className="wiring-help">
+        Wire the source to chat agents. Each recipient can use model credits
+        every interval. Loop repeats count. Stopping Live resets timing. Busy
+        agents keep only the latest message.
+      </p>
+      <button
+        type="submit"
+        className="primary"
+        disabled={busy || !message.trim() || !name.trim()}
+      >
+        {saved ? "Save changes" : "Create schedule"}
+      </button>
+      {children}
+      {saved && (
+        <button type="button" disabled={busy} onClick={() => void save(true)}>
+          Delete schedule
+        </button>
+      )}
+    </form>
   );
 }
 

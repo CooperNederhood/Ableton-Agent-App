@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   FrameDecoder,
+  PLAYBACK_CLOCK_EVENT,
   PROTOCOL_VERSION,
   encodeFrame,
   type EventEnvelope,
@@ -58,6 +59,7 @@ async function startServer(
               saved: false,
               diagnostics: [],
               capabilities: {
+                [PLAYBACK_CLOCK_EVENT]: true,
                 "system.ping": true,
                 "events.inspect_selection": true,
                 "events.subscribe": true,
@@ -114,6 +116,59 @@ afterEach(async () => {
 });
 
 describe("Ableton bridge connection manager", () => {
+  it("shares the negotiated clock without requests and clears it on disconnect", async () => {
+    const server = await startServer();
+    servers.push(server.server);
+    const service = new AbletonBridgeService({
+      authenticationToken: token,
+      events: new InMemoryEventPublisher(),
+      port: server.port,
+      eventSubscriptions: [PLAYBACK_CLOCK_EVENT],
+      reconnect: { maxAttempts: 0 },
+    });
+    services.push(service);
+    const listener = vi.fn();
+    const detach = service.playbackClock.subscribe(listener);
+    expect(listener).toHaveBeenCalledWith(undefined);
+    await service.start();
+    expect(server.requests[0]?.params).toMatchObject({
+      eventSubscriptions: [PLAYBACK_CLOCK_EVENT],
+    });
+    const sample = {
+      liveSetId,
+      runId: "a",
+      sequence: 1,
+      playing: true,
+      elapsedBars: 1.25,
+    };
+    const socket = server.sockets[0]!;
+    socket.write(
+      encodeFrame({
+        protocolVersion: PROTOCOL_VERSION,
+        kind: "event",
+        event: PLAYBACK_CLOCK_EVENT,
+        sequence: 0,
+        payload: {
+          ...sample,
+          numerator: 4,
+          denominator: 4,
+          songTime: 5,
+          discontinuity: false,
+        },
+      }),
+    );
+    await waitFor(() => listener.mock.calls.length === 2);
+    expect(listener).toHaveBeenLastCalledWith(sample);
+    const second = vi.fn();
+    service.playbackClock.subscribe(second);
+    expect(second).toHaveBeenCalledWith(sample);
+    detach();
+    socket.destroy();
+    await waitFor(() => second.mock.calls.length === 2);
+    expect(second).toHaveBeenLastCalledWith(undefined);
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(server.requests).toHaveLength(1);
+  });
   it("reads and parses changing Live identity without reconnecting", async () => {
     let identity: LiveIdentity = {
       liveSetId: "set-before-save",

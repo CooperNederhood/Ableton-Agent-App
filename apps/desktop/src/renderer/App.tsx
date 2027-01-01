@@ -6610,6 +6610,12 @@ export function Timeline({
               <AssistantMarkdown content={item.content} />
             ) : (
               <>
+                {item.schedule && (
+                  <small className="streaming-status">
+                    Scheduled · {item.schedule.name} · Bar{" "}
+                    {Math.floor(item.schedule.due) + 1}
+                  </small>
+                )}
                 {item.agentMode === "plan" && (
                   <small className="message-mode">plan</small>
                 )}
@@ -9078,13 +9084,29 @@ export function DesktopComposer({
       });
     }
   }, [chatKey, currentModel, pending, setPendingModels]);
-  const selectModel = (model: string | undefined) =>
+  const selectModel = (model: string | undefined) => {
+    if (selectedInstanceId && instance?.sdkSessionId) {
+      void window.desktop.agents
+        .stageModel(
+          selectedInstanceId,
+          instance.sdkSessionId,
+          model && model !== currentModel ? model : null,
+        )
+        .catch((error: unknown) =>
+          onErrorChange(
+            error instanceof Error
+              ? error.message
+              : "Could not stage the chat model",
+          ),
+        );
+    }
     setPendingModels((previous) => {
       const next = { ...previous };
       if (!model || model === currentModel) delete next[chatKey];
       else next[chatKey] = model;
       return next;
     });
+  };
   const workspace = selectedAgentWorkspace(state);
   const [submitting, setSubmitting] = useState(false);
 

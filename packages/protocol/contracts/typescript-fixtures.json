@@ -1,21 +1,21 @@
 {
   "producer": "typescript",
-  "protocolVersion": 17,
+  "protocolVersion": 18,
   "messages": [
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "request",
       "requestId": "00000000-0000-4000-8000-000000000001",
       "command": "system.hello",
       "params": {
         "authenticationToken": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "supportedProtocolVersions": [17],
+        "supportedProtocolVersions": [18],
         "appVersion": "0.1.0",
         "eventSubscriptions": []
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "request",
       "requestId": "00000000-0000-4000-8000-000000000002",
       "command": "system.ping",
@@ -23,16 +23,16 @@
       "projectRevision": 4
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000001",
       "ok": true,
-      "result": { "selectedProtocolVersion": 17 },
+      "result": { "selectedProtocolVersion": 18 },
       "projectRevision": 4,
       "warnings": []
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000001",
       "ok": false,
@@ -44,7 +44,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "event",
       "event": "live_set.changed",
       "sequence": 7,
@@ -52,7 +52,24 @@
       "projectRevision": 4
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
+      "kind": "event",
+      "event": "transport.playback_clock",
+      "sequence": 5,
+      "payload": {
+        "liveSetId": "set-1",
+        "runId": "run-1",
+        "sequence": 70,
+        "playing": true,
+        "elapsedBars": 16.125,
+        "songTime": 0.5,
+        "numerator": 4,
+        "denominator": 4,
+        "discontinuity": false
+      }
+    },
+    {
+      "protocolVersion": 18,
       "kind": "event",
       "event": "live_event.occurred",
       "sequence": 8,
@@ -84,7 +101,7 @@
       "projectRevision": 4
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "event",
       "event": "live_event.invalidated",
       "sequence": 9,
@@ -97,7 +114,7 @@
       "projectRevision": 4
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "event",
       "event": "live_set.save_observed",
       "sequence": 10,
@@ -118,7 +135,7 @@
   ],
   "errors": [
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000100",
       "ok": false,
@@ -130,7 +147,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000101",
       "ok": false,
@@ -142,7 +159,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000102",
       "ok": false,
@@ -154,7 +171,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000103",
       "ok": false,
@@ -166,7 +183,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000104",
       "ok": false,
@@ -178,7 +195,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000105",
       "ok": false,
@@ -190,7 +207,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000106",
       "ok": false,
@@ -202,7 +219,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000107",
       "ok": false,
@@ -214,7 +231,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000108",
       "ok": false,
@@ -226,7 +243,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000109",
       "ok": false,
@@ -238,7 +255,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000110",
       "ok": false,
@@ -250,7 +267,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000111",
       "ok": false,
@@ -262,7 +279,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000112",
       "ok": false,
@@ -274,7 +291,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000113",
       "ok": false,
@@ -286,7 +303,7 @@
       }
     },
     {
-      "protocolVersion": 17,
+      "protocolVersion": 18,
       "kind": "response",
       "requestId": "00000000-0000-4000-8000-000000000114",
       "ok": false,

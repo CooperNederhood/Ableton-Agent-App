@@ -15,7 +15,11 @@ import {
   type McQuizStore,
 } from "@ableton-agent/application";
 import type { AgentReasoningEffort } from "@ableton-agent/agent-config";
-import { AbletonBridgeService } from "@ableton-agent/bridge";
+import {
+  AbletonBridgeService,
+  type PlaybackClock,
+} from "@ableton-agent/bridge";
+import { PLAYBACK_CLOCK_EVENT } from "@ableton-agent/protocol";
 import {
   registerCorrelationContext,
   unregisterCorrelationContext,
@@ -814,6 +818,7 @@ export interface AgentRuntime {
   abletonConfigured: boolean;
   signals: SignalRuntime;
   liveEvents: LiveEventRuntime;
+  readonly playbackClock: PlaybackClock;
   liveSetSaves: LiveSetSaveRuntime;
   preparedContext: PreparedProjectContextStore;
 }
@@ -1084,6 +1089,7 @@ export function createAbletonService(
         events,
         port: settings.port,
         eventSubscriptions: [
+          PLAYBACK_CLOCK_EVENT,
           "live_set.changed",
           "live_set.save_observed",
           "live_event.occurred",
@@ -1191,6 +1197,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     events,
     getAbletonStatus: () => ableton.getStatus(),
     inspectSession: () => ableton.inspectSession(),
+    inspectMidiNotes: (params) => ableton.inspectMidiNotes(params),
     ...(isProjectRevisionProvider(ableton)
       ? { getProjectRevision: () => ableton.getProjectRevision() }
       : {}),
@@ -1420,6 +1427,15 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     events,
     logger,
     abletonConfigured: configured,
+    playbackClock:
+      ableton instanceof AbletonBridgeService
+        ? ableton.playbackClock
+        : {
+            subscribe(callback) {
+              callback(undefined);
+              return () => {};
+            },
+          },
     signals,
     liveEvents,
     liveSetSaves,

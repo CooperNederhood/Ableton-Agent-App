@@ -1228,6 +1228,8 @@ export async function createDesktopComposition(
     agentCatalog,
     signals: runtime.signals,
     liveEvents: runtime.liveEvents,
+    playbackClock: runtime.playbackClock,
+    projectContext: runtime.preparedContext,
     controlDecision,
     ...(decisionModels && { decisionModels }),
     ...(listeningHost?.monitors === undefined

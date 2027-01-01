@@ -44,6 +44,7 @@ export type WorkspaceView =
   | "settings";
 export type LibraryScope = "all" | DesktopArtifactScope;
 export interface MessageView {
+  schedule?: { name: string; due: number };
   id: string;
   role: "user" | "assistant";
   content: string;
@@ -839,6 +840,7 @@ function reduceEvent(
               streaming: false,
               timestamp: event.timestamp,
               agentMode: event.agentMode,
+              ...(event.schedule ? { schedule: event.schedule } : {}),
             },
           ],
           maxMessages,

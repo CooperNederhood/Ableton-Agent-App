@@ -1,3 +1,4 @@
+export { BarScheduler, type PerformanceSample } from "./bar-scheduler.js";
 export { createOllamaDecisionProvider } from "./decision-model.js";
 export {
   CONFIGURATION_MISSING_CODE,

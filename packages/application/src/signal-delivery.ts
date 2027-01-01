@@ -1,3 +1,5 @@
+import type { ProjectSelection } from "@ableton-agent/agent-config";
+
 export interface TranslatedSignalContext {
   readonly assignmentId: string;
   readonly producerId: string;
@@ -15,6 +17,7 @@ export type SignalDeliveryMode = TranslatedSignalContext["deliveryMode"];
 
 export interface PendingSignalContext {
   readonly deliveryId: string;
+  readonly projectSelection?: ProjectSelection;
   readonly context: TranslatedSignalContext;
   readonly usageInstruction?: string;
 }

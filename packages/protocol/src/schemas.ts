@@ -233,6 +233,25 @@ export const eventEnvelopeSchema = envelopeBaseSchema.extend({
   projectRevision: z.number().int().nonnegative().optional(),
 });
 
+export const PLAYBACK_CLOCK_EVENT = "transport.playback_clock";
+export const playbackClockSampleSchema = z.object({
+  liveSetId: z.string().min(1),
+  runId: z.string().min(1),
+  sequence: z.number().int().nonnegative(),
+  playing: z.boolean(),
+  elapsedBars: z.number().finite().nonnegative(),
+});
+export type PlaybackClockSample = z.infer<typeof playbackClockSampleSchema>;
+export const playbackClockEnvelopeSchema = eventEnvelopeSchema.extend({
+  event: z.literal(PLAYBACK_CLOCK_EVENT),
+  payload: playbackClockSampleSchema.extend({
+    songTime: z.number().finite(),
+    numerator: z.number().int().positive(),
+    denominator: z.number().int().positive(),
+    discontinuity: z.boolean(),
+  }),
+});
+
 export const liveEventOccurredEnvelopeSchema = eventEnvelopeSchema.extend({
   event: z.literal("live_event.occurred"),
   payload: liveEventOccurrenceSchema,
@@ -741,6 +760,7 @@ export const trackSummarySchema = z.object({
   pan: z.number().min(-1).max(1),
   devices: z.array(sessionTrackDeviceSummarySchema).max(32).optional(),
   devicesTruncated: z.boolean().optional(),
+  emptySceneIndices: z.array(z.number().int().nonnegative()).optional(),
 });
 
 export const sessionViewClipSummarySchema = z.object({
@@ -754,6 +774,9 @@ export const sessionViewClipSummarySchema = z.object({
   noteCount: z.number().int().nonnegative().nullable(),
   muted: z.boolean().nullable().optional(),
   looping: z.boolean().nullable().optional(),
+  loopStart: z.number().finite().nullable().optional(),
+  loopEnd: z.number().finite().nullable().optional(),
+  positionUnit: z.enum(["beats", "seconds"]).nullable().optional(),
   isPlaying: z.boolean().optional(),
   isTriggered: z.boolean().optional(),
 });
@@ -768,6 +791,7 @@ export const sessionSnapshotSchema = z.object({
   trackCount: z.number().int().nonnegative(),
   tracks: z.array(trackSummarySchema),
   clips: z.array(sessionViewClipSummarySchema).optional(),
+  clipsTruncated: z.boolean().optional(),
 });
 
 export const setTempoParamsSchema = z.object({

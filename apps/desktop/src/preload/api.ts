@@ -150,6 +150,8 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
           ...(targetModel && { targetModel }),
           ...(deliveryMode && { deliveryMode }),
         }),
+      stageModel: (instanceId, sdkSessionId, model) =>
+        invoke("agents:stage-model", { instanceId, sdkSessionId, model }),
       setMode: (instanceId, mode) =>
         invoke("agents:set-mode", { instanceId, mode }),
       resolvePlan: async (instanceId, request) =>
@@ -363,6 +365,9 @@ export function createDesktopApi(transport: PreloadTransport): DesktopApi {
       disable: (eventId) => invoke("events:disable", { eventId }),
       delete: async (eventId) =>
         (await invoke("events:delete", { eventId })).removed,
+      schedule: (request) => invoke("events:schedule", request),
+      previewProjectContext: (request) =>
+        invoke("events:preview-project-context", request),
       assignListener: (agentInstanceId, eventId, settings) =>
         invoke("events:assign-listener", {
           agentInstanceId,

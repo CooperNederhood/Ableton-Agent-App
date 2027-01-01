@@ -1,6 +1,7 @@
 import type {
   AgentEventListener,
   LiveEventOccurrence,
+  ProjectSelection,
 } from "@ableton-agent/agent-config";
 import type { LiveEventTypedState } from "@ableton-agent/shared";
 
@@ -11,6 +12,13 @@ type MonitorBar = Omit<
 > & { readonly kind: "monitor.bar"; readonly current: BarState };
 
 export interface PreparedContextProvider {
+  previewProjectContext?(selections: ProjectSelection[]): {
+    text: string;
+    clipCount: number;
+    noteCount: number;
+    status: "ready" | "partial" | "pending";
+    omittedCount?: number;
+  };
   getPreparedContext(
     agentInstanceId: string,
     listener?: AgentEventListener,
@@ -145,6 +153,7 @@ export function constructNextPromptLiveEventContext(
 export function formatAutomaticLiveEventPrompt(
   request: LiveEventTurnRequest,
   options: LiveEventContextOptions = {},
+  onIncluded?: (entry: PendingLiveEventContext) => void,
 ): string {
   const prefix = `<live-event-trigger delivery-id="${request.deliveryId}" occurrence-id="${request.occurrence.occurrenceId}">`;
   const suffix = "</live-event-trigger>";
@@ -159,9 +168,13 @@ export function formatAutomaticLiveEventPrompt(
     suffix,
   ].join("\n");
   if (!request.contextSnapshot?.length) return trigger;
-  const { additionalContext } = constructNextPromptLiveEventContext(
-    request.contextSnapshot,
-    { ...options, maximumContextCharacters: maximum - trigger.length - 2 },
-  );
+  const { additionalContext, deliveryIds } =
+    constructNextPromptLiveEventContext(request.contextSnapshot, {
+      ...options,
+      maximumContextCharacters: maximum - trigger.length - 2,
+    });
+  for (const entry of request.contextSnapshot) {
+    if (deliveryIds.includes(entry.deliveryId)) onIncluded?.(entry);
+  }
   return additionalContext ? `${trigger}\n\n${additionalContext}` : trigger;
 }

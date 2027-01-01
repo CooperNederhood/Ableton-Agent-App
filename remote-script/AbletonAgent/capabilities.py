@@ -24,6 +24,7 @@ except ImportError:  # pragma: no cover - available only inside Live
 
 from .protocol import DEFAULT_MAX_FRAME_BYTES
 from .identity import build_live_identity
+from .playback_clock import CLOCK_EVENT, supports_clock
 from .version import PROTOCOL_VERSION, REMOTE_SCRIPT_VERSION
 
 
@@ -97,6 +98,7 @@ def build_capability_document(
         [master_track] if master_track is not None else []
     )
     capabilities.update({
+        CLOCK_EVENT: live_version.startswith("11.") and supports_clock(song),
         "events.parameter.value_changed": any(
             any(
                 any(

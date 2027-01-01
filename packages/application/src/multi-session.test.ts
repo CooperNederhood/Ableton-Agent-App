@@ -5827,6 +5827,158 @@ describe("CopilotAgentService managed sessions", () => {
     await service.stop();
   });
 
+  it("formats trigger and included reports once per prompt without leaking musical context", async () => {
+    const selection = (trackReference: string) => [
+      { trackReference, mode: "playing" as const },
+    ];
+    const trigger = automaticLiveEvent();
+    trigger.listener.projectSelection = selection("trigger");
+    const report = (deliveryId: string, sequence: number) => ({
+      ...trigger,
+      deliveryId,
+      occurrence: { ...trigger.occurrence, sequence },
+      listener: {
+        ...trigger.listener,
+        responseMode: "next-prompt" as const,
+        projectSelection: selection(deliveryId),
+      },
+    });
+    const reports = [report("excluded", 1), report("included", 2)];
+    const signals = [1, 2].map((sequence) => ({
+      deliveryId: `signal-${sequence}`,
+      projectSelection: selection(`signal-${sequence}`),
+      context: {
+        assignmentId: "assignment",
+        producerId: "source",
+        consumer: { kind: "agent-instance", id: "managed" },
+        deliveryMode: "next-prompt" as const,
+        sequence,
+        capturedAt: sequence,
+        sourceIdentity: "source",
+        content: `observation-${sequence}`,
+      },
+    }));
+    const markDelivered = vi.fn(async () => undefined);
+    const markLiveEventContextsDelivered = vi.fn(async () => undefined);
+    const previewProjectContext = vi.fn(() => ({
+      text: "private note rows",
+      status: "partial" as const,
+      noteCount: 12,
+      clipCount: 2,
+      omittedCount: 1,
+    }));
+    const runtimeEvents: AgentRuntimeEvent[] = [];
+    const contexts: string[] = [];
+    let sessions = 0;
+    const service = new CopilotAgentService(
+      baseOptions({
+        runtimeObserver: { enqueue: (event) => runtimeEvents.push(event) },
+        preparedContextProvider: {
+          getPreparedContext: () => "base",
+          previewProjectContext,
+        },
+        signalContext: {
+          provider: {
+            getPendingContexts: async () => signals.splice(0),
+            markDelivered,
+          },
+        },
+        liveEventContext: {
+          maximumContexts: 1,
+          provider: {
+            getPendingLiveEventContexts: async () =>
+              markLiveEventContextsDelivered.mock.calls.length ? [] : reports,
+            markLiveEventContextsDelivered,
+          },
+        },
+        clientFactory: () => ({
+          createSession: async (config: SessionConfig) => {
+            const sessionId = `session-${++sessions}`;
+            return createFakeSession(sessionId, {
+              onSend: async (prompt) => {
+                const result = await config.hooks?.onUserPromptSubmitted?.(
+                  {
+                    sessionId,
+                    timestamp: new Date(),
+                    workingDirectory: process.cwd(),
+                    prompt,
+                  },
+                  { sessionId },
+                );
+                contexts.push(result?.additionalContext ?? "");
+                if (prompt === "fail") throw new Error("send failed");
+                return { data: { content: prompt } };
+              },
+            });
+          },
+          resumeSession: vi.fn(),
+          stop: vi.fn(),
+        }),
+      }),
+    );
+    await service.start();
+    await service.createManagedAgent(configuration("managed"));
+    await expect(
+      service.sendToManagedAgent(
+        "managed",
+        "Variation",
+        undefined,
+        undefined,
+        selection("schedule"),
+      ),
+    ).resolves.toBe("Variation");
+    expect(markDelivered).toHaveBeenCalledWith("managed", ["signal-2"]);
+    expect(markLiveEventContextsDelivered).toHaveBeenCalledWith("managed", [
+      "included",
+    ]);
+    expect(previewProjectContext).toHaveBeenCalledExactlyOnceWith([
+      selection("schedule"),
+      selection("signal-2"),
+      selection("included"),
+    ]);
+    expect(contexts[0]).toContain("base");
+    expect(contexts[0]).toContain("observation-2");
+    expect(contexts[0]).toMatch(/private note rows$/);
+    expect(
+      runtimeEvents.find(({ type }) => type === "agent.prompt.project_context"),
+    ).toMatchObject({
+      trace: { deliveryIds: ["signal-2", "included"] },
+      data: {
+        status: "partial",
+        noteCount: 12,
+        clipCount: 2,
+        omittedCount: 1,
+        durationMs: expect.any(Number) as unknown,
+      },
+    });
+    expect(JSON.stringify(runtimeEvents)).not.toContain("private note rows");
+
+    await service.enqueueLiveEventTurn({
+      ...trigger,
+      contextSnapshot: reports,
+    });
+    expect(previewProjectContext).toHaveBeenLastCalledWith([
+      selection("trigger"),
+      selection("included"),
+    ]);
+    expect(markLiveEventContextsDelivered).toHaveBeenCalledTimes(1);
+    await service.sendToManagedAgent("managed", "plain");
+    expect(contexts.at(-1)).toBe("base");
+    await expect(
+      service.sendToManagedAgent(
+        "managed",
+        "fail",
+        undefined,
+        undefined,
+        selection("failed"),
+      ),
+    ).rejects.toThrow("send failed");
+    await service.sendToManagedAgent("managed", "after failure");
+    expect(contexts.at(-1)).toBe("base");
+    expect(previewProjectContext).toHaveBeenCalledTimes(3);
+    await service.stop();
+  });
+
   it("routes signals by instance, preserves the legacy facade, and cold-reconfigures the same SDK session", async () => {
     const markDelivered = vi.fn(async () => undefined);
     let releaseManaged!: () => void;

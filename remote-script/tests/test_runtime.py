@@ -837,6 +837,12 @@ class ExecutorTests(unittest.TestCase):
             responses[0]["result"]["tracks"][0]["devicesTruncated"]
         )
         self.assertEqual(responses[0]["result"]["clips"][0]["kind"], "audio")
+        snapshot = responses[0]["result"]
+        self.assertFalse(snapshot["clipsTruncated"])
+        self.assertEqual(snapshot["tracks"][1]["emptySceneIndices"], [1])
+        self.assertEqual(snapshot["clips"][0]["loopStart"], 0.0)
+        self.assertEqual(snapshot["clips"][0]["loopEnd"], 2.0)
+        self.assertEqual(snapshot["clips"][0]["positionUnit"], "seconds")
         self.assertIsNone(
             responses[0]["result"]["clips"][0]["noteCount"]
         )

@@ -92,6 +92,205 @@ const snapshot = {
 };
 
 describe("PreparedProjectContextStore", () => {
+  function musicalFixture() {
+    const clip = {
+      ...snapshot.clips[0]!,
+      noteCount: 1,
+      looping: true,
+      loopStart: 0.125,
+      loopEnd: 4,
+      isPlaying: true,
+    };
+    const session = {
+      ...snapshot,
+      clipsTruncated: false,
+      clips: [clip],
+      tracks: snapshot.tracks.map((track) => ({
+        ...track,
+        emptySceneIndices: [1, 2],
+      })),
+    };
+    const note = {
+      pitch: 60,
+      startTime: 0.12345678901234566,
+      duration: 0.3333333333333333,
+      velocity: 101,
+      mute: false,
+    };
+    const response = {
+      clip,
+      notes: [note],
+      totalNotes: 1,
+      offset: 0,
+      limit: 2048,
+      truncated: false,
+    };
+    const inspectMidiNotes = vi.fn(async () => response);
+    const events = new InMemoryEventPublisher();
+    const store = new PreparedProjectContextStore({
+      events,
+      getAbletonStatus: async () => connected,
+      inspectSession: async () => structuredClone(session),
+      inspectMidiNotes,
+    });
+    const all = [{ trackReference: clip.trackReference, mode: "all" as const }];
+    const playing = [
+      { trackReference: clip.trackReference, mode: "playing" as const },
+    ];
+    const fixed = [
+      {
+        trackReference: clip.trackReference,
+        mode: "specific" as const,
+        clipReferences: [clip.reference],
+      },
+    ];
+    return {
+      store,
+      session,
+      clip,
+      note,
+      response,
+      events,
+      inspectMidiNotes,
+      all,
+      playing,
+      fixed,
+    };
+  }
+
+  it("finishes refreshing after edits while clock events repeat the same revision", async () => {
+    const events = new InMemoryEventPublisher();
+    let revision = 1;
+    let sequence = 0;
+    const store = new PreparedProjectContextStore({
+      events,
+      getAbletonStatus: async () => connected,
+      getProjectRevision: () => revision,
+      inspectSession: async () => {
+        events.publish({
+          type: "ableton.event_received",
+          event: "playback.clock",
+          sequence: ++sequence,
+          payload: {},
+          projectRevision: revision,
+        });
+        return snapshot;
+      },
+    });
+    store.start();
+    try {
+      await store.refresh();
+      revision++;
+      await store.refresh();
+      expect(store.getStatus().state).toBe("fresh");
+    } finally {
+      store.stop();
+    }
+  });
+
+  it("shares guarded reads, preserves precision and resolves dynamic selections without dispatch I/O", async () => {
+    const {
+      store,
+      session,
+      clip,
+      note,
+      inspectMidiNotes,
+      all,
+      playing,
+      fixed,
+    } = musicalFixture();
+    store.setProjectSelections([all, playing, fixed]);
+    expect(store.previewProjectContext([all]).status).toBe("pending");
+    await store.refresh();
+    const preview = store.previewProjectContext([all, playing, fixed]);
+    expect(preview).toMatchObject({
+      status: "ready",
+      clipCount: 1,
+      noteCount: 1,
+    });
+    expect(preview.text).toContain(
+      "60 0.12345678901234566 0.3333333333333333 101",
+    );
+    expect(preview.text).toContain("bounds=0.125..4");
+    expect(preview.text).toContain("empty scene indices: [1,2]");
+    expect(store.previewProjectContext([fixed])).toEqual(preview);
+    expect(inspectMidiNotes).toHaveBeenCalledTimes(1);
+    note.pitch = 42;
+    clip.sceneIndex = 2;
+    clip.isPlaying = false;
+    store.refreshProjectSelections();
+    await store.refresh();
+    expect(store.previewProjectContext([playing]).clipCount).toBe(0);
+    expect(store.previewProjectContext([fixed]).text).toContain("42 0.123");
+    expect(inspectMidiNotes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sceneIndex: 2,
+        expectedClipReference: clip.reference,
+      }),
+    );
+    session.clips = [
+      { ...clip, reference: "replacement", name: "Another clip" },
+    ];
+    await store.refresh();
+    expect(store.previewProjectContext([fixed]).text).toContain("Missing clip");
+    expect(store.previewProjectContext([fixed]).text).not.toContain(
+      "Another clip",
+    );
+    expect(store.previewProjectContext([all]).text).toContain("Another clip");
+  });
+
+  it("never publishes a late reply after selections are cleared", async () => {
+    const { store, response, inspectMidiNotes, all } = musicalFixture();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    inspectMidiNotes.mockImplementationOnce(async () => {
+      await gate;
+      return response;
+    });
+    store.setProjectSelections([all]);
+    await vi.waitFor(() => expect(inspectMidiNotes).toHaveBeenCalledOnce());
+    store.setProjectSelections([]);
+    release();
+    await store.refresh();
+    expect(store.previewProjectContext([all]).noteCount).toBe(0);
+    expect(store.previewProjectContext([]).text).toBe("");
+  });
+
+  it("omits entire oversized blocks, flags stale or incomplete facts and does not infer slots", async () => {
+    const { store, response, session, clip, all, events, note } =
+      musicalFixture();
+    clip.noteCount = response.totalNotes = 1000;
+    response.notes = Array.from({ length: 1000 }, () => note);
+    session.clipsTruncated = true;
+    session.tracks[0]!.emptySceneIndices = [];
+    store.start();
+    try {
+      store.setProjectSelections([all]);
+      await store.refresh();
+      const preview = store.previewProjectContext([all]);
+      expect(preview).toMatchObject({
+        status: "partial",
+        noteCount: 0,
+        omittedCount: 1,
+      });
+      expect(preview.text.length).toBeLessThanOrEqual(16384);
+      expect(preview.text).toContain("Note block omitted");
+      expect(preview.text).not.toContain("60 0.123");
+      expect(preview.text).toContain("Incomplete Session inventory");
+      expect(preview.text).toContain("empty scene indices: []");
+      events.publish({
+        type: "ableton.event_received",
+        sequence: 1,
+        event: "live_state.changed",
+        payload: { entry: { topic: "clip-topology" } },
+      });
+      expect(store.previewProjectContext([all]).text).toContain("(stale)");
+    } finally {
+      store.stop();
+    }
+  });
   it("deduplicates refreshes and materializes context per listener binding", async () => {
     const inspectSession = vi.fn(async () => snapshot);
     const store = new PreparedProjectContextStore({
